@@ -66,11 +66,21 @@ jobs:
         run: >-
           python -m pytest
           --cov=apps.common.middleware.request_id
+          --cov=apps.accounts
+          --cov=apps.people
+          --cov=apps.recruitment
+          --cov=apps.common.middleware.private_api
+          --cov=apps.common.db.locks
           --cov=apps.common.authentication
           --cov=apps.common.authorization
           --cov=apps.common.queries.users
           --cov=apps.common.services.accounts
           --cov=apps.common.services.audit
+          --cov=apps.common.services.actors
+          --cov=apps.common.queries.messaging
+          --cov=apps.common.services.messaging
+          --cov=apps.common.db.management.commands.remind_overdue_reviews
+          --cov=apps.common.db.management.commands.remind_missing_feedback
           --cov=apps.core.api.routes
           --cov=apps.core.api.urls
           --cov=config.urls

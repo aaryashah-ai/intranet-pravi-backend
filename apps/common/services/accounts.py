@@ -9,17 +9,18 @@ from ninja.errors import HttpError
 from apps.common.authentication import AuthenticatedUser
 from apps.common.authorization import has_permission
 from apps.common.db.queries import execute, fetch_all, fetch_one
+from apps.common.db.locks import lock_people_graph
 from apps.common.services.audit import record_event
 
 ASSIGNABLE_ROLES = frozenset({"employee", "hr", "admin", "super_admin"})
 
 
-def _require_account_manager(actor: AuthenticatedUser, target_role: str | None = None) -> None:
+def require_account_manager(actor: AuthenticatedUser, target_role: str | None = None) -> None:
     if not has_permission(actor, "people.manage"):
         raise HttpError(403, "Permission denied")
     if actor.role == "super_admin":
         return
-    if actor.role == "admin" and target_role not in {"admin", "super_admin"}:
+    if target_role not in {"admin", "super_admin"}:
         return
     raise HttpError(403, "Permission denied")
 
@@ -29,7 +30,8 @@ def create_account(actor: AuthenticatedUser, *, email: str, name: str, role: str
     """Create an account and grant permissions whose default_roles include its role."""
     if role not in ASSIGNABLE_ROLES:
         raise HttpError(400, "Invalid role")
-    _require_account_manager(actor, role)
+    require_account_manager(actor, role)
+    lock_people_graph()
 
     normalized_email = email.strip().lower()
     normalized_name = name.strip()
@@ -80,6 +82,7 @@ def set_user_permission(
     """Grant or revoke one permission while enforcing actor and target limits."""
     if actor.id == target_user_id:
         raise HttpError(403, "You cannot change your own permissions")
+    lock_people_graph()
 
     target = fetch_one(
         "SELECT id, role FROM users WHERE id = %s FOR UPDATE",
@@ -87,7 +90,7 @@ def set_user_permission(
     )
     if target is None:
         raise HttpError(404, "User not found")
-    _require_account_manager(actor, target["role"])
+    require_account_manager(actor, target["role"])
 
     permission = fetch_one(
         "SELECT id, default_roles FROM permissions WHERE key = %s",
@@ -95,7 +98,7 @@ def set_user_permission(
     )
     if permission is None:
         raise HttpError(404, "Permission not found")
-    if permission_key == "calls.log" and target["role"] != "hr":
+    if enabled and permission_key == "calls.log" and target["role"] != "hr":
         raise HttpError(400, "The calls.log permission is only available to HR accounts")
     default_roles = permission["default_roles"]
     if isinstance(default_roles, str):
@@ -143,6 +146,7 @@ def deactivate_account(actor: AuthenticatedUser, *, target_user_id: UUID) -> boo
     """Deactivate an account without permitting self-deactivation or removing the last super admin."""
     if actor.id == target_user_id:
         raise HttpError(403, "You cannot deactivate your own account")
+    lock_people_graph()
 
     # Lock active super-admin rows in a stable order so concurrent deactivations cannot
     # both observe the same count and leave the organization without an active super admin.
@@ -161,7 +165,7 @@ def deactivate_account(actor: AuthenticatedUser, *, target_user_id: UUID) -> boo
     )
     if target is None:
         raise HttpError(404, "User not found")
-    _require_account_manager(actor, target["role"])
+    require_account_manager(actor, target["role"])
     if not target["is_active"]:
         return False
     if target["role"] == "super_admin" and len(active_super_admins) <= 1:

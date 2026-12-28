@@ -1,0 +1,37 @@
+from uuid import UUID
+from ninja import Query, Router, Status
+from apps.common.authorization import require_permission
+from apps.people.api.schemas import Page
+from apps.people.services.common import found
+from apps.recruitment.api.workflow_schemas import EmailOut, RejectionRequest, TemplateCreate, TemplateOut, TemplatePatch
+from apps.recruitment.queries import applications, templates as queries
+from apps.recruitment.services import templates
+
+router = Router(tags=['rejection templates and messages'])
+
+
+@router.get('/email-templates/', response=list[TemplateOut])
+def template_catalog(request):
+    return templates.catalog(request.auth)
+
+
+@router.post('/email-templates/', response={201: TemplateOut})
+def create_template(request, payload: TemplateCreate):
+    return Status(201, templates.create(request.auth, payload.model_dump()))
+
+
+@router.patch('/email-templates/{template_id}/', response=TemplateOut)
+def update_template(request, template_id: UUID, payload: TemplatePatch):
+    return templates.patch(request.auth, template_id, payload.model_dump(exclude_unset=True))
+
+
+@router.post('/applications/{application_id}/rejection-email/', response={202: EmailOut})
+def request_rejection_email(request, application_id: UUID, payload: RejectionRequest):
+    return Status(202, templates.queue_rejection(request.auth, application_id, payload))
+
+
+@router.get('/applications/{application_id}/emails/', response=Page[EmailOut])
+def rejection_history(request, application_id: UUID, limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
+    require_permission(request.auth, 'candidates.manage')
+    found(applications.get(request.auth, application_id), 'Application')
+    return queries.messages(application_id, limit, offset)

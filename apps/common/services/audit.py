@@ -6,7 +6,7 @@ from uuid import UUID
 from apps.common.db.queries import execute
 
 
-def record_event(*, actor_id: UUID, action: str, entity: str, entity_id: UUID,
+def record_event(*, actor_id: UUID | None, action: str, entity: str, entity_id: UUID,
                  old_value: dict, new_value: dict) -> None:
     execute(
         """

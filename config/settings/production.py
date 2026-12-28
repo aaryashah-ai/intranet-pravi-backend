@@ -14,3 +14,7 @@ SECURE_SSL_REDIRECT = True
 SECURE_HSTS_SECONDS = int(os.environ.get("DJANGO_SECURE_HSTS_SECONDS", "3600"))  # noqa: F405
 SECURE_HSTS_INCLUDE_SUBDOMAINS = True
 SECURE_HSTS_PRELOAD = False
+
+from apps.accounts.configuration import validate_google_configuration  # noqa: E402
+
+validate_google_configuration()

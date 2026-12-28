@@ -1,0 +1,446 @@
+"""Interview workflow. Every write uses the same graph lock as people and accounts."""
+from collections import defaultdict
+from datetime import timedelta
+from zoneinfo import ZoneInfo
+from django.utils import timezone
+from ninja.errors import HttpError
+from apps.common.authorization import has_permission, require_permission
+from apps.common.queries import messaging
+from apps.common.services.actors import current_actor
+from apps.common.services.audit import record_event
+from apps.common.services.messaging import staff_alert
+from apps.people.services.common import found, write_transaction
+from apps.recruitment.queries import interviews as q, workflow
+from apps.recruitment.services.commands import once
+from apps.recruitment.services.workflow import audit, transition
+
+LOCAL = ZoneInfo('Asia/Kolkata')
+
+
+def super_admin(actor):
+    if actor.role != 'super_admin':
+        raise HttpError(403, 'Only a super admin can perform this action')
+
+
+def own_panel(actor, interview):
+    return has_permission(actor, 'interviews.take') and any(p['user_id'] == actor.id for p in q.panel(interview['id']))
+
+
+def scoped(actor, interview_id):
+    interview = found(q.get(interview_id), 'Interview')
+    if not (has_permission(actor, 'interviews.schedule') or own_panel(actor, interview)):
+        raise HttpError(404, 'Interview not found')
+    return interview
+
+
+def active(interview):
+    if interview['status'] != 'scheduled':
+        raise HttpError(409, 'Interview is cancelled')
+
+
+def valid_times(starts_at, ends_at):
+    if timezone.is_naive(starts_at) or timezone.is_naive(ends_at):
+        raise HttpError(400, 'Include a timezone offset in interview times')
+    if starts_at <= timezone.now() or not starts_at < ends_at <= starts_at + timedelta(hours=12):
+        raise HttpError(400, 'Choose a future interview lasting at most 12 hours')
+
+
+def done(interview):
+    return not interview['feedback_required'] or q.feedback(interview['id']) is not None or bool(q.excused(interview['id']))
+
+
+def eligible_application(application):
+    if application['stage'] not in ('screened', 'interviewing'):
+        raise HttpError(409, 'Application must be screened or interviewing')
+
+
+def configuration(actor):
+    if not any(has_permission(actor, p) for p in ('interviews.schedule','forms.edit','interviews.take')) and actor.role != 'super_admin':
+        raise HttpError(403, 'Permission denied')
+    return q.configuration()
+
+
+@write_transaction
+def configure(actor, payload):
+    actor = current_actor(actor)
+    super_admin(actor)
+    q.configure(payload, actor.id)
+    record_event(actor_id=actor.id,action='interviews.workflow_configured',entity='settings',
+                 entity_id='singleton',old_value={},new_value={'rounds':len(payload.rounds)})
+    return q.configuration()
+
+
+@write_transaction
+def edit_questions(actor, position, payload):
+    actor = current_actor(actor)
+    require_permission(actor, 'forms.edit')
+    old = found(q.round_config(position), 'Round')
+    ids = [question.id for question in payload.questions]
+    if len(ids) != len(set(ids)):
+        raise HttpError(400, 'Question IDs must be unique')
+    # Only the super admin may rename rounds; forms editors only change questions.
+    q.update_questions(position,[question.model_dump(mode='json') for question in payload.questions],actor.id)
+    record_event(actor_id=actor.id,action='interviews.questions_updated',entity='interview_rounds',
+                 entity_id=str(old['id']),old_value={},new_value={'round':position,'count':len(ids)})
+    return q.configuration()
+
+
+def queue_change(interview, actor, action):
+    key = f"interview:{interview['id']}:{interview['revision']}"
+    # Integration intent uses the stable interview ID and a monotonic revision.
+    # Phase 6 processes the latest desired state against the same provider event.
+    recipients = {p['user_id']: p for p in q.panel(interview['id'])}
+    scheduler = q.scheduler(interview['scheduled_by'])
+    if scheduler:
+        recipients[scheduler['user_id']] = scheduler
+    for recipient in recipients.values():
+        staff_alert(key=f"{key}:{recipient['user_id']}", recipient=recipient,application_id=interview['application_id'],
+                    title=f'Interview {action}',actor_id=actor.id)
+    # Candidate delivery is deferred until Calendar/Meet/Zoom provisioning succeeds.
+    # A queued integration intent has no meeting URL and is never represented as sent.
+
+
+@write_transaction
+def schedule(actor, application_id, payload):
+    actor = current_actor(actor)
+    require_permission(actor, 'interviews.schedule')
+    application = found(workflow.lock_application(application_id), 'Application')
+    def run():
+        eligible_application(application)
+        valid_times(payload.starts_at,payload.ends_at)
+        if len(set(payload.panel_ids)) != len(payload.panel_ids):
+            raise HttpError(400, 'Panel members must differ')
+        panel = [found(q.employee(e), 'Eligible interviewer') for e in payload.panel_ids]
+        config = q.configuration()['rounds']
+        if payload.round > len(config):
+            raise HttpError(409, 'Configure this round before scheduling it')
+        current = [i for i in q.for_application(application_id) if i['status']=='scheduled']
+        if any(i['round']>=payload.round for i in current):
+            raise HttpError(409, 'Round already exists or an earlier round is being inserted')
+        for position in range(1,payload.round):
+            previous = next((i for i in current if i['round']==position), None)
+            if previous is None or previous['ends_at']>payload.starts_at or not done(previous):
+                raise HttpError(409, 'Complete or excuse every previous round first')
+        if q.conflict(payload.panel_ids,payload.starts_at,payload.ends_at):
+            raise HttpError(409, 'An interviewer already has an overlapping interview')
+        required = any(p['role']!='super_admin' for p in panel)
+        interview = q.insert(application_id,payload,config[payload.round-1],required,panel[0]['meeting_provider'],actor.id)
+        q.change(interview,actor.id,'scheduled')
+        transition(application,'interviewing',actor.id)
+        audit(actor.id,'interviews.scheduled',application_id,interview_id=interview['id'],round=payload.round)
+        queue_change(interview,actor,'scheduled')
+        return {'id':str(interview['id'])}
+    result = once(actor,f'interview.schedule:{application_id}',payload.request_id,payload.model_dump(),run,application_id)
+    return detail(actor,result['id'])
+
+
+def detail(actor, interview_id):
+    interview = scoped(actor,interview_id)
+    # Provider IDs stay private to integration workers.
+    return {key:value for key,value in interview.items() if key not in ('calendar_event_id','zoom_meeting_id')} | {
+        'panel_ids':[p['id'] for p in q.panel(interview_id)],'feedback_complete':done(interview),
+        'history':q.history(interview_id)}
+
+
+def list_interviews(actor, application_id):
+    if not (has_permission(actor,'interviews.schedule') or has_permission(actor,'interviews.take')):
+        raise HttpError(403,'Permission denied')
+    return [detail(actor,i['id']) for i in q.for_application(application_id)
+            if has_permission(actor,'interviews.schedule') or own_panel(actor,i)]
+
+
+@write_transaction
+def update_time(actor, interview_id, payload, cancel=False):
+    actor = current_actor(actor)
+    require_permission(actor,'interviews.schedule')
+    interview = scoped(actor,interview_id)
+    def run():
+        active(interview)
+        eligible_application(found(workflow.lock_application(interview['application_id']), 'Application'))
+        if payload.expected_revision != interview['revision']:
+            raise HttpError(409,'Interview changed; refresh before saving')
+        if q.feedback(interview_id):
+            raise HttpError(409,'An interview with submitted feedback cannot be moved or cancelled')
+        later = [i for i in q.for_application(interview['application_id']) if i['status']=='scheduled' and i['round']>interview['round']]
+        if later:
+            raise HttpError(409,'Cancel later rounds first')
+        if cancel:
+            q.cancel(interview_id)
+        else:
+            valid_times(payload.starts_at,payload.ends_at)
+            previous = [i for i in q.for_application(interview['application_id']) if i['status']=='scheduled' and i['round']<interview['round']]
+            if any(i['ends_at']>payload.starts_at for i in previous):
+                raise HttpError(409,'Interview overlaps an earlier round')
+            if q.conflict([p['id'] for p in q.panel(interview_id)],payload.starts_at,payload.ends_at,interview_id):
+                raise HttpError(409,'An interviewer already has an overlapping interview')
+            q.reschedule(interview_id,payload)
+        new = q.get(interview_id)
+        action = 'cancelled' if cancel else 'rescheduled'
+        q.change(new,actor.id,action,payload.reason,interview)
+        audit(actor.id,f'interviews.{action}',interview['application_id'],interview_id=interview_id,revision=new['revision'])
+        queue_change(new,actor,action)
+        return {'id':str(interview_id)}
+    once(actor,f'interview.change:{interview_id}',payload.request_id,payload.model_dump(),run,interview['application_id'])
+    return detail(actor,interview_id)
+
+
+def validate_answer(question,value):
+    valid = {'rating':type(value) is int and 1<=value<=5,
+             'yes_no':type(value) is bool,'written':isinstance(value,str) and bool(value.strip())}
+    if not valid[question['kind']]:
+        raise HttpError(400,'Answer does not match the question type (ratings are 1 to 5)')
+
+
+@write_transaction
+def submit(actor, interview_id, payload):
+    actor = current_actor(actor)
+    interview = scoped(actor,interview_id)
+    if not own_panel(actor,interview):
+        raise HttpError(403,'Only an assigned interviewer can submit feedback')
+    def run():
+        active(interview)
+        if timezone.now()<interview['ends_at']:
+            raise HttpError(409,'Submit feedback after the interview ends')
+        if q.feedback(interview_id) or q.excused(interview_id):
+            raise HttpError(409,'Feedback is already submitted or excused')
+        questions = {str(item['id']):item for item in interview['form_snapshot']}
+        answers = {str(item.question_id):item.value for item in payload.answers}
+        if len(answers)!=len(payload.answers) or set(answers)!=set(questions):
+            raise HttpError(400,'Answer every saved question exactly once')
+        for key,value in answers.items():
+            validate_answer(questions[key],value)
+        result = q.submit(interview_id,q.own_employee(actor.id)['id'],payload)
+        audit(actor.id,'feedback.submitted',interview['application_id'],feedback_id=result['id'],interview_id=interview_id)
+        return {'id':str(result['id'])}
+    once(actor,f'feedback.submit:{interview_id}',payload.request_id,payload.model_dump(),run,interview['application_id'])
+    return read_feedback(actor,interview_id)
+
+
+def read_feedback(actor, interview_id):
+    interview = found(q.get(interview_id),'Interview')
+    feedback = found(q.feedback(interview_id),'Feedback')
+    employee = q.own_employee(actor.id)
+    panel = own_panel(actor,interview)
+    privileged = actor.role=='super_admin' or has_permission(actor,'feedback.confidential')
+    manager = employee and q.manager_on_application(interview['application_id'],employee['id'])
+    grant = q.access(feedback['id'],employee['id']) if manager else None
+    if feedback['confidential']:
+        allowed = panel or privileged or (grant and grant['status']=='granted')
+    else:
+        # Later assigned interviewers see earlier nonconfidential rounds.
+        later_panel = any(i['round']>=interview['round'] and i['status']=='scheduled' and own_panel(actor,i)
+                          for i in q.for_application(interview['application_id']))
+        allowed = panel or privileged or has_permission(actor,'interviews.schedule') or manager or later_panel
+    if not allowed:
+        raise HttpError(404,'Feedback not found')
+    return feedback | {'questions':interview['form_snapshot'],'additional_answers':q.extras(feedback['id'])}
+
+
+@write_transaction
+def confidential(actor, interview_id, payload):
+    actor = current_actor(actor)
+    interview = found(q.get(interview_id),'Interview')
+    feedback = found(q.feedback(interview_id),'Feedback')
+    if not (own_panel(actor,interview) or has_permission(actor,'feedback.confidential') or actor.role=='super_admin'):
+        raise HttpError(403,'Permission denied')
+    q.set_confidential(feedback['id'],payload.confidential)
+    audit(actor.id,'feedback.confidentiality_changed',interview['application_id'],feedback_id=feedback['id'],confidential=payload.confidential)
+    return {'id':feedback['id'],'confidential':payload.confidential}
+
+
+@write_transaction
+def request_skip(actor, interview_id, payload):
+    actor = current_actor(actor)
+    interview = scoped(actor,interview_id)
+    if not own_panel(actor,interview):
+        raise HttpError(403,'Only panel members can request a skip')
+    def run():
+        active(interview)
+        if done(interview):
+            raise HttpError(409,'Feedback is already complete or optional')
+        if any(s['status']=='pending' for s in q.skips(interview_id)):
+            raise HttpError(409,'A skip request is already pending')
+        result = q.request_skip(interview_id,actor.id,payload.reason)
+        for recipient in q.decision_recipients(super_only=True):
+            staff_alert(key=f"skip:{result['id']}:{recipient['user_id']}",recipient=recipient,
+                        application_id=interview['application_id'],title='Feedback skip approval requested',actor_id=actor.id)
+        audit(actor.id,'feedback.skip_requested',interview['application_id'],skip_id=result['id'])
+        return {'id':str(result['id'])}
+    return once(actor,f'skip.request:{interview_id}',payload.request_id,payload.model_dump(),run,interview['application_id'])
+
+
+@write_transaction
+def decide_skip(actor, skip_id, payload):
+    actor = current_actor(actor)
+    super_admin(actor)
+    skip = found(q.skip(skip_id),'Skip request')
+    interview = found(q.get(skip['interview_id']),'Interview')
+    if skip['asked_by']==actor.id or any(p['user_id']==actor.id for p in q.panel(interview['id'])):
+        raise HttpError(403,'You cannot decide your own skip request')
+    def run():
+        active(interview)
+        if skip['status']!='pending' or done(interview):
+            raise HttpError(409,'Skip request is no longer pending')
+        q.decide_skip(skip_id,'approved' if payload.approve else 'declined',actor.id)
+        # Store the decision reason separately from the applicant reason.
+        q.skip_reason(skip_id,payload.reason)
+        audit(actor.id,'feedback.skip_decided',interview['application_id'],skip_id=skip_id,approved=payload.approve)
+        for recipient in q.panel(interview['id']):
+            staff_alert(key=f"skip:{skip_id}:decided:{recipient['user_id']}",recipient=recipient,
+                        application_id=interview['application_id'],title='Feedback skip decision available',actor_id=actor.id)
+        return {'id':str(skip_id)}
+    once(actor,f'skip.decide:{skip_id}',payload.request_id,payload.model_dump(),run,interview['application_id'])
+    return q.skip(skip_id)
+
+
+@write_transaction
+def excuse(actor, interview_id, payload):
+    actor = current_actor(actor)
+    super_admin(actor)
+    interview = found(q.get(interview_id),'Interview')
+    if any(p['user_id']==actor.id for p in q.panel(interview_id)):
+        raise HttpError(403,'A super admin cannot excuse their own panel')
+    def run():
+        active(interview)
+        if done(interview):
+            raise HttpError(409,'Feedback is already complete or optional')
+        q.decline_pending(interview_id,actor.id)
+        result = q.request_skip(interview_id,actor.id,payload.reason)
+        q.decide_skip(result['id'],'excused',actor.id)
+        audit(actor.id,'feedback.excused',interview['application_id'],skip_id=result['id'])
+        return {'id':str(result['id'])}
+    return once(actor,f'skip.excuse:{interview_id}',payload.request_id,payload.model_dump(),run,interview['application_id'])
+
+
+def skip_history(actor, interview_id):
+    interview = scoped(actor,interview_id)
+    if actor.role!='super_admin' and not own_panel(actor,interview) and not has_permission(actor,'interviews.schedule'):
+        raise HttpError(404,'Interview not found')
+    return q.skips(interview_id)
+
+
+def pending_skips(actor, limit=100, offset=0):
+    super_admin(actor)
+    return q.pending_skips(limit,offset)
+
+
+def access_list(actor, interview_id):
+    require_permission(actor,'feedback.confidential')
+    feedback = found(q.feedback(interview_id),'Feedback')
+    return q.access_list(feedback['id'])
+
+
+@write_transaction
+def access(actor, interview_id, payload=None):
+    actor = current_actor(actor)
+    interview = found(q.get(interview_id),'Interview')
+    feedback = found(q.feedback(interview_id),'Feedback')
+    if payload:
+        require_permission(actor,'feedback.confidential')
+        manager_id,status,decider = payload.manager_id,payload.status,actor.id
+    else:
+        employee = found(q.own_employee(actor.id),'Employee')
+        manager_id,status,decider = employee['id'],'pending',None
+    found(q.manager_on_application(interview['application_id'],manager_id),'Manager on this application')
+    old = q.access(feedback['id'],manager_id)
+    if not payload and old and old['status'] in ('pending','granted'):
+        return {'id':old['id'],'status':old['status']}
+    result = q.set_access(feedback['id'],manager_id,status,decider)
+    if not payload:
+        for recipient in q.decision_recipients():
+            staff_alert(key=f"access:{result['id']}:{recipient['user_id']}:{old['status'] if old else 'new'}",recipient=recipient,
+                        application_id=interview['application_id'],title='Confidential feedback access requested',actor_id=actor.id)
+    audit(actor.id,'feedback.access_changed',interview['application_id'],feedback_id=feedback['id'],manager_id=manager_id,status=status)
+    return result
+
+
+@write_transaction
+def request_extra(actor, interview_id, payload):
+    actor = current_actor(actor)
+    require_permission(actor,'forms.edit')
+    feedback = read_feedback(actor,interview_id)
+    interview = q.get(interview_id)
+    def run():
+        if str(payload.question.id) in {str(question['id']) for question in feedback['questions']} or any(
+            str(e['question']['id'])==str(payload.question.id) for e in feedback['additional_answers']):
+            raise HttpError(409,'Question already exists on this form')
+        # The new question is also available on the next scheduled form of this round.
+        config = next((r for r in q.configuration()['rounds'] if r['position']==interview['round']),None)
+        if config:
+            existing = next((question for question in config['questions'] if str(question['id'])==str(payload.question.id)),None)
+            question = payload.question.model_dump(mode='json')
+            if existing and existing!=question:
+                raise HttpError(409,'Question differs from the current round configuration')
+            if not existing:
+                if len(config['questions'])>=50:
+                    raise HttpError(409,'Round already contains the maximum number of questions')
+                q.update_questions(interview['round'],[*config['questions'],question],actor.id)
+        result = q.request_extra(feedback['id'],payload.question,actor.id)
+        for recipient in q.panel(interview_id):
+            staff_alert(key=f"feedback.extra:{result['id']}:{recipient['user_id']}",recipient=recipient,
+                        application_id=interview['application_id'],title='Additional feedback answer requested',actor_id=actor.id)
+        audit(actor.id,'feedback.extra_requested',interview['application_id'],extra_id=result['id'])
+        return {'id':str(result['id'])}
+    return once(actor,f'feedback.extra:{interview_id}',payload.request_id,payload.model_dump(),run,interview['application_id'])
+
+
+@write_transaction
+def answer_extra(actor, extra_id, payload):
+    actor = current_actor(actor)
+    extra = found(q.extra(extra_id),'Additional question')
+    feedback = found(q.feedback_reference(extra['feedback_id']),'Feedback')
+    interview = scoped(actor,feedback['interview_id'])
+    if not own_panel(actor,interview):
+        raise HttpError(403,'Only panel members can answer')
+    def run():
+        if extra['answered_at']:
+            raise HttpError(409,'This additional question is already answered')
+        validate_answer(extra['question'],payload.value)
+        q.answer_extra(extra_id,payload.value,q.own_employee(actor.id)['id'])
+        audit(actor.id,'feedback.extra_answered',interview['application_id'],extra_id=extra_id)
+        return {'id':str(extra_id)}
+    return once(actor,f'feedback.extra.answer:{extra_id}',payload.request_id,payload.model_dump(),run,interview['application_id'])
+
+
+@write_transaction
+def hiring_decision(actor, application_id, payload):
+    actor = current_actor(actor)
+    require_permission(actor,'candidates.manage')
+    application = found(workflow.lock_application(application_id),'Application')
+    def run():
+        if application['stage'] not in ('interviewing','offer','on_hold'):
+            raise HttpError(409,'Use the screening workflow for this application')
+        if application['stage']=='on_hold' and (payload.stage!='interviewing' or not q.for_application(application_id)):
+            raise HttpError(409,'Only an existing interview workflow can resume from hold here')
+        if payload.stage in ('offer','hired'):
+            config = q.configuration()['rounds']
+            interviews = [i for i in q.for_application(application_id) if i['status']=='scheduled']
+            # Never discard historical rounds if settings have since reduced the count.
+            required_count = max([len(config),*[i['round'] for i in interviews]])
+            if not required_count or any(not any(i['round']==position and i['ends_at']<=timezone.now() and done(i) for i in interviews)
+                for position in range(1,required_count+1)):
+                raise HttpError(409,'Complete or excuse all configured interview rounds first')
+        transition(application,payload.stage,actor.id,payload.reason)
+        audit(actor.id,'interviews.hiring_decision',application_id,stage=payload.stage)
+        return {'application_id':str(application_id),'stage':payload.stage}
+    return once(actor,f'interview.hiring:{application_id}',payload.request_id,payload.model_dump(),run,application_id)
+
+
+@write_transaction
+def remind_missing():
+    now = timezone.now().astimezone(LOCAL)
+    if now.weekday()>=5 or q.holiday(now.date()):
+        return 0
+    if now.time().replace(tzinfo=None)<q.configuration()['reminder_time']:
+        return 0
+    grouped = defaultdict(list)
+    for row in q.reminder_rows():
+        grouped[(row['user_id'],row['email'])].append(row)
+    count = 0
+    for (user_id,email), rows in grouped.items():
+        result = messaging.enqueue(dedupe_key=f'feedback.digest:{now.date()}:{user_id}',application_id=None,
+            created_by=None,channel='email',to_email=email,subject='Interview feedback pending',
+            body='Feedback is pending. Open each form:\n'+'\n'.join(f"/recruitment/interviews/{r['id']}/feedback" for r in rows),
+            data={'kind':'feedback_digest','user_id':str(user_id),'interview_ids':[str(r['id']) for r in rows]})
+        count += result is not None
+    return count

@@ -1,0 +1,178 @@
+from datetime import date
+from typing import Annotated, Generic, Literal, TypeVar
+from uuid import UUID
+
+from ninja import Schema
+from pydantic import ConfigDict, Field, StrictBool, StringConstraints, field_validator
+
+Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+Email = Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=254)]
+ShortText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)]
+LongText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)]
+Role = Literal["employee", "hr", "admin", "super_admin"]
+Provider = Literal["google_meet", "zoom", "in_person"]
+T = TypeVar("T")
+
+
+class Input(Schema):
+    model_config = ConfigDict(extra="forbid")
+
+    @field_validator('*', mode='before')
+    @classmethod
+    def reject_null_character(cls, value):
+        if isinstance(value, str) and '\x00' in value:
+            raise ValueError('Text cannot contain a null character')
+        return value
+
+
+class Page(Schema, Generic[T]):
+    items: list[T]
+    total: int
+    limit: int
+    offset: int
+
+
+class UserSummary(Schema):
+    id: UUID
+    email: str
+    name: str
+    role: Role
+    is_active: bool
+
+
+class UserDetail(UserSummary):
+    permissions: list[str]
+
+
+class EmployeeFields(Input):
+    job_title: Name
+    joined_on: date
+    team_id: UUID | None = None
+    manager_id: UUID | None = None
+    meeting_provider: Provider = "google_meet"
+    left_on: date | None = None
+    phone: ShortText | None = None
+    personal_email: Email | None = None
+    date_of_birth: date | None = None
+    address: LongText | None = None
+    emergency_contact_name: ShortText | None = None
+    emergency_contact_phone: ShortText | None = None
+
+
+class UserCreate(Input):
+    email: Email
+    name: Name
+    role: Role
+    permissions: dict[str, StrictBool] = Field(default_factory=dict, max_length=100)
+    employee: EmployeeFields | None = None
+
+
+class UserPatch(Input):
+    name: Name | None = None
+    role: Role | None = None
+    permissions: dict[str, StrictBool] | None = Field(default=None, max_length=100)
+
+
+class PermissionChanges(Input):
+    permissions: dict[str, StrictBool] = Field(max_length=100)
+
+
+class PermissionOut(Schema):
+    key: str
+    name: str
+    description: str
+
+
+class DepartmentCreate(Input):
+    name: Name
+    head_id: UUID | None = None
+
+
+class DepartmentPatch(Input):
+    name: Name | None = None
+    head_id: UUID | None = None
+    is_active: StrictBool | None = None
+
+
+class DepartmentOut(Schema):
+    id: UUID
+    name: str
+    head_id: UUID | None
+    is_active: bool
+
+
+class TeamCreate(Input):
+    name: Name
+    department_id: UUID
+    parent_team_id: UUID | None = None
+    manager_id: UUID | None = None
+
+
+class TeamPatch(Input):
+    name: Name | None = None
+    department_id: UUID | None = None
+    parent_team_id: UUID | None = None
+    manager_id: UUID | None = None
+    is_active: StrictBool | None = None
+
+
+class TeamOut(Schema):
+    id: UUID
+    name: str
+    department_id: UUID
+    manager_id: UUID | None
+    parent_team_id: UUID | None
+    is_active: bool
+
+
+class TeamListOut(TeamOut):
+    selectable: bool
+
+
+class WorkEmployee(Schema):
+    id: UUID
+    user_id: UUID
+    name: str
+    job_title: str
+    team_id: UUID | None
+    team_name: str | None
+    department_id: UUID | None
+    department_name: str | None
+    manager_id: UUID | None
+    meeting_provider: Provider
+
+
+class EmployeeOut(WorkEmployee):
+    role: Role
+    joined_on: date
+    left_on: date | None
+    application_id: UUID | None
+    phone: str | None
+    personal_email: str | None
+    date_of_birth: date | None
+    address: str | None
+    emergency_contact_name: str | None
+    emergency_contact_phone: str | None
+
+
+class EmployeeCreate(EmployeeFields):
+    user_id: UUID
+
+
+class EmployeePatch(Input):
+    job_title: Name | None = None
+    joined_on: date | None = None
+    team_id: UUID | None = None
+    manager_id: UUID | None = None
+    meeting_provider: Provider | None = None
+    left_on: date | None = None
+    phone: ShortText | None = None
+    personal_email: Email | None = None
+    date_of_birth: date | None = None
+    address: LongText | None = None
+    emergency_contact_name: ShortText | None = None
+    emergency_contact_phone: ShortText | None = None
+
+
+class MeetingPreference(Input):
+    meeting_provider: Provider

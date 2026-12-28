@@ -1,10 +1,12 @@
-"""Development identity adapter. Production identity is intentionally not implemented here."""
+"""Server-side Google sessions over the schema's users table."""
 
 from dataclasses import dataclass
 from uuid import UUID
 
 from django.conf import settings
+from ninja.security import APIKeyCookie
 
+from apps.accounts.queries import identity_matches
 from apps.common.queries.users import get_active_user_with_permissions
 
 
@@ -17,19 +19,20 @@ class AuthenticatedUser:
     permissions: frozenset[str]
 
 
-def authenticate_development_request(request) -> AuthenticatedUser | None:
-    """Authenticate a local request by user UUID only when debug auth is explicitly enabled."""
-    if not getattr(settings, "DEV_AUTH_ENABLED", False):
-        return None
-
-    raw_user_id = request.headers.get("X-Dev-User-ID", "")
+def authenticate_session(request) -> AuthenticatedUser | None:
+    raw_user_id = request.session.get("user_id", "")
     try:
         user_id = UUID(raw_user_id)
     except (AttributeError, TypeError, ValueError):
         return None
 
     row = get_active_user_with_permissions(user_id)
-    if row is None:
+    identity = identity_matches(user_id=user_id, subject=request.session.get("google_subject", ""))
+    if (row is None or identity is None
+            or identity["hosted_domain"] not in settings.GOOGLE_ALLOWED_DOMAINS
+            or row["email"].lower() != request.session.get("authenticated_email")
+            or row["email"].rsplit("@", 1)[-1].lower() not in settings.GOOGLE_ALLOWED_DOMAINS):
+        request.session.flush()
         return None
 
     return AuthenticatedUser(
@@ -39,3 +42,11 @@ def authenticate_development_request(request) -> AuthenticatedUser | None:
         role=row["role"],
         permissions=frozenset(row["permissions"]),
     )
+
+
+class GoogleSessionAuth(APIKeyCookie):
+    # APIKeyCookie enforces CSRF on unsafe Ninja requests; a plain callable does not.
+    param_name = settings.SESSION_COOKIE_NAME
+
+    def authenticate(self, request, key):
+        return authenticate_session(request)

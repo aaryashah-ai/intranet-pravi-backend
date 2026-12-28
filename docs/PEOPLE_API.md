@@ -1,0 +1,167 @@
+# Phase 2: shared people and organization APIs
+
+Backend-only implementation of account/permission administration and the shared records
+needed by recruitment and leave. Uses PRD A2, A6 and A8 plus employee/reporting foundations
+from H1/H2. Frontend screens and staging acceptance are separate work. Employee document
+storage and automatic hired-candidate conversion are not implemented by this phase.
+
+All paths below start with `/api/v1/people`. Google session authentication is required.
+Unsafe requests also require Django's CSRF cookie and `X-CSRFToken`; obtain a token from
+`GET /accounts/csrf/`. Test sessions exist only in automated fixtures. There is no public
+registration or development login header.
+
+## Accounts and powers
+
+| Method and path | Access and behavior |
+|---|---|
+| `GET /permissions/` | `people.manage`; fixed catalog of assignable powers |
+| `GET /users/` | `people.manage`; paginated work-account summaries |
+| `POST /users/` | `people.manage`; creates account, default powers, optional overrides and employee record atomically |
+| `GET /users/{user_id}/` | `people.manage`; account and explicit permission keys |
+| `PATCH /users/{user_id}/` | `people.manage`; name, role and optional permission overrides |
+| `PATCH /users/{user_id}/permissions/` | `people.manage`; atomic grant/revoke batch, preserving unmentioned powers |
+| `POST /users/{user_id}/deactivate/` | `people.manage`; idempotent deactivation |
+
+Only a super admin can create or modify admin/super-admin accounts. A delegated
+`people.manage` power allows other roles to administer ordinary employee and HR accounts;
+the displayed role alone grants no administration power. Nobody can change their own
+powers, change their own role or deactivate themselves. An active super admin must remain.
+
+Creating a role grants its starting set even when the creating admin does not hold those
+starting powers. Further overrides require the actor's power, or the target role's usual
+starting set. Reserved settings/skip/admin-creation privileges are not in the catalog.
+`calls.log` is HR-only and requires `pay.view`. Batch updates handle that dependency
+regardless of JSON key order. Moving an HR account to another role removes call logging;
+other explicit grants remain unchanged and should be reviewed as part of the role change.
+
+Example create body (use the real configured company domain):
+
+```json
+{
+  "email": "new.person@example.test",
+  "name": "Example Person",
+  "role": "employee",
+  "permissions": {"reviews.do": true},
+  "employee": {
+    "job_title": "Engineer",
+    "joined_on": "2026-01-01"
+  }
+}
+```
+
+Optional `team_id` and `manager_id` are employee/team UUIDs, not user UUIDs. A failed
+override or profile validation rolls back the entire account and its audit records.
+Emails are trimmed, normalized and checked against exact company domains. Duplicate
+case-insensitive emails return 409. Login email, active state and Google subject are not
+accepted as generic patch fields. Use the deactivation operation for offboarding.
+
+Example permission patch:
+
+```json
+{"permissions": {"reviews.do": true, "interviews.take": false}}
+```
+
+## Departments and teams
+
+| Method and path | Behavior |
+|---|---|
+| `GET /departments/` | Paginated departments; optional `active=true` or `active=false` |
+| `POST /departments/` | Create with `name` and optional employee `head_id` |
+| `GET /departments/{id}/` | Read an existing department, including retired ones |
+| `PATCH /departments/{id}/` | Change `name`, `head_id` or `is_active` |
+| `GET /teams/` | Paginated teams; optional `department_id` and effective `active` filter |
+| `POST /teams/` | Create with `name`, required `department_id`, optional `parent_team_id` and employee `manager_id` |
+| `GET /teams/{id}/` | Read existing team metadata |
+| `PATCH /teams/{id}/` | Change those fields or `is_active` |
+
+Writes require `departments.manage`, independently of `people.manage`. Organizational
+reads require at least one of people/department administration, job/candidate management,
+review assignment, interview scheduling or leave administration. An ordinary employee
+without those powers uses their own profile instead of a global administrative list.
+
+Department names are unique ignoring case. A parent team must be active and in the same
+department; self and descendant parents are refused. Team names follow the schema's
+unique-name constraint. Heads/managers must be active, currently employed people when assigned.
+
+Moving a team changes its entire subtree's department in one transaction. Employees inherit
+that department from their team without copying department_id into employee rows. If the
+moving team has a parent outside that subtree, supply a suitable new parent or
+`"parent_team_id": null` in the same patch. Each changed team gets an audit event.
+
+Retiring a team retires its descendants. Reactivating a parent leaves intentionally retired
+children retired; reactivate children explicitly afterward. Retiring a department makes its
+teams unselectable without deleting or changing their historical links. Team list
+`selectable` means both team and department are active; `active` filters this effective
+value, while `is_active` preserves the team's own retirement flag.
+
+Existing retired records remain readable. They cannot be selected for new teams or new
+employee assignments. No hard-delete endpoint is exposed, preserving jobs and history.
+
+## Employees, directory and reporting
+
+| Method and path | Access and behavior |
+|---|---|
+| `POST /employees/` | `people.manage`; employee record for an existing active user |
+| `GET /employees/` | `people.manage`; paginated private profiles within actor's administration scope |
+| `GET /employees/me/` | Own private profile, or 404 if not yet provisioned |
+| `GET /employees/{employee_id}/` | Own profile or authorized people administrator; otherwise 404 |
+| `PATCH /employees/{employee_id}/` | `people.manage`; update work/personal record within administration scope |
+| `PATCH /employees/me/meeting-preference/` | Own meeting provider only |
+| `GET /directory/` | Active employee work metadata for authorized selectors |
+| `GET /direct-reports/` | Current user's active direct reports, using employees.manager_id |
+| `GET /reporting-tree/` | Work metadata and manager IDs for people/department/leave administrators |
+
+User IDs and employee IDs are distinct. Admins cannot read or change another admin/super
+admin's private employee record. People administrators can read their own private record;
+every user can read their own. SQL ownership predicates enforce private reads. No arbitrary
+actor ID, role, Google identity, user link or hiring application link is accepted in a profile patch.
+
+Employee creation needs `user_id`, `job_title` and `joined_on`. Optional fields are team,
+manager, meeting_provider (`google_meet`, `zoom`, `in_person`), left_on, phone,
+personal_email, date_of_birth, address, emergency_contact_name and emergency_contact_phone.
+Dates use `YYYY-MM-DD`; left_on must not precede joined_on. Optional fields can be cleared
+with null; required fields cannot. Leave the application link empty for existing staff.
+The future hiring service owns conversion and linking, rather than a client-supplied ID.
+
+Ending an employee record via left_on does not automatically deactivate its account.
+Use the account deactivation endpoint when access must end; scheduled offboarding is
+not part of this phase. Former staff and future joiners are excluded from current selectors.
+
+The work directory returns IDs, display name, title, team/department, reporting manager
+and meeting preference. It never returns phone, personal email, birth date, address or
+emergency contacts. Full work-directory access requires people, department or leave
+administration. Otherwise review assigners must request `?permission=reviews.do`, and
+interview schedulers must request `?permission=interviews.take`. Those queries check the
+current explicit grant, so revoking it removes that person immediately. Review/interview
+participation alone does not permit listing everybody.
+
+Reporting-tree rows include historical work records to preserve ancestor links, with no
+private profile fields. The frontend can assemble a tree using id and manager_id. Managers
+without administrative powers use their own direct-reports list. Manager status is a
+relationship, not a new user role or an automatically granted administrative permission.
+
+## Transactions, privacy and errors
+
+Lists are `{items, total, limit, offset}` with default limit 50 and maximum 100; direct
+reports and reporting-tree endpoints return work-record arrays. All API responses are
+marked `private, no-store`. Request schemas reject unrecognized properties, malformed IDs
+and invalid enum/boolean values. Permission booleans must be JSON true/false, not strings.
+
+Semantic errors return 400, missing authentication 401, denied powers 403, missing/scoped
+records 404, unique conflicts 409 and schema validation errors 422. Do not depend on raw
+database exception text. Missing company-domain configuration prevents provisioning.
+
+Every mutation and its audit records share a transaction. Permission rows record their
+granting user. Other audits retain changed field names and structural old/new values
+(IDs, role, active state, meeting preference); personal values are omitted to honor the
+schema's permanent-audit privacy rule. A no-op does not create another audit event.
+
+Infrequent people/organization writes use the same PostgreSQL transaction advisory lock
+before any row locks. This prevents concurrent reparenting from creating a loop and
+serializes account role/deactivation changes against organization changes. Future writers
+must use the services or the same lock order. Leave workflows should not call people
+mutation services while already holding leave/employee balance row locks.
+
+No migration is required beyond 0003. This phase uses existing tables. Google credentials,
+the real company domain, live browser testing and staging acceptance remain environment/
+integration work; these APIs do not bypass Google login to make local development easier.
