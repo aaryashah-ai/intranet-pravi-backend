@@ -1,0 +1,237 @@
+import json
+
+import pytest
+from django.db import connection
+from ninja.errors import HttpError
+
+from apps.common.authentication import AuthenticatedUser
+from apps.common.queries.users import get_active_user_with_permissions
+from apps.common.services.accounts import create_account, deactivate_account, set_user_permission
+
+
+def insert_actor(*, role, permissions):
+    from uuid import uuid4
+
+    actor_id = uuid4()
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "INSERT INTO users (id, email, name, role) VALUES (%s, %s, %s, %s)",
+            (actor_id, f"{actor_id}@example.test", "Actor", role),
+        )
+        for permission_key in permissions:
+            cursor.execute(
+                """
+                INSERT INTO user_permissions (user_id, permission_id, granted_by)
+                SELECT %s, id, %s FROM permissions WHERE key = %s
+                """,
+                (actor_id, actor_id, permission_key),
+            )
+    return AuthenticatedUser(
+        id=actor_id,
+        email=f"{actor_id}@example.test",
+        name="Actor",
+        role=role,
+        permissions=frozenset(permissions),
+    )
+
+
+def insert_target(*, role="employee"):
+    from uuid import uuid4
+
+    user_id = uuid4()
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "INSERT INTO users (id, email, name, role) VALUES (%s, %s, %s, %s)",
+            (user_id, f"{user_id}@example.test", "Target", role),
+        )
+    return user_id
+
+
+@pytest.mark.django_db
+def test_account_creation_grants_role_defaults():
+    actor = insert_actor(role="super_admin", permissions={"people.manage"})
+
+    user_id = create_account(
+        actor,
+        email="  New.HR@Example.Test ",
+        name=" New HR ",
+        role="hr",
+    )
+
+    created = get_active_user_with_permissions(user_id)
+    assert created["email"] == "new.hr@example.test"
+    assert created["name"] == "New HR"
+    assert {"jobs.manage", "calls.log", "pay.view", "leave.manage"} <= set(created["permissions"])
+    assert "people.manage" not in created["permissions"]
+
+
+@pytest.mark.django_db
+def test_admin_can_grant_a_permission_the_admin_holds():
+    actor = insert_actor(role="admin", permissions={"people.manage", "jobs.manage"})
+    target_id = insert_target()
+
+    set_user_permission(actor, target_user_id=target_id, permission_key="jobs.manage", enabled=True)
+
+    target = get_active_user_with_permissions(target_id)
+    assert "jobs.manage" in target["permissions"]
+
+
+@pytest.mark.django_db
+def test_admin_cannot_grant_a_permission_the_admin_does_not_hold():
+    actor = insert_actor(role="admin", permissions={"people.manage", "jobs.manage"})
+    target_id = insert_target()
+
+    with pytest.raises(HttpError) as error:
+        set_user_permission(actor, target_user_id=target_id, permission_key="candidates.manage", enabled=True)
+
+    assert error.value.status_code == 403
+
+
+@pytest.mark.django_db
+def test_admin_cannot_change_an_admin_account():
+    actor = insert_actor(role="admin", permissions={"people.manage", "jobs.manage"})
+    target_id = insert_target(role="admin")
+
+    with pytest.raises(HttpError) as error:
+        set_user_permission(actor, target_user_id=target_id, permission_key="jobs.manage", enabled=False)
+
+    assert error.value.status_code == 403
+
+
+@pytest.mark.django_db
+def test_user_cannot_change_own_permissions():
+    actor = insert_actor(role="super_admin", permissions={"people.manage", "jobs.manage"})
+
+    with pytest.raises(HttpError) as error:
+        set_user_permission(actor, target_user_id=actor.id, permission_key="jobs.manage", enabled=False)
+
+    assert error.value.status_code == 403
+
+
+@pytest.mark.django_db
+def test_calls_log_can_only_be_granted_to_hr():
+    actor = insert_actor(role="super_admin", permissions={"people.manage"})
+    target_id = insert_target(role="employee")
+
+    with pytest.raises(HttpError) as error:
+        set_user_permission(actor, target_user_id=target_id, permission_key="calls.log", enabled=True)
+
+    assert error.value.status_code == 400
+
+
+@pytest.mark.django_db
+def test_admin_cannot_deactivate_super_admin():
+    actor = insert_actor(role="admin", permissions={"people.manage"})
+    target_id = insert_target(role="super_admin")
+
+    with pytest.raises(HttpError) as error:
+        deactivate_account(actor, target_user_id=target_id)
+
+    assert error.value.status_code == 403
+
+
+@pytest.mark.django_db
+def test_super_admin_can_deactivate_another_super_admin_and_leave_one_active():
+    actor = insert_actor(role="super_admin", permissions={"people.manage"})
+    target_id = insert_target(role="super_admin")
+
+    assert deactivate_account(actor, target_user_id=target_id) is True
+    assert get_active_user_with_permissions(target_id) is None
+    assert get_active_user_with_permissions(actor.id) is not None
+
+
+@pytest.mark.django_db
+def test_account_cannot_deactivate_itself():
+    actor = insert_actor(role="super_admin", permissions={"people.manage"})
+
+    with pytest.raises(HttpError) as error:
+        deactivate_account(actor, target_user_id=actor.id)
+
+    assert error.value.status_code == 403
+
+
+@pytest.mark.django_db
+def test_admin_can_restore_hr_starting_powers_without_holding_them():
+    actor = insert_actor(role="admin", permissions={"people.manage"})
+    target_id = insert_target(role="hr")
+    set_user_permission(actor, target_user_id=target_id, permission_key="pay.view", enabled=True)
+    set_user_permission(actor, target_user_id=target_id, permission_key="calls.log", enabled=True)
+    target = get_active_user_with_permissions(target_id)
+    assert {"pay.view", "calls.log"} <= set(target["permissions"])
+
+
+@pytest.mark.django_db
+def test_call_logging_requires_pay_access_and_prevents_removing_it_first():
+    actor = insert_actor(role="super_admin", permissions={"people.manage"})
+    target_id = insert_target(role="hr")
+    with pytest.raises(HttpError, match="Grant pay.view"):
+        set_user_permission(actor, target_user_id=target_id, permission_key="calls.log", enabled=True)
+    set_user_permission(actor, target_user_id=target_id, permission_key="pay.view", enabled=True)
+    set_user_permission(actor, target_user_id=target_id, permission_key="calls.log", enabled=True)
+    with pytest.raises(HttpError, match="Revoke calls.log"):
+        set_user_permission(actor, target_user_id=target_id, permission_key="pay.view", enabled=False)
+    set_user_permission(actor, target_user_id=target_id, permission_key="calls.log", enabled=False)
+    set_user_permission(actor, target_user_id=target_id, permission_key="pay.view", enabled=False)
+    assert get_active_user_with_permissions(target_id)["permissions"] == []
+
+
+@pytest.mark.django_db
+def test_permission_audit_records_actual_changes_and_omits_personal_data():
+    from apps.common.db.queries import fetch_all
+
+    actor = insert_actor(role="super_admin", permissions={"people.manage"})
+    target_id = insert_target()
+    for enabled in (True, True, False, False):
+        set_user_permission(actor, target_user_id=target_id, permission_key="reviews.do", enabled=enabled)
+    events = fetch_all("SELECT * FROM audit_events WHERE entity_id = %s ORDER BY at", (str(target_id),))
+    assert len(events) == 2
+    assert {event["action"] for event in events} == {"permission.granted", "permission.revoked"}
+    for event in events:
+        assert event["actor_id"] == actor.id
+        new_value = json.loads(event["new_value"])
+        old_value = json.loads(event["old_value"])
+        assert new_value["permission"] == "reviews.do"
+        assert new_value["enabled"] != old_value["enabled"]
+        assert set(new_value) == {"permission", "enabled"}
+
+
+@pytest.mark.django_db
+def test_account_creation_audits_default_grants_including_departments():
+    from apps.common.db.queries import fetch_all
+
+    actor = insert_actor(role="super_admin", permissions={"people.manage"})
+    user_id = create_account(actor, email="new-admin@example.test", name="Admin", role="admin")
+    created = get_active_user_with_permissions(user_id)
+    assert "departments.manage" in created["permissions"]
+    assert "calls.log" not in created["permissions"]
+    events = fetch_all("SELECT * FROM audit_events WHERE entity_id = %s", (str(user_id),))
+    assert len(events) == len(created["permissions"]) + 1
+    assert {json.loads(event["new_value"])["permission"] for event in events
+            if event["action"] == "permission.granted"} == set(created["permissions"])
+
+
+@pytest.mark.django_db
+def test_deactivation_audited_once():
+    from apps.common.db.queries import fetch_all
+
+    actor = insert_actor(role="super_admin", permissions={"people.manage"})
+    target_id = insert_target()
+    assert deactivate_account(actor, target_user_id=target_id)
+    assert not deactivate_account(actor, target_user_id=target_id)
+    events = fetch_all("SELECT * FROM audit_events WHERE entity_id = %s", (str(target_id),))
+    assert len(events) == 1
+    assert json.loads(events[0]["new_value"]) == {"is_active": False}
+
+
+@pytest.mark.django_db
+def test_permission_change_rolls_back_when_audit_write_fails(monkeypatch):
+    actor = insert_actor(role="super_admin", permissions={"people.manage"})
+    target_id = insert_target()
+
+    def fail_audit(**kwargs):
+        raise RuntimeError("Audit unavailable")
+
+    monkeypatch.setattr("apps.common.services.accounts.record_event", fail_audit)
+    with pytest.raises(RuntimeError, match="Audit unavailable"):
+        set_user_permission(actor, target_user_id=target_id, permission_key="reviews.do", enabled=True)
+    assert get_active_user_with_permissions(target_id)["permissions"] == []
