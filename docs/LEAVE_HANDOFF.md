@@ -29,7 +29,8 @@ ownership and requirements, not implemented leave behavior.
   abuse protection and nullable actors for anonymous history). Migration 0005 belongs to
   review/screening (command receipts, notification deduplication, move ordering and automatic
   assignment actors). Migration 0006 belongs to interview scheduling history, form snapshots,
-  skip decision reasons and additional answers. Coordinate 0007 onward.
+  skip decision reasons and additional answers. Migration 0007 joins recruitment with
+  the independent 0003_leave_constraints branch. Coordinate 0008 onward.
   Staff mutations must still supply their authenticated actor; null is only for anonymous intake.
 - Existing tables: employees, teams, departments, holidays, leave_requests,
   leave_request_cc, leave_entries, settings, notifications, email_outbox and audit_events.
