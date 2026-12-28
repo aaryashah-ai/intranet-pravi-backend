@@ -19,6 +19,7 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "apps.common.db.apps.DatabaseSchemaConfig",
     "apps.core.apps.CoreConfig",
+    "apps.hrms.apps.HrmsConfig",
 ]
 
 MIDDLEWARE = [
