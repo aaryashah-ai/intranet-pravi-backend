@@ -1,0 +1,363 @@
+"""Parameterized SQL queries for leave requests, CC recipients, and request audit history."""
+
+from datetime import date, datetime
+from decimal import Decimal
+from uuid import UUID
+
+from apps.common.db.queries import execute, fetch_all, fetch_one
+
+
+def has_overlapping_request(employee_id: UUID, from_day: date, to_day: date) -> bool:
+    row = fetch_one(
+        """
+        SELECT 1 AS exists
+        FROM leave_requests
+        WHERE employee_id = %s
+          AND status IN ('pending', 'approved')
+          AND from_day <= %s
+          AND to_day >= %s
+        LIMIT 1
+        """,
+        (employee_id, to_day, from_day),
+    )
+    return row is not None
+
+
+def insert_leave_request(
+    *,
+    employee_id: UUID,
+    from_day: date,
+    to_day: date,
+    days: Decimal,
+    reason: str,
+    approver_id: UUID,
+    escalated_at: datetime | None,
+) -> dict:
+    row = fetch_one(
+        """
+        INSERT INTO leave_requests (
+            employee_id, from_day, to_day, days, reason, status, approver_id, escalated_at
+        )
+        VALUES (%s, %s, %s, %s, %s, 'pending', %s, %s)
+        RETURNING
+            id, employee_id, from_day, to_day, days, reason, status,
+            approver_id, escalated_at, decided_by, decision_note,
+            requested_at, decided_at
+        """,
+        (employee_id, from_day, to_day, days, reason, approver_id, escalated_at),
+    )
+    if row is None:
+        raise RuntimeError("Failed to insert leave request")
+    return row
+
+
+def insert_leave_request_cc(leave_request_id: UUID, cc_employee_ids: list[UUID]) -> None:
+    for cc_id in cc_employee_ids:
+        execute(
+            """
+            INSERT INTO leave_request_cc (leave_request_id, employee_id)
+            VALUES (%s, %s)
+            ON CONFLICT (leave_request_id, employee_id) DO NOTHING
+            """,
+            (leave_request_id, cc_id),
+        )
+
+
+def get_leave_request_for_update(request_id: UUID) -> dict | None:
+    return fetch_one(
+        """
+        SELECT
+            lr.id,
+            lr.employee_id,
+            lr.from_day,
+            lr.to_day,
+            lr.days,
+            lr.reason,
+            lr.status,
+            lr.approver_id,
+            lr.escalated_at,
+            lr.decided_by,
+            lr.decision_note,
+            lr.requested_at,
+            lr.decided_at,
+            approver_user.is_active AS approver_is_active,
+            approver_emp.left_on AS approver_left_on
+        FROM leave_requests AS lr
+        JOIN employees AS approver_emp ON approver_emp.id = lr.approver_id
+        JOIN users AS approver_user ON approver_user.id = approver_emp.user_id
+        WHERE lr.id = %s
+        FOR UPDATE OF lr
+        """,
+        (request_id,),
+    )
+
+
+def get_leave_request_detail(request_id: UUID) -> dict | None:
+    """Fetch request detail with safe employee/approver display names (no personal contact fields)."""
+    row = fetch_one(
+        """
+        SELECT
+            lr.id,
+            lr.employee_id,
+            emp_user.name AS employee_name,
+            emp.job_title AS employee_job_title,
+            emp.team_id AS employee_team_id,
+            lr.from_day,
+            lr.to_day,
+            lr.days,
+            lr.reason,
+            lr.status,
+            lr.approver_id,
+            approver_user.name AS approver_name,
+            approver_user.is_active AS approver_is_active,
+            lr.escalated_at,
+            lr.decided_by,
+            decider_user.name AS decided_by_name,
+            lr.decision_note,
+            lr.requested_at,
+            lr.decided_at
+        FROM leave_requests AS lr
+        JOIN employees AS emp ON emp.id = lr.employee_id
+        JOIN users AS emp_user ON emp_user.id = emp.user_id
+        JOIN employees AS approver ON approver.id = lr.approver_id
+        JOIN users AS approver_user ON approver_user.id = approver.user_id
+        LEFT JOIN users AS decider_user ON decider_user.id = lr.decided_by
+        WHERE lr.id = %s
+        """,
+        (request_id,),
+    )
+    if row is None:
+        return None
+
+    cc_rows = fetch_all(
+        """
+        SELECT cc.employee_id, u.name
+        FROM leave_request_cc AS cc
+        JOIN employees AS e ON e.id = cc.employee_id
+        JOIN users AS u ON u.id = e.user_id
+        WHERE cc.leave_request_id = %s
+        ORDER BY u.name ASC, cc.employee_id ASC
+        """,
+        (request_id,),
+    )
+    row["cc_employees"] = cc_rows
+    return row
+
+
+def is_cc_recipient(request_id: UUID, employee_id: UUID) -> bool:
+    row = fetch_one(
+        """
+        SELECT 1 AS exists
+        FROM leave_request_cc
+        WHERE leave_request_id = %s
+          AND employee_id = %s
+        LIMIT 1
+        """,
+        (request_id, employee_id),
+    )
+    return row is not None
+
+
+def list_leave_requests(
+    *,
+    employee_id: UUID | None = None,
+    status: str | None = None,
+    from_day: date | None = None,
+    to_day: date | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> list[dict]:
+    clauses: list[str] = []
+    params: list[object] = []
+
+    if employee_id is not None:
+        clauses.append("lr.employee_id = %s")
+        params.append(employee_id)
+    if status is not None:
+        clauses.append("lr.status = %s")
+        params.append(status)
+    if from_day is not None:
+        clauses.append("lr.to_day >= %s")
+        params.append(from_day)
+    if to_day is not None:
+        clauses.append("lr.from_day <= %s")
+        params.append(to_day)
+
+    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    params.extend((limit, offset))
+    return fetch_all(
+        f"""
+        SELECT
+            lr.id,
+            lr.employee_id,
+            emp_user.name AS employee_name,
+            lr.from_day,
+            lr.to_day,
+            lr.days,
+            lr.status,
+            lr.approver_id,
+            approver_user.name AS approver_name,
+            lr.escalated_at,
+            lr.decided_by,
+            lr.requested_at,
+            lr.decided_at
+        FROM leave_requests AS lr
+        JOIN employees AS emp ON emp.id = lr.employee_id
+        JOIN users AS emp_user ON emp_user.id = emp.user_id
+        JOIN employees AS approver ON approver.id = lr.approver_id
+        JOIN users AS approver_user ON approver_user.id = approver.user_id
+        {where_sql}
+        ORDER BY lr.requested_at DESC, lr.id DESC
+        LIMIT %s OFFSET %s
+        """,
+        params,
+    )
+
+
+def list_approval_queue(
+    *,
+    approver_employee_id: UUID | None,
+    include_escalated: bool,
+    exclude_employee_id: UUID | None,
+    status: str | None = "pending",
+    limit: int = 50,
+    offset: int = 0,
+) -> list[dict]:
+    """List approval queue scoped to assigned manager and/or escalated HR queue, never self."""
+    scope_clauses: list[str] = []
+    params: list[object] = []
+
+    if approver_employee_id is not None:
+        scope_clauses.append("lr.approver_id = %s")
+        params.append(approver_employee_id)
+    if include_escalated:
+        scope_clauses.append(
+            "(lr.escalated_at IS NOT NULL OR approver_user.is_active = FALSE OR approver.left_on IS NOT NULL)"
+        )
+
+    if not scope_clauses:
+        return []
+
+    clauses = [f"({' OR '.join(scope_clauses)})"]
+    if exclude_employee_id is not None:
+        clauses.append("lr.employee_id <> %s")
+        params.append(exclude_employee_id)
+    if status is not None:
+        clauses.append("lr.status = %s")
+        params.append(status)
+
+    params.extend((limit, offset))
+    return fetch_all(
+        f"""
+        SELECT
+            lr.id,
+            lr.employee_id,
+            emp_user.name AS employee_name,
+            emp.job_title AS employee_job_title,
+            lr.from_day,
+            lr.to_day,
+            lr.days,
+            lr.status,
+            lr.approver_id,
+            approver_user.name AS approver_name,
+            lr.escalated_at,
+            lr.decided_by,
+            lr.requested_at,
+            lr.decided_at
+        FROM leave_requests AS lr
+        JOIN employees AS emp ON emp.id = lr.employee_id
+        JOIN users AS emp_user ON emp_user.id = emp.user_id
+        JOIN employees AS approver ON approver.id = lr.approver_id
+        JOIN users AS approver_user ON approver_user.id = approver.user_id
+        WHERE {' AND '.join(clauses)}
+        ORDER BY (lr.escalated_at IS NOT NULL) DESC, lr.requested_at ASC, lr.id ASC
+        LIMIT %s OFFSET %s
+        """,
+        params,
+    )
+
+
+def mark_request_approved(
+    request_id: UUID,
+    *,
+    decided_by: UUID,
+    decision_note: str | None,
+) -> dict:
+    row = fetch_one(
+        """
+        UPDATE leave_requests
+        SET status = 'approved',
+            decided_by = %s,
+            decision_note = %s,
+            decided_at = now()
+        WHERE id = %s
+          AND status = 'pending'
+        RETURNING
+            id, employee_id, from_day, to_day, days, reason, status,
+            approver_id, escalated_at, decided_by, decision_note,
+            requested_at, decided_at
+        """,
+        (decided_by, decision_note, request_id),
+    )
+    if row is None:
+        raise RuntimeError("Leave request could not be transitioned to approved")
+    return row
+
+
+def mark_request_rejected(
+    request_id: UUID,
+    *,
+    decided_by: UUID,
+    decision_note: str,
+) -> dict:
+    row = fetch_one(
+        """
+        UPDATE leave_requests
+        SET status = 'rejected',
+            decided_by = %s,
+            decision_note = %s,
+            decided_at = now()
+        WHERE id = %s
+          AND status = 'pending'
+        RETURNING
+            id, employee_id, from_day, to_day, days, reason, status,
+            approver_id, escalated_at, decided_by, decision_note,
+            requested_at, decided_at
+        """,
+        (decided_by, decision_note, request_id),
+    )
+    if row is None:
+        raise RuntimeError("Leave request could not be transitioned to rejected")
+    return row
+
+
+def mark_request_cancelled(request_id: UUID) -> dict:
+    row = fetch_one(
+        """
+        UPDATE leave_requests
+        SET status = 'cancelled'
+        WHERE id = %s
+          AND status IN ('pending', 'approved')
+        RETURNING
+            id, employee_id, from_day, to_day, days, reason, status,
+            approver_id, escalated_at, decided_by, decision_note,
+            requested_at, decided_at
+        """,
+        (request_id,),
+    )
+    if row is None:
+        raise RuntimeError("Leave request could not be transitioned to cancelled")
+    return row
+
+
+def list_request_audit_history(request_id: UUID) -> list[dict]:
+    return fetch_all(
+        """
+        SELECT id, actor_id, action, old_value, new_value, at
+        FROM audit_events
+        WHERE entity = 'leave_requests'
+          AND entity_id = %s
+        ORDER BY at ASC
+        """,
+        (str(request_id),),
+    )

@@ -1,0 +1,181 @@
+"""Parameterized SQL queries for employee lookups without leaking PII."""
+
+from datetime import date
+from uuid import UUID
+
+from apps.common.db.queries import fetch_all, fetch_one
+
+
+def get_employee_by_user_id(user_id: UUID) -> dict | None:
+    return fetch_one(
+        """
+        SELECT
+            e.id,
+            e.user_id,
+            u.name,
+            e.job_title,
+            e.team_id,
+            e.manager_id,
+            e.joined_on,
+            e.left_on,
+            u.is_active
+        FROM employees AS e
+        JOIN users AS u ON u.id = e.user_id
+        WHERE e.user_id = %s
+        """,
+        (user_id,),
+    )
+
+
+def get_employee_for_update(employee_id: UUID) -> dict | None:
+    """Lock the employee row so concurrent balance/credit operations serialize per employee."""
+    return fetch_one(
+        """
+        SELECT
+            e.id,
+            e.user_id,
+            e.manager_id,
+            e.team_id,
+            e.joined_on,
+            e.left_on,
+            u.is_active
+        FROM employees AS e
+        JOIN users AS u ON u.id = e.user_id
+        WHERE e.id = %s
+        FOR UPDATE OF e
+        """,
+        (employee_id,),
+    )
+
+
+def list_eligible_employees_for_period(period_start: date, period_end: date) -> list[dict]:
+    """Return active employees eligible during [period_start, period_end] ordered deterministically."""
+    return fetch_all(
+        """
+        SELECT
+            e.id,
+            e.user_id,
+            e.joined_on,
+            e.left_on
+        FROM employees AS e
+        JOIN users AS u ON u.id = e.user_id
+        WHERE u.is_active = TRUE
+          AND e.joined_on <= %s
+          AND (e.left_on IS NULL OR e.left_on >= %s)
+        ORDER BY e.id
+        """,
+        (period_end, period_start),
+    )
+
+
+def get_employee_summary_by_id(employee_id: UUID) -> dict | None:
+    return fetch_one(
+        """
+        SELECT
+            e.id,
+            e.user_id,
+            u.name,
+            e.job_title,
+            e.team_id,
+            e.manager_id,
+            e.joined_on,
+            e.left_on,
+            u.is_active
+        FROM employees AS e
+        JOIN users AS u ON u.id = e.user_id
+        WHERE e.id = %s
+        """,
+        (employee_id,),
+    )
+
+
+def get_department_head_for_employee(employee_id: UUID) -> dict | None:
+    """Return active department head employee for the employee's team, excluding self."""
+    return fetch_one(
+        """
+        SELECT
+            head.id,
+            head.user_id,
+            u.is_active,
+            head.left_on
+        FROM employees AS emp
+        JOIN teams AS t ON t.id = emp.team_id
+        JOIN departments AS d ON d.id = t.department_id
+        JOIN employees AS head ON head.id = d.head_id
+        JOIN users AS u ON u.id = head.user_id
+        WHERE emp.id = %s
+          AND d.is_active = TRUE
+          AND t.is_active = TRUE
+          AND head.id <> emp.id
+          AND u.is_active = TRUE
+        """,
+        (employee_id,),
+    )
+
+
+def find_fallback_leave_manager(exclude_employee_id: UUID) -> dict | None:
+    """Return first active employee holding leave.manage other than exclude_employee_id."""
+    return fetch_one(
+        """
+        SELECT
+            e.id,
+            e.user_id
+        FROM employees AS e
+        JOIN users AS u ON u.id = e.user_id
+        JOIN user_permissions AS up ON up.user_id = u.id
+        JOIN permissions AS p ON p.id = up.permission_id
+        WHERE p.key = 'leave.manage'
+          AND u.is_active = TRUE
+          AND e.left_on IS NULL
+          AND e.id <> %s
+        ORDER BY e.id ASC
+        LIMIT 1
+        """,
+        (exclude_employee_id,),
+    )
+
+
+def is_manager_away_on_date(manager_employee_id: UUID, check_day: date) -> bool:
+    """Return True if manager is inactive/departed or on approved leave on check_day."""
+    row = fetch_one(
+        """
+        SELECT
+            u.is_active,
+            e.left_on,
+            EXISTS (
+                SELECT 1
+                FROM leave_requests AS lr
+                WHERE lr.employee_id = e.id
+                  AND lr.status = 'approved'
+                  AND lr.from_day <= %s
+                  AND lr.to_day >= %s
+            ) AS on_leave
+        FROM employees AS e
+        JOIN users AS u ON u.id = e.user_id
+        WHERE e.id = %s
+        """,
+        (check_day, check_day, manager_employee_id),
+    )
+    if row is None:
+        return True
+    if not row["is_active"]:
+        return True
+    if row["left_on"] is not None and row["left_on"] < check_day:
+        return True
+    return bool(row["on_leave"])
+
+
+def list_active_employees_by_ids(employee_ids: list[UUID]) -> list[dict]:
+    if not employee_ids:
+        return []
+    return fetch_all(
+        """
+        SELECT e.id, e.user_id
+        FROM employees AS e
+        JOIN users AS u ON u.id = e.user_id
+        WHERE e.id = ANY(%s)
+          AND u.is_active = TRUE
+          AND e.left_on IS NULL
+        """,
+        (employee_ids,),
+    )
