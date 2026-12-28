@@ -6,7 +6,6 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parents[2]
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "")
 DEBUG = False
-DEV_AUTH_ENABLED = False
 ALLOWED_HOSTS = [host.strip() for host in os.environ.get("DJANGO_ALLOWED_HOSTS", "").split(",") if host.strip()]
 CSRF_TRUSTED_ORIGINS = [
     origin.strip()
@@ -15,6 +14,7 @@ CSRF_TRUSTED_ORIGINS = [
 ]
 
 INSTALLED_APPS = [
+    "apps.accounts.apps.AccountsConfig",
     "django.contrib.sessions",
     "django.contrib.staticfiles",
     "apps.common.db.apps.DatabaseSchemaConfig",
@@ -28,6 +28,8 @@ MIDDLEWARE = [
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "apps.common.middleware.request_id.RequestIdMiddleware",
+    "apps.common.middleware.private_api.PrivateApiResponsesMiddleware",
+    "apps.recruitment.middleware.IntakeProtectionMiddleware",
 ]
 
 ROOT_URLCONF = "config.urls"
@@ -70,7 +72,27 @@ MEDIA_URL = "media/"
 MEDIA_ROOT = BASE_DIR / "media"
 
 SESSION_COOKIE_HTTPONLY = True
+SESSION_ENGINE = "django.contrib.sessions.backends.db"
+SESSION_COOKIE_AGE = 8 * 60 * 60
 SESSION_COOKIE_SAMESITE = "Lax"
 CSRF_COOKIE_SAMESITE = "Lax"
 SECURE_CONTENT_TYPE_NOSNIFF = True
 X_FRAME_OPTIONS = "DENY"
+
+GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "").strip()
+GOOGLE_CLIENT_SECRET = os.environ.get("GOOGLE_CLIENT_SECRET", "").strip()
+GOOGLE_REDIRECT_URI = os.environ.get("GOOGLE_REDIRECT_URI", "").strip()
+GOOGLE_ALLOWED_DOMAINS = tuple(
+    domain.strip().lower() for domain in os.environ.get("GOOGLE_ALLOWED_DOMAINS", "").split(",")
+    if domain.strip()
+)
+
+# Public recruitment intake remains disabled until bot protection and approved notice exist.
+TURNSTILE_SECRET_KEY = os.environ.get('TURNSTILE_SECRET_KEY', '').strip()
+TURNSTILE_ALLOWED_HOSTNAMES = tuple(host.strip().lower() for host in
+    os.environ.get('TURNSTILE_ALLOWED_HOSTNAMES', '').split(',') if host.strip())
+RECRUITMENT_CONSENT_VERSION = os.environ.get('RECRUITMENT_CONSENT_VERSION', '').strip()
+RECRUITMENT_CONSENT_TEXT = os.environ.get('RECRUITMENT_CONSENT_TEXT', '').strip()
+RECRUITMENT_INTAKE_PER_MINUTE = int(os.environ.get('RECRUITMENT_INTAKE_PER_MINUTE', '10'))
+DATA_UPLOAD_MAX_MEMORY_SIZE = 6 * 1024 * 1024
+DATA_UPLOAD_MAX_NUMBER_FILES = 1

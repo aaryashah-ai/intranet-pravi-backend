@@ -1,0 +1,77 @@
+import secrets
+from urllib.parse import urlsplit
+from ninja.errors import HttpError
+from apps.common.authorization import require_permission
+from apps.common.services.audit import record_event
+from apps.people.services.common import found, nonnull, today, write_transaction
+from apps.recruitment.queries import jobs
+
+
+def validate_references(values, old=None):
+    if old is None or values['department_id'] != old['department_id'] or values['status'] == 'open':
+        department = found(jobs.department(values['department_id']), 'Department')
+        if not department['is_active']:
+            raise HttpError(400, 'Choose an active department')
+    manager = values.get('hiring_manager_id')
+    if manager and (old is None or manager != old['hiring_manager_id']):
+        if not jobs.current_employee(manager, today()):
+            raise HttpError(400, 'Choose a current employee as hiring manager')
+
+
+def audit(actor, entity, entity_id, old, new):
+    changed = sorted(key for key in new if new[key] != old.get(key))
+    if old and not changed:
+        return
+    safe = {'department_id', 'hiring_manager_id', 'status', 'platform'}
+    def metadata(values):
+        return {key: str(values[key]) if values[key] is not None else None for key in changed if key in safe and key in values}
+    record_event(actor_id=actor.id, action=f"{entity}.{'updated' if old else 'created'}", entity=entity,
+                 entity_id=entity_id, old_value=metadata(old),
+                 new_value={'changed_fields': changed, **metadata(new)})
+
+
+@write_transaction
+def create(actor, values):
+    require_permission(actor, 'jobs.manage')
+    validate_references(values)
+    job_id = jobs.create(actor.id, values)
+    for platform in ('career_page', 'linkedin', 'indeed'):
+        jobs.add_channel(job_id, platform, secrets.token_urlsafe(24))
+    audit(actor, 'jobs', job_id, {}, values)
+    return jobs.get(job_id)
+
+
+@write_transaction
+def patch(actor, job_id, changes):
+    require_permission(actor, 'jobs.manage')
+    old = found(jobs.get(job_id), 'Job')
+    nonnull(changes, ('title', 'department_id', 'location', 'description', 'status'))
+    values = {**old, **changes}
+    validate_references(values, old)
+    jobs.update(job_id, values)
+    audit(actor, 'jobs', job_id, old, changes)
+    return jobs.get(job_id)
+
+
+@write_transaction
+def patch_channel(actor, job_id, platform, changes):
+    require_permission(actor, 'jobs.manage')
+    job = found(jobs.get(job_id), 'Job')
+    old = found(next((row for row in jobs.channels(job_id) if row['platform'] == platform), None), 'Channel')
+    nonnull(changes, ('status',))
+    values = {**old, **changes}
+    if values['posting_url']:
+        try:
+            url = urlsplit(values['posting_url'])
+            url.port
+        except ValueError as exc:
+            raise HttpError(400, 'Invalid posting URL') from exc
+        if url.scheme not in ('http', 'https') or not url.hostname or url.username or url.password:
+            raise HttpError(400, 'Posting URL must be an HTTP(S) address without credentials')
+    if values['status'] == 'live':
+        if job['status'] != 'open':
+            raise HttpError(400, 'Open the job before publishing a channel')
+        validate_references(job)
+    jobs.update_channel(job_id, platform, values['status'], values['posting_url'], actor.id)
+    audit(actor, 'job_channels', old['id'], old, changes)
+    return next(row for row in jobs.channels(job_id) if row['platform'] == platform)

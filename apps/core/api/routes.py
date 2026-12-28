@@ -1,8 +1,13 @@
-from ninja import Router
+from django.http import HttpResponse
+from ninja import Query, Router
+from uuid import UUID
 
 from apps.common.authentication import AuthenticatedUser
 
-from .schemas import CurrentUserOut, HealthOut
+from .schemas import CurrentUserOut, HealthOut, NotificationOut, NotificationReadOut
+from apps.common.queries import messaging
+from apps.people.api.schemas import Page
+from apps.people.services.common import found
 
 router = Router(tags=["system"])
 
@@ -13,7 +18,8 @@ def health(request):
 
 
 @router.get("/me/", response=CurrentUserOut)
-def current_user(request):
+def current_user(request, response: HttpResponse):
+    response["Cache-Control"] = "private, no-store"
     user: AuthenticatedUser = request.auth
     return {
         "id": user.id,
@@ -22,3 +28,13 @@ def current_user(request):
         "role": user.role,
         "permissions": sorted(user.permissions),
     }
+
+
+@router.get('/notifications/', response=Page[NotificationOut])
+def notifications(request, unread: bool = False, limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
+    return messaging.inbox(request.auth.id, unread, limit, offset)
+
+
+@router.post('/notifications/{notification_id}/read/', response=NotificationReadOut)
+def read_notification(request, notification_id: UUID):
+    return found(messaging.mark_read(request.auth.id, notification_id), 'Notification')

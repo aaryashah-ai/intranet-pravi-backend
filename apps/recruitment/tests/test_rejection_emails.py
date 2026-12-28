@@ -1,0 +1,76 @@
+from uuid import uuid4
+import json
+import pytest
+from apps.common.db.queries import execute, fetch_all, fetch_one
+from .test_reviews import post, patch
+
+pytestmark = pytest.mark.django_db
+BASE = '/api/v1/recruitment/'
+
+
+@pytest.fixture
+def template(admin):
+    response = admin[1].post(BASE + 'email-templates/', {'key':'candidate_rejection','name':'Synthetic template',
+        'subject':'Update on {{job_title}}','body':'Hello {{ candidate_name }}, this is synthetic test copy.'}, content_type='application/json')
+    assert response.status_code == 201, response.content
+    return response.json()
+
+
+def test_manual_rejection_queue_snapshots_and_deduplication(template, submit, admin, staff):
+    job, application = submit()
+    hr, client = staff(role='hr')
+    path = f"applications/{application['id']}/rejection-email/"
+    payload = {'request_id':str(uuid4()),'template_id':template['id']}
+    assert post(client, path, payload).status_code == 409
+    assert post(admin[1], f"applications/{application['id']}/stage/", {'stage':'rejected','reason':'Synthetic decision'}).status_code == 200
+    assert fetch_one('SELECT COUNT(*) AS n FROM email_outbox')['n'] == 0
+    result = post(client, path, payload)
+    assert result.status_code == 202 and result.json()['status'] == 'queued'
+    assert result.json()['body'] == 'Hello Synthetic Applicant, this is synthetic test copy.'
+    assert result.json()['created_by'] == str(hr.id)
+    assert result.json()['attempts'] == 0 and result.json()['sent_at'] is None
+    assert post(client, path, payload).json()['id'] == result.json()['id']
+    assert post(client, path, {'template_id':template['id']}).json()['id'] == result.json()['id']
+    assert fetch_one('SELECT COUNT(*) AS n FROM email_outbox')['n'] == 1
+    assert patch(admin[1], f"email-templates/{template['id']}/", {'body':'Changed {{candidate_name}}'}).status_code == 200
+    history = client.get(BASE + f"applications/{application['id']}/emails/")
+    assert history.status_code == 200 and history.json()['items'][0]['body'] == result.json()['body']
+    assert 'Synthetic Applicant' not in json.dumps(fetch_all('SELECT new_value FROM audit_events'))
+
+
+@pytest.mark.parametrize('values', [{'body':'{{current_pay}}'}, {'subject':'{{feedback}}'},
+    {'body':'{{resume_text}}'}, {'body':'{% include "file" %}'}, {'body':'{{candidate_name'}, {'subject':'Bad\nHeader'}])
+def test_template_placeholder_and_header_validation(template, admin, values):
+    assert patch(admin[1], f"email-templates/{template['id']}/", values).status_code == 400
+
+
+def test_template_permissions_retirement_and_validation(template, admin, staff, submit):
+    _, hr = staff(role='hr')
+    _, none = staff(role='employee', permissions=set())
+    assert hr.get(BASE + 'email-templates/').status_code == 200
+    assert none.get(BASE + 'email-templates/').status_code == 403
+    assert hr.post(BASE + 'email-templates/', {}, content_type='application/json').status_code in (403,422)
+    assert patch(hr, f"email-templates/{template['id']}/", {'name':'Forbidden'}).status_code == 403
+    assert patch(admin[1], f"email-templates/{template['id']}/", {'name':None}).status_code == 400
+    assert patch(admin[1], f'email-templates/{uuid4()}/', {'name':'Missing'}).status_code == 404
+    assert patch(admin[1], f"email-templates/{template['id']}/", {'is_active':False}).status_code == 200
+    assert hr.get(BASE + 'email-templates/').json() == []
+    assert len(admin[1].get(BASE + 'email-templates/').json()) == 1
+    _, application = submit()
+    post(admin[1], f"applications/{application['id']}/stage/", {'stage':'rejected','reason':'Synthetic'})
+    assert post(hr, f"applications/{application['id']}/rejection-email/", {'template_id':template['id']}).status_code == 400
+    assert none.get(BASE + f"applications/{application['id']}/emails/").status_code == 403
+
+
+def test_new_rejection_episode_allows_one_new_message(template, submit, admin):
+    _, application = submit()
+    stage_path = f"applications/{application['id']}/stage/"
+    send_path = f"applications/{application['id']}/rejection-email/"
+    for number in range(2):
+        assert post(admin[1], stage_path, {'stage':'rejected','reason':'Synthetic'}).status_code == 200
+        assert post(admin[1], send_path, {'template_id':template['id']}).status_code == 202
+        if number == 0:
+            # Transaction timestamps can be out of insertion order; the event identity is authoritative.
+            execute("UPDATE stage_events SET changed_at=now()+interval '1 day' WHERE application_id=%s AND to_stage='rejected'",(application['id'],))
+            assert post(admin[1], stage_path, {'stage':'on_hold','reason':'Reconsider'}).status_code == 200
+    assert fetch_one('SELECT COUNT(*) AS n FROM email_outbox')['n'] == 2

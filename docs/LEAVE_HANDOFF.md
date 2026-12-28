@@ -23,11 +23,20 @@ ownership and requirements, not implemented leave behavior.
 - Return a Ninja `router`; coordinate its `/api/v1/hrms/` mount in `apps/core/api/urls.py`.
   That router has not been implemented or mounted yet. Reuse shared auth, not a second login.
 - Coordinate numbered SQL migrations before merging. Migration 0002 belongs to the
-  department/audit update. Do not edit 0001 or 0002 after they have been applied.
+  department/audit update and 0003 to Google authentication. Do not edit applied migrations.
+  Phase 2 people/organization APIs use those existing tables and add no migration.
+  Migration 0004 belongs to recruitment intake (private resume bytes, consent receipts,
+  abuse protection and nullable actors for anonymous history). Migration 0005 belongs to
+  review/screening (command receipts, notification deduplication, move ordering and automatic
+  assignment actors). Migration 0006 belongs to interview scheduling history, form snapshots,
+  skip decision reasons and additional answers. Coordinate 0007 onward.
+  Staff mutations must still supply their authenticated actor; null is only for anonymous intake.
 - Existing tables: employees, teams, departments, holidays, leave_requests,
   leave_request_cc, leave_entries, settings, notifications, email_outbox and audit_events.
-  Shared message queuing/delivery APIs are pending; agree on the outbox interface before
-  implementing email or Slack delivery. External sends must not happen inside DB transactions.
+  Shared email/portal queue helpers now exist in `apps.common.queries.messaging` and
+  `apps.common.services.messaging`; see `REVIEW_AND_SCREENING_API.md`. Use stable event/recipient
+  dedupe keys and queue inside the leave transaction. Transport workers and Slack delivery
+  are still pending. External sends must not happen inside DB transactions.
 
 ## Required behavior
 
@@ -65,8 +74,16 @@ CC recipients and deduplicated outbox events. Use PostgreSQL and an isolated tes
 
 ## Dependencies and delivery
 
-Employee/organization APIs and real Google sign-in are pending shared work. Department
-columns are already in the migration chain; no department HTTP API exists yet. Start leave
-services with seeded employees and test fixtures, then integrate against the agreed APIs.
+Employee/organization APIs are available under `/api/v1/people/`; see PEOPLE_API.md.
+Use `/employees/me/` to resolve the current employee and `/direct-reports/` for a manager's
+active reports. `/directory/` gives leave administrators active work records without
+personal fields. Google session authentication is
+implemented; company OAuth credentials and live acceptance are pending (see GOOGLE_AUTH.md).
+The development identity header has been removed; use a test-created session in automated
+tests, or configured Google login locally. Migration 0003 is reserved for Google authentication.
+Department and team APIs are available. People/organization services acquire the shared
+people graph lock before row locks; do not call those mutation services while holding
+leave balance row locks. Keep leave transactions scoped to their own workflows.
+Start leave services with test fixtures, then integrate against the documented APIs.
 Deliver one phase with tests and a review summary, and wait for user approval before
 starting another phase. Staging H1-H8 acceptance is required before calling leave complete.

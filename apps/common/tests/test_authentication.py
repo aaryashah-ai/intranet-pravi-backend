@@ -1,7 +1,11 @@
 from uuid import uuid4
 
 import pytest
-from django.test import override_settings
+
+
+@pytest.fixture(autouse=True)
+def company_domain(settings):
+    settings.GOOGLE_ALLOWED_DOMAINS = ("example.test",)
 
 
 def create_user(*, is_active=True, role="employee", permissions=()):
@@ -26,7 +30,19 @@ def create_user(*, is_active=True, role="employee", permissions=()):
                 """,
                 (user_id, user_id, permission_key),
             )
+        cursor.execute(
+            "INSERT INTO google_identities (user_id, subject, hosted_domain) VALUES (%s, %s, %s)",
+            (user_id, str(user_id), "example.test"),
+        )
     return user_id
+
+
+def login_session(client, user_id):
+    session = client.session
+    session["user_id"] = str(user_id)
+    session["google_subject"] = str(user_id)
+    session["authenticated_email"] = f"{user_id}@example.test"
+    session.save()
 
 
 @pytest.mark.django_db
@@ -46,8 +62,8 @@ def test_me_rejects_malformed_user_id(client):
 @pytest.mark.django_db
 def test_me_returns_active_user_and_explicit_permissions(client):
     user_id = create_user(permissions=("reviews.do",))
-
-    response = client.get("/api/v1/me/", HTTP_X_DEV_USER_ID=str(user_id))
+    login_session(client, user_id)
+    response = client.get("/api/v1/me/")
 
     assert response.status_code == 200
     assert response.json() == {
@@ -62,15 +78,14 @@ def test_me_returns_active_user_and_explicit_permissions(client):
 @pytest.mark.django_db
 def test_me_rejects_inactive_user(client):
     user_id = create_user(is_active=False)
-
-    response = client.get("/api/v1/me/", HTTP_X_DEV_USER_ID=str(user_id))
+    login_session(client, user_id)
+    response = client.get("/api/v1/me/")
 
     assert response.status_code == 401
 
 
 @pytest.mark.django_db
-@override_settings(DEV_AUTH_ENABLED=False)
-def test_development_identity_is_disabled_when_setting_is_off(client):
+def test_development_header_never_authenticates(client):
     user_id = create_user()
 
     response = client.get("/api/v1/me/", HTTP_X_DEV_USER_ID=str(user_id))
@@ -83,7 +98,47 @@ def test_permission_revocation_takes_effect_on_next_request(client):
     from apps.common.db.queries import execute
 
     user_id = create_user(permissions=("reviews.do",))
-    headers = {"HTTP_X_DEV_USER_ID": str(user_id)}
-    assert client.get("/api/v1/me/", **headers).json()["permissions"] == ["reviews.do"]
+    login_session(client, user_id)
+    assert client.get("/api/v1/me/").json()["permissions"] == ["reviews.do"]
     execute("DELETE FROM user_permissions WHERE user_id = %s", (user_id,))
-    assert client.get("/api/v1/me/", **headers).json()["permissions"] == []
+    assert client.get("/api/v1/me/").json()["permissions"] == []
+
+
+@pytest.mark.django_db
+def test_deactivated_session_loses_access_on_next_request(client):
+    from apps.common.db.queries import execute
+
+    user_id = create_user()
+    login_session(client, user_id)
+    assert client.get("/api/v1/me/").status_code == 200
+    execute("UPDATE users SET is_active = FALSE WHERE id = %s", (user_id,))
+    assert client.get("/api/v1/me/").status_code == 401
+    assert "user_id" not in client.session
+
+
+@pytest.mark.django_db
+def test_removed_company_domain_invalidates_session(client, settings):
+    user_id = create_user()
+    login_session(client, user_id)
+    settings.GOOGLE_ALLOWED_DOMAINS = ("other.test",)
+    assert client.get("/api/v1/me/").status_code == 401
+
+
+@pytest.mark.django_db
+def test_changed_email_invalidates_existing_session(client):
+    from apps.common.db.queries import execute
+
+    user_id = create_user()
+    login_session(client, user_id)
+    execute("UPDATE users SET email = 'changed@example.test' WHERE id = %s", (user_id,))
+    assert client.get("/api/v1/me/").status_code == 401
+
+
+@pytest.mark.django_db
+def test_expired_session_cannot_authenticate(client):
+    user_id = create_user()
+    login_session(client, user_id)
+    session = client.session
+    session.set_expiry(-1)
+    session.save()
+    assert client.get("/api/v1/me/").status_code == 401

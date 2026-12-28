@@ -1,0 +1,415 @@
+import json
+from uuid import uuid4
+
+import pytest
+from django.test import Client
+
+from apps.common.db.queries import execute, fetch_all, fetch_one
+from apps.common.tests.test_authentication import login_session
+
+pytestmark = pytest.mark.django_db
+BASE = "/api/v1/people"
+
+
+def post(client, path, values):
+    return client.post(BASE + path, values, content_type="application/json")
+
+
+def patch(client, path, values):
+    return client.patch(BASE + path, values, content_type="application/json")
+
+
+def test_people_endpoints_require_session_and_protect_against_csrf(admin):
+    actor, _ = admin
+    assert Client().get(BASE + "/users/").status_code == 401
+    client = Client(enforce_csrf_checks=True)
+    login_session(client, actor.id)
+    assert post(client, "/departments/", {"name": "Engineering"}).status_code == 403
+    csrf = client.get("/accounts/csrf/").json()["csrfToken"]
+    response = client.post(BASE + "/departments/", {"name": "Engineering"},
+                           content_type="application/json", HTTP_X_CSRFTOKEN=csrf)
+    assert response.status_code == 201
+    assert response["Cache-Control"] == "private, no-store"
+
+
+def test_create_account_with_profile_and_default_powers(admin, department):
+    _, client = admin
+    team = post(client, "/teams/", {"name": "Platform", "department_id": str(department)}).json()
+    response = post(client, "/users/", {
+        "email": " NEW.HR@Example.Test ", "name": " New HR ", "role": "hr",
+        "permissions": {"reviews.do": True},
+        "employee": {"job_title": "Recruiter", "joined_on": "2020-01-01", "team_id": team["id"]},
+    })
+    assert response.status_code == 201
+    user = response.json()
+    assert user["email"] == "new.hr@example.test" and user["name"] == "New HR"
+    assert {"calls.log", "pay.view", "reviews.do"} <= set(user["permissions"])
+    profile = fetch_one("SELECT * FROM employees WHERE user_id = %s", (user["id"],))
+    assert profile["team_id"] == uuid_from(team["id"])
+    assert profile["application_id"] is None
+    assert profile["meeting_provider"] == "google_meet"
+
+
+def uuid_from(value):
+    from uuid import UUID
+    return UUID(value)
+
+
+def test_duplicate_company_email_returns_conflict(admin):
+    _, client = admin
+    values = {"email": "person@example.test", "name": "Person", "role": "employee"}
+    assert post(client, "/users/", values).status_code == 201
+    assert post(client, "/users/", {**values, "email": "PERSON@EXAMPLE.TEST"}).status_code == 409
+
+
+@pytest.mark.parametrize("email", ["not-email", "user@gmail.com", "user@other.test"])
+def test_only_company_accounts_can_be_provisioned(admin, email):
+    _, client = admin
+    assert post(client, "/users/", {"email": email, "name": "User", "role": "employee"}).status_code == 400
+
+
+def test_account_creation_requires_configured_domain(admin, settings):
+    _, client = admin
+    settings.GOOGLE_ALLOWED_DOMAINS = ()
+    # Existing login sessions fail closed when their allowed domain is removed.
+    assert post(client, "/users/", {"email": "user@example.test", "name": "User", "role": "employee"}).status_code == 401
+
+
+def test_failed_nested_profile_rolls_back_account_and_audit(admin):
+    _, client = admin
+    before = fetch_one("SELECT COUNT(*) AS n FROM audit_events")["n"]
+    response = post(client, "/users/", {
+        "email": "failed@example.test", "name": "Failed", "role": "hr",
+        "employee": {"job_title": "Recruiter", "joined_on": "2020-01-01", "manager_id": str(uuid4())},
+    })
+    assert response.status_code == 400
+    assert fetch_one("SELECT id FROM users WHERE email = 'failed@example.test'") is None
+    assert fetch_one("SELECT COUNT(*) AS n FROM audit_events")["n"] == before
+
+
+def test_admin_default_grants_and_extra_grant_limits(staff):
+    _, client = staff(role="admin")
+    base = {"email": "hr@example.test", "name": "HR", "role": "hr"}
+    response = post(client, "/users/", base)
+    assert response.status_code == 201
+    assert {"calls.log", "pay.view"} <= set(response.json()["permissions"])
+    bad = post(client, "/users/", {**base, "email": "extra@example.test", "permissions": {"reviews.do": True}})
+    assert bad.status_code == 403
+    assert fetch_one("SELECT id FROM users WHERE email = 'extra@example.test'") is None
+    for role in ("admin", "super_admin"):
+        assert post(client, "/users/", {**base, "role": role}).status_code == 403
+
+
+def test_delegated_people_power_works_independently_of_role(staff):
+    _, client = staff(role="hr", permissions={"people.manage"})
+    assert post(client, "/users/", {"email": "new@example.test", "name": "New", "role": "employee"}).status_code == 201
+    assert post(client, "/users/", {"email": "boss@example.test", "name": "Boss", "role": "admin"}).status_code == 403
+
+
+def test_permission_batch_is_atomic_and_dependency_order_does_not_follow_json_order(admin, staff):
+    _, client = admin
+    target, _ = staff(role="hr", permissions=set())
+    path = f"/users/{target.id}/permissions/"
+    response = patch(client, path, {"permissions": {"calls.log": True, "pay.view": True}})
+    assert response.status_code == 200 and "calls.log" in response.json()["permissions"]
+    response = patch(client, path, {"permissions": {"pay.view": False, "calls.log": False}})
+    assert response.status_code == 200 and response.json()["permissions"] == []
+    response = patch(client, path, {"permissions": {"jobs.manage": True, "unknown.power": True}})
+    assert response.status_code == 404
+    assert fetch_one("SELECT id FROM user_permissions WHERE user_id = %s", (target.id,)) is None
+
+
+def test_self_privilege_changes_and_admin_changes_to_admins_are_forbidden(admin, staff):
+    actor, client = admin
+    assert patch(client, f"/users/{actor.id}/permissions/", {"permissions": {"jobs.manage": False}}).status_code == 403
+    assert patch(client, f"/users/{actor.id}/", {"role": "employee"}).status_code == 403
+    _, other_client = staff(role="admin")
+    assert patch(other_client, f"/users/{actor.id}/", {"name": "Changed"}).status_code == 403
+    assert post(other_client, f"/users/{actor.id}/deactivate/", {}).status_code == 403
+
+
+def test_changing_hr_role_revokes_call_logging_and_preserves_explicit_other_powers(staff):
+    _, client = staff(role="admin")
+    target, _ = staff(role="hr")
+    response = patch(client, f"/users/{target.id}/", {"role": "employee", "name": "Former HR"})
+    assert response.status_code == 200
+    assert "calls.log" not in response.json()["permissions"]
+    assert "pay.view" in response.json()["permissions"]
+
+
+def test_deactivation_ends_existing_session_and_is_idempotent(admin, staff):
+    _, client = admin
+    target, target_client = staff(role="employee")
+    assert target_client.get("/api/v1/me/").status_code == 200
+    for _ in range(2):
+        response = post(client, f"/users/{target.id}/deactivate/", {})
+        assert response.status_code == 200 and response.json()["is_active"] is False
+    assert target_client.get("/api/v1/me/").status_code == 401
+
+
+def test_people_and_department_powers_are_separate(staff):
+    _, people = staff(role="employee", permissions={"people.manage"})
+    _, organization = staff(role="employee", permissions={"departments.manage"})
+    assert post(people, "/departments/", {"name": "Forbidden"}).status_code == 403
+    assert post(organization, "/departments/", {"name": "Allowed"}).status_code == 201
+    assert post(organization, "/users/", {"email": "new@example.test", "name": "New", "role": "employee"}).status_code == 403
+
+
+def test_department_uniqueness_and_bound_sql(admin):
+    _, client = admin
+    assert post(client, "/departments/", {"name": "Engineering"}).status_code == 201
+    assert post(client, "/departments/", {"name": "engineering"}).status_code == 409
+    name = "Sales'); DROP TABLE users; --"
+    assert post(client, "/departments/", {"name": name}).json()["name"] == name
+    assert fetch_one("SELECT COUNT(*) AS n FROM users")["n"] > 0
+
+
+def test_retired_departments_and_teams_remain_readable_but_not_selectable(admin, department):
+    _, client = admin
+    team = post(client, "/teams/", {"name": "Team", "department_id": str(department)}).json()
+    assert patch(client, f"/departments/{department}/", {"is_active": False}).status_code == 200
+    assert client.get(BASE + "/departments/?active=true").json()["items"] == []
+    assert client.get(BASE + "/teams/?active=true").json()["items"] == []
+    assert client.get(BASE + f"/teams/{team['id']}/").status_code == 200
+    assert client.get(BASE + "/teams/?active=false").json()["items"][0]["selectable"] is False
+    assert post(client, "/teams/", {"name": "New", "department_id": str(department)}).status_code == 400
+    assert client.delete(BASE + f"/departments/{department}/").status_code == 405
+
+
+def test_team_cycles_and_department_mismatch_are_rejected(admin, department):
+    _, client = admin
+    root = post(client, "/teams/", {"name": "Root", "department_id": str(department)}).json()
+    child = post(client, "/teams/", {"name": "Child", "department_id": str(department), "parent_team_id": root["id"]}).json()
+    assert patch(client, f"/teams/{root['id']}/", {"parent_team_id": child["id"]}).status_code == 400
+    assert patch(client, f"/teams/{root['id']}/", {"parent_team_id": root["id"]}).status_code == 400
+    other = post(client, "/departments/", {"name": "Other"}).json()
+    assert post(client, "/teams/", {"name": "Mismatch", "department_id": other["id"], "parent_team_id": root["id"]}).status_code == 400
+
+
+def test_team_move_updates_subtree_and_derived_employee_department(admin, staff, employee_record, department):
+    _, client = admin
+    root = post(client, "/teams/", {"name": "Root", "department_id": str(department)}).json()
+    child = post(client, "/teams/", {"name": "Child", "department_id": str(department), "parent_team_id": root["id"]}).json()
+    user, user_client = staff(role="employee")
+    employee_record(user.id, team_id=child["id"])
+    target = post(client, "/departments/", {"name": "New department"}).json()
+    assert patch(client, f"/teams/{child['id']}/", {"department_id": target["id"]}).status_code == 400
+    assert patch(client, f"/teams/{root['id']}/", {"department_id": target["id"]}).status_code == 200
+    assert user_client.get(BASE + "/employees/me/").json()["department_id"] == target["id"]
+    assert client.get(BASE + f"/teams/{child['id']}/").json()["department_id"] == target["id"]
+    events = fetch_all("SELECT new_value FROM audit_events WHERE action = 'teams.updated'")
+    assert len(events) == 2
+    assert all(json.loads(event["new_value"])["values"]["department_id"] == target["id"] for event in events)
+
+
+def test_retiring_parent_retires_children_and_reactivation_is_explicit(admin, department):
+    _, client = admin
+    root = post(client, "/teams/", {"name": "Root", "department_id": str(department)}).json()
+    child = post(client, "/teams/", {"name": "Child", "department_id": str(department), "parent_team_id": root["id"]}).json()
+    assert patch(client, f"/teams/{root['id']}/", {"is_active": False}).status_code == 200
+    assert client.get(BASE + "/teams/?active=true").json()["total"] == 0
+    assert patch(client, f"/teams/{child['id']}/", {"is_active": True}).status_code == 400
+    assert patch(client, f"/teams/{root['id']}/", {"is_active": True}).status_code == 200
+    assert client.get(BASE + f"/teams/{child['id']}/").json()["is_active"] is False
+
+
+def test_lead_assignments_require_active_employees(admin, staff, employee_record, department):
+    _, client = admin
+    user, _ = staff(role="employee")
+    employee_id = employee_record(user.id)
+    assert patch(client, f"/departments/{department}/", {"head_id": str(employee_id)}).status_code == 200
+    execute("UPDATE users SET is_active = FALSE WHERE id = %s", (user.id,))
+    assert post(client, "/teams/", {"name": "Team", "department_id": str(department), "manager_id": str(employee_id)}).status_code == 400
+    assert post(client, "/departments/", {"name": "Bad head", "head_id": str(uuid4())}).status_code == 400
+
+
+def test_private_employee_records_are_scoped_and_directory_omits_personal_fields(admin, staff, employee_record):
+    _, admin_client = admin
+    first, first_client = staff(role="employee")
+    other, _ = staff(role="employee")
+    own_id = employee_record(first.id)
+    other_id = employee_record(other.id)
+    assert first_client.get(BASE + "/employees/me/").json()["address"] == "private-address"
+    assert first_client.get(BASE + f"/employees/{own_id}/").status_code == 200
+    assert first_client.get(BASE + f"/employees/{other_id}/").status_code == 404
+    assert first_client.get(BASE + "/employees/").status_code == 403
+    assert first_client.get(BASE + "/directory/").status_code == 403
+    work = admin_client.get(BASE + "/directory/").json()["items"]
+    assert len(work) == 2
+    assert all(not ({"phone", "address", "personal_email", "date_of_birth"} & set(row)) for row in work)
+
+
+def test_employee_creation_update_preferences_and_duplicate_profile(admin, staff, department):
+    _, client = admin
+    user, user_client = staff(role="employee")
+    team = post(client, "/teams/", {"name": "Team", "department_id": str(department)}).json()
+    values = {"user_id": str(user.id), "job_title": "Engineer", "joined_on": "2020-01-01", "team_id": team["id"]}
+    response = post(client, "/employees/", values)
+    assert response.status_code == 201
+    employee_id = response.json()["id"]
+    assert post(client, "/employees/", values).status_code == 409
+    assert patch(client, f"/employees/{employee_id}/", {"phone": "sensitive-number", "address": "sensitive-address"}).status_code == 200
+    assert patch(user_client, "/employees/me/meeting-preference/", {"meeting_provider": "zoom"}).status_code == 200
+    assert patch(user_client, "/employees/me/meeting-preference/", {"meeting_provider": "zoom", "manager_id": None}).status_code == 422
+    assert patch(user_client, f"/employees/{employee_id}/", {"job_title": "Boss"}).status_code == 403
+    audit = " ".join(row["new_value"] for row in fetch_all("SELECT new_value FROM audit_events"))
+    assert "sensitive-number" not in audit and "sensitive-address" not in audit
+
+
+def test_employee_reporting_loops_are_rejected(admin, staff, employee_record):
+    _, client = admin
+    first, _ = staff(role="employee")
+    second, _ = staff(role="employee")
+    third, _ = staff(role="employee")
+    a = employee_record(first.id)
+    b = employee_record(second.id, manager_id=a)
+    c = employee_record(third.id, manager_id=b)
+    for manager_id in (a, c):
+        assert patch(client, f"/employees/{a}/", {"manager_id": str(manager_id)}).status_code == 400
+    assert fetch_one("SELECT manager_id FROM employees WHERE id = %s", (a,))["manager_id"] is None
+
+
+def test_direct_reports_use_employee_relationship_without_private_details(staff, employee_record):
+    boss, client = staff(role="employee")
+    report, _ = staff(role="employee")
+    stranger, _ = staff(role="employee")
+    boss_id = employee_record(boss.id)
+    report_id = employee_record(report.id, manager_id=boss_id)
+    employee_record(stranger.id)
+    rows = client.get(BASE + "/direct-reports/").json()
+    assert [row["id"] for row in rows] == [str(report_id)]
+    assert "address" not in rows[0] and "phone" not in rows[0]
+
+
+def test_assignment_lookup_requires_correct_power_and_current_explicit_grant(staff, employee_record):
+    _, client = staff(role="employee", permissions={"reviews.assign"})
+    reviewer, _ = staff(role="employee", permissions={"reviews.do"})
+    interviewer, _ = staff(role="employee", permissions={"interviews.take"})
+    reviewer_id = employee_record(reviewer.id)
+    employee_record(interviewer.id)
+    assert client.get(BASE + "/directory/").status_code == 403
+    assert client.get(BASE + "/directory/?permission=interviews.take").status_code == 403
+    response = client.get(BASE + "/directory/?permission=reviews.do").json()
+    assert [row["id"] for row in response["items"]] == [str(reviewer_id)]
+    execute("DELETE FROM user_permissions WHERE user_id = %s", (reviewer.id,))
+    assert client.get(BASE + "/directory/?permission=reviews.do").json()["items"] == []
+
+
+@pytest.mark.parametrize("path,values,status", [
+    ("/departments/", {"name": " "}, 422),
+    ("/departments/", {"name": "Name", "created_by": "forged"}, 422),
+    ("/users/", {"name": "User", "email": "new@example.test", "role": "employee", "permissions": {"jobs.manage": "false"}}, 422),
+    ("/employees/", {"user_id": "invalid", "joined_on": "bad-date"}, 422),
+])
+def test_malformed_or_unexpected_input_is_rejected(admin, path, values, status):
+    _, client = admin
+    assert post(client, path, values).status_code == status
+
+
+def test_pagination_and_empty_page_keep_total(admin):
+    _, client = admin
+    for name in ("A", "B", "C"):
+        post(client, "/departments/", {"name": name})
+    response = client.get(BASE + "/departments/?limit=2&offset=1").json()
+    assert [item["name"] for item in response["items"]] == ["B", "C"]
+    assert response["total"] == 3
+    assert client.get(BASE + "/departments/?offset=100").json()["total"] == 3
+    assert client.get(BASE + "/departments/?limit=1000").status_code == 422
+
+
+def test_noop_patch_does_not_add_audit_events(admin, department):
+    _, client = admin
+    before = fetch_one("SELECT COUNT(*) AS n FROM audit_events")["n"]
+    assert patch(client, f"/departments/{department}/", {"name": "Engineering"}).status_code == 200
+    assert fetch_one("SELECT COUNT(*) AS n FROM audit_events")["n"] == before
+
+
+def test_user_and_employee_lists_catalog_and_reporting_tree(admin, staff, employee_record, department):
+    operator, client = admin
+    admin_employee = employee_record(operator.id)
+    ordinary, ordinary_client = staff(role="employee")
+    employee_id = employee_record(ordinary.id, manager_id=admin_employee)
+    _, limited_admin = staff(role="admin")
+    assert client.get(BASE + "/users/?limit=1&offset=100").json()["total"] == 3
+    assert len(client.get(BASE + "/users/?limit=1").json()["items"]) == 1
+    assert client.get(BASE + f"/users/{ordinary.id}/").json()["permissions"] == []
+    assert "departments.manage" in {p["key"] for p in client.get(BASE + "/permissions/").json()}
+    assert client.get(BASE + f"/departments/{department}/").status_code == 200
+    assert client.get(BASE + "/employees/").json()["total"] == 2
+    # Admins can read their own record and ordinary records, not a super admin's private profile.
+    limited = limited_admin.get(BASE + "/employees/").json()
+    assert [item["id"] for item in limited["items"]] == [str(employee_id)]
+    assert limited_admin.get(BASE + f"/employees/{admin_employee}/").status_code == 404
+    tree = client.get(BASE + "/reporting-tree/").json()
+    assert {row["id"] for row in tree} == {str(admin_employee), str(employee_id)}
+    assert not any("phone" in row or "address" in row for row in tree)
+    assert ordinary_client.get(BASE + "/reporting-tree/").status_code == 403
+    assert ordinary_client.get(BASE + "/departments/").status_code == 403
+
+
+@pytest.mark.parametrize("changes", [
+    {"joined_on": None}, {"left_on": "2010-01-01"}, {"personal_email": "bad-email"},
+])
+def test_invalid_employee_changes_leave_record_unchanged(admin, staff, employee_record, changes):
+    _, client = admin
+    user, _ = staff(role="employee")
+    employee_id = employee_record(user.id)
+    before = fetch_one("SELECT * FROM employees WHERE id = %s", (employee_id,))
+    assert patch(client, f"/employees/{employee_id}/", changes).status_code == 400
+    assert fetch_one("SELECT * FROM employees WHERE id = %s", (employee_id,)) == before
+
+
+def test_inactive_accounts_and_retired_teams_cannot_receive_employee_assignments(admin, staff, department):
+    _, client = admin
+    user, _ = staff(role="employee")
+    team = post(client, "/teams/", {"name": "Team", "department_id": str(department)}).json()
+    assert patch(client, f"/teams/{team['id']}/", {"is_active": False}).status_code == 200
+    values = {"user_id": str(user.id), "job_title": "Engineer", "joined_on": "2020-01-01"}
+    assert post(client, "/employees/", {**values, "team_id": team["id"]}).status_code == 400
+    execute("UPDATE users SET is_active = FALSE WHERE id = %s", (user.id,))
+    assert post(client, "/employees/", values).status_code == 400
+
+
+def test_child_subtree_can_be_detached_when_moved_to_another_department(admin, department):
+    _, client = admin
+    root = post(client, "/teams/", {"name": "Root", "department_id": str(department)}).json()
+    child = post(client, "/teams/", {"name": "Child", "department_id": str(department), "parent_team_id": root["id"]}).json()
+    target = post(client, "/departments/", {"name": "Other"}).json()
+    response = patch(client, f"/teams/{child['id']}/", {"department_id": target["id"], "parent_team_id": None})
+    assert response.status_code == 200
+    assert response.json()["parent_team_id"] is None
+    assert client.get(BASE + f"/teams/?department_id={target['id']}").json()["total"] == 1
+
+
+def test_organization_write_rolls_back_when_audit_fails(admin, department, monkeypatch):
+    _, client = admin
+
+    def unavailable(**kwargs):
+        raise RuntimeError("Audit storage unavailable")
+
+    monkeypatch.setattr("apps.people.services.common.record_event", unavailable)
+    with pytest.raises(RuntimeError, match="Audit storage unavailable"):
+        patch(client, f"/departments/{department}/", {"name": "Changed"})
+    assert fetch_one("SELECT name FROM departments WHERE id = %s", (department,))["name"] == "Engineering"
+
+
+def test_nonexistent_records_and_forbidden_private_updates(admin, staff, employee_record):
+    _, client = admin
+    for path in (f"/users/{uuid4()}/", f"/departments/{uuid4()}/", f"/teams/{uuid4()}/", f"/employees/{uuid4()}/"):
+        assert client.get(BASE + path).status_code == 404
+    assert patch(client, f"/users/{uuid4()}/", {"name": "No one"}).status_code == 404
+    assert patch(client, f"/teams/{uuid4()}/", {"name": "No team"}).status_code == 404
+    assert patch(client, f"/departments/{uuid4()}/", {"name": "No department"}).status_code == 404
+    user, _ = staff(role="admin")
+    employee_id = employee_record(user.id)
+    _, limited = staff(role="admin")
+    assert patch(limited, f"/employees/{employee_id}/", {"job_title": "Changed"}).status_code == 403
+
+
+def test_interviewer_lookup_is_available_only_for_authorized_schedulers(staff, employee_record):
+    _, client = staff(role="employee", permissions={"interviews.schedule"})
+    interviewer, _ = staff(role="employee", permissions={"interviews.take"})
+    employee_id = employee_record(interviewer.id)
+    assert [row["id"] for row in client.get(BASE + "/directory/?permission=interviews.take").json()["items"]] == [str(employee_id)]
+    execute("UPDATE employees SET left_on = '2021-01-01' WHERE id = %s", (employee_id,))
+    assert client.get(BASE + "/directory/?permission=interviews.take").json()["items"] == []

@@ -72,6 +72,13 @@ def test_department_migration_preserves_legacy_rows_and_reverses():
         assert upgraded_team["department_id"] == upgraded_job["department_id"]
         assert upgraded_team["is_active"] is True
         assert fetch_one("SELECT is_active FROM departments")["is_active"] is False
+        cursor.execute((schema_dir / "0003_google_auth.sql").read_text(encoding="utf-8"))
+        execute("INSERT INTO google_identities (user_id, subject, hosted_domain) VALUES (%s, 'test-subject', 'example.test')", (user["id"],))
+        cursor.execute((schema_dir / "0003_google_auth_down.sql").read_text(encoding="utf-8"))
+        assert fetch_one("SELECT id FROM users")["id"] == user["id"]
+        cursor.execute((schema_dir / "0003_google_auth.sql").read_text(encoding="utf-8"))
+        assert fetch_one("SELECT COUNT(*) AS total FROM google_identities")["total"] == 0
+        cursor.execute((schema_dir / "0003_google_auth_down.sql").read_text(encoding="utf-8"))
         cursor.execute((schema_dir / "0002_departments_and_audit_down.sql").read_text(encoding="utf-8"))
         assert fetch_one("SELECT id FROM teams")["id"] == team["id"]
         assert fetch_one("SELECT id FROM jobs")["id"] == job["id"]

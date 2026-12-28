@@ -1,0 +1,59 @@
+from django.core.files.uploadhandler import FileUploadHandler, StopUpload
+from django.http import JsonResponse
+
+MAX_REQUEST_BYTES = 6 * 1024 * 1024
+
+
+class BoundedUpload(FileUploadHandler):
+    def __init__(self, request):
+        super().__init__(request)
+        self.received = 0
+        self.files = 0
+
+    def new_file(self, *args, **kwargs):
+        super().new_file(*args, **kwargs)
+        self.files += 1
+        if self.files > 1:
+            raise StopUpload(connection_reset=True)
+
+    def receive_data_chunk(self, raw_data, start):
+        self.received += len(raw_data)
+        if self.received > 5 * 1024 * 1024:
+            raise StopUpload(connection_reset=True)
+        return raw_data
+
+    def file_complete(self, file_size):
+        return None
+
+
+class IntakeProtectionMiddleware:
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        if request.method == 'POST' and request.path == '/api/v1/recruitment/imports/':
+            try:
+                length = int(request.META.get('CONTENT_LENGTH') or 0)
+            except ValueError:
+                return JsonResponse({'detail': 'Invalid request length'}, status=400)
+            if length < 0 or length > 3 * 1024 * 1024:
+                return JsonResponse({'detail': 'Import request exceeds 3 MiB'}, status=413)
+            request.upload_handlers.insert(0, BoundedUpload(request))
+        if (request.method == 'POST' and request.path.startswith('/api/v1/careers/jobs/')
+                and request.path.endswith('/apply/')):
+            from apps.recruitment.services.protection import rate_limit
+            from ninja.errors import HttpError
+            try:
+                rate_limit(request)
+            except HttpError as exc:
+                response = JsonResponse({'detail': exc.message}, status=exc.status_code)
+                response['Retry-After'] = '60'
+                return response
+            try:
+                length = int(request.META.get('CONTENT_LENGTH') or 0)
+            except ValueError:
+                return JsonResponse({'detail': 'Invalid request length'}, status=400)
+            if length < 0 or length > MAX_REQUEST_BYTES:
+                return JsonResponse({'detail': 'Application upload exceeds 6 MB'}, status=413)
+            request.upload_handlers.insert(0, BoundedUpload(request))
+        return self.get_response(request)

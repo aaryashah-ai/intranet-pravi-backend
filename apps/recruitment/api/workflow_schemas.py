@@ -1,0 +1,219 @@
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Annotated, Literal
+from uuid import UUID
+
+from ninja import Schema
+from pydantic import AwareDatetime, Field, StrictBool, StringConstraints
+from apps.people.api.schemas import Input, Name, ShortText
+
+Note = Annotated[str, StringConstraints(strip_whitespace=True, max_length=4000)]
+ReviewStatus = Literal['pending', 'done', 'withdrawn']
+
+
+class ReviewSettingsPatch(Input):
+    main_reviewer_id: UUID | None = None
+    helper_reviewer_id: UUID | None = None
+    review_hours: int | None = Field(None, ge=1, le=720)
+    screening_call: StrictBool | None = None
+
+
+class ReviewSettingsOut(Schema):
+    main_reviewer_id: UUID | None
+    helper_reviewer_id: UUID | None
+    review_hours: int
+    screening_call: bool
+
+
+class AssignmentPool(Schema):
+    id: UUID
+    job_id: UUID
+    stage: str
+    review_id: UUID | None
+    reviewer_id: UUID | None
+    due_at: datetime | None
+
+
+class ReviewJob(Schema):
+    id: UUID
+    title: str
+    department_id: UUID
+    location: str
+
+
+class AssignmentBatch(Input):
+    request_id: UUID
+    job_id: UUID
+    main_application_ids: list[UUID] = Field(max_length=500)
+    helper_application_ids: list[UUID] = Field(default_factory=list, max_length=500)
+
+
+class AssignmentResult(Schema):
+    batch_id: UUID
+    assigned: int
+    unchanged: int
+
+
+class ReviewOut(Schema):
+    id: UUID
+    application_id: UUID
+    reviewer_id: UUID
+    assigned_by: UUID | None
+    assigned_at: datetime
+    due_at: datetime
+    reminded_at: datetime | None
+    batch_id: UUID
+    status: ReviewStatus
+    decision: str | None
+    suggested_job_id: UUID | None
+    reason: str | None
+    decided_at: datetime | None
+
+
+class ReviewDecision(Input):
+    request_id: UUID
+    decision: Literal['shortlist', 'not_shortlist', 'other_role']
+    suggested_job_id: UUID | None = None
+    reason: Note | None = None
+
+
+class StageChange(Input):
+    request_id: UUID
+    stage: Literal['applied', 'on_hold', 'rejected', 'withdrawn']
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
+
+
+class StageResult(Schema):
+    application_id: UUID
+    stage: str
+
+
+class StageHistory(Schema):
+    id: int
+    from_stage: str | None
+    to_stage: str
+    changed_by: UUID | None
+    reason: str | None
+    changed_at: datetime
+
+
+class JobMoveHistory(Schema):
+    id: UUID
+    from_job_id: UUID
+    to_job_id: UUID
+    moved_by: UUID
+    moved_at: datetime
+
+
+class HistoryOut(Schema):
+    original_job_id: UUID
+    stages: list[StageHistory]
+    job_moves: list[JobMoveHistory]
+
+
+class CallInput(Input):
+    request_id: UUID
+    outcome: Literal['connected', 'no_answer', 'call_back', 'not_interested']
+    callback_at: AwareDatetime | None = None
+    experience_years: Decimal | None = Field(None, ge=0, le=100, max_digits=5, decimal_places=2)
+    current_pay: int | None = Field(None, ge=0, le=2147483647)
+    expected_pay: int | None = Field(None, ge=0, le=2147483647)
+    notice_period_days: int | None = Field(None, ge=0, le=1095)
+    can_join_from: date | None = None
+    city: ShortText | None = None
+    willing_to_relocate: StrictBool | None = None
+    work_mode: ShortText | None = None
+    other_offers: Note | None = None
+    reason_for_moving: Note | None = None
+    recommendation: Literal['proceed', 'hold', 'reject'] | None = None
+    notes: Note | None = None
+
+
+class CallOut(Schema):
+    id: UUID
+    application_id: UUID
+    called_by: UUID
+    called_at: datetime
+    outcome: str
+    callback_at: datetime | None
+    experience_years: Decimal | None
+    current_pay: int | None
+    expected_pay: int | None
+    notice_period_days: int | None
+    can_join_from: date | None
+    city: str | None
+    willing_to_relocate: bool | None
+    work_mode: str | None
+    other_offers: str | None
+    reason_for_moving: str | None
+    recommendation: str | None
+    notes: str | None
+
+
+class TemplateCreate(Input):
+    key: Annotated[str, StringConstraints(pattern=r'^candidate_rejection(?:_[a-z0-9]+)*$', max_length=100)]
+    name: Name
+    subject: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+    body: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=10000)]
+
+
+class TemplatePatch(Input):
+    name: Name | None = None
+    subject: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)] | None = None
+    body: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=10000)] | None = None
+    is_active: StrictBool | None = None
+
+
+class TemplateOut(Schema):
+    id: UUID
+    key: str
+    name: str
+    subject: str
+    body: str
+    is_active: bool
+    updated_by: UUID
+    updated_at: datetime
+
+
+class RejectionRequest(Input):
+    request_id: UUID
+    template_id: UUID
+
+
+class EmailOut(Schema):
+    id: UUID
+    created_by: UUID | None
+    template_id: UUID | None
+    to_email: str
+    subject: str
+    body: str
+    status: str
+    attempts: int
+    created_at: datetime
+    sent_at: datetime | None
+
+
+class ImportRow(Input):
+    full_name: Name
+    email: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=254)]
+    phone: ShortText | None = None
+    city: ShortText | None = None
+    experience_years: Decimal | None = Field(None, ge=0, le=100, max_digits=5, decimal_places=2)
+    notice_period_days: int | None = Field(None, ge=0, le=1095)
+    class_10: ShortText | None = None
+    class_12: ShortText | None = None
+    degree: ShortText | None = None
+    masters: ShortText | None = None
+
+
+class ImportRowResult(Schema):
+    row: int
+    status: Literal['ready', 'imported', 'duplicate', 'invalid']
+    email: str | None = None
+    error: str | None = None
+
+
+class ImportResult(Schema):
+    dry_run: bool
+    imported: int
+    rows: list[ImportRowResult]

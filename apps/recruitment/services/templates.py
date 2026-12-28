@@ -1,0 +1,90 @@
+import re
+from ninja.errors import HttpError
+from apps.common.authorization import has_permission, require_permission
+from apps.common.queries.messaging import enqueue
+from apps.common.services.audit import record_event
+from apps.common.services.actors import current_actor
+from apps.people.services.common import found, nonnull, write_transaction
+from apps.recruitment.queries import applications, templates as queries, workflow
+from apps.recruitment.services.commands import once
+
+TOKEN = re.compile(r'{{\s*([a-z_]+)\s*}}')
+ALLOWED = {'candidate_name', 'job_title'}
+
+
+def validate_text(subject, body):
+    if '\n' in subject or '\r' in subject:
+        raise HttpError(400, 'Email subjects cannot contain newlines')
+    for text in (subject, body):
+        fields = set(TOKEN.findall(text))
+        remainder = TOKEN.sub('', text)
+        if fields - ALLOWED or '{' in remainder or '}' in remainder:
+            raise HttpError(400, 'Only candidate_name and job_title placeholders are allowed')
+
+
+def catalog(actor):
+    if not (has_permission(actor, 'templates.edit') or has_permission(actor, 'candidates.manage')):
+        raise HttpError(403, 'Permission denied')
+    return queries.page(active_only=not has_permission(actor, 'templates.edit'))
+
+
+def audit(actor, template_id, changes):
+    record_event(actor_id=actor.id, action='email_templates.changed', entity='email_templates', entity_id=template_id,
+                 old_value={}, new_value={'changed_fields': sorted(changes)})
+
+
+@write_transaction
+def create(actor, values):
+    actor = current_actor(actor)
+    require_permission(actor, 'templates.edit')
+    validate_text(values['subject'], values['body'])
+    result = queries.create(values, actor.id)
+    audit(actor, result['id'], values)
+    return result
+
+
+@write_transaction
+def patch(actor, template_id, changes):
+    actor = current_actor(actor)
+    require_permission(actor, 'templates.edit')
+    nonnull(changes, ('name', 'subject', 'body', 'is_active'))
+    old = found(queries.get(template_id), 'Template')
+    values = {**old, **changes}
+    validate_text(values['subject'], values['body'])
+    changed = [key for key in changes if changes[key] != old[key]]
+    if changed:
+        queries.update(template_id, values, actor.id)
+        audit(actor, template_id, changed)
+    return queries.get(template_id)
+
+
+@write_transaction
+def queue_rejection(actor, application_id, payload):
+    actor = current_actor(actor)
+    require_permission(actor, 'candidates.manage')
+    application = found(applications.get(actor, application_id), 'Application')
+    locked = workflow.lock_application(application_id)
+    def run():
+        if locked['stage'] != 'rejected':
+            raise HttpError(409, 'Only rejected applications can receive a rejection email')
+        episode = found(queries.rejection_episode(application_id), 'Rejection history')
+        key = f"rejection:{application_id}:{episode['id']}"
+        existing = queries.outbox_by_key(key)
+        if existing:
+            return {'message_id': str(existing['id'])}
+        template = found(queries.get(payload.template_id), 'Template')
+        if not template['is_active']:
+            raise HttpError(400, 'Choose an active rejection template')
+        validate_text(template['subject'], template['body'])
+        values = {'candidate_name': application['full_name'], 'job_title': application['job_title']}
+        subject = TOKEN.sub(lambda match: values[match.group(1)], template['subject'])
+        body = TOKEN.sub(lambda match: values[match.group(1)], template['body'])
+        if '\n' in subject or '\r' in subject:
+            raise HttpError(400, 'Rendered email subject contains a newline')
+        result = enqueue(dedupe_key=key, application_id=application_id, created_by=actor.id, channel='email',
+                         to_email=application['email'], subject=subject, body=body, template_id=template['id'], data=values)
+        record_event(actor_id=actor.id, action='rejection_email.queued', entity='applications', entity_id=application_id,
+                     old_value={}, new_value={'outbox_id': str(result['id']), 'template_id': str(template['id'])})
+        return {'message_id': str(result['id'])}
+    result = once(actor, f'rejection:{application_id}', payload.request_id, payload.model_dump(), run, application_id)
+    return queries.message(result['message_id'], application_id)

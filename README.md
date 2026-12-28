@@ -39,9 +39,10 @@ shell before running pytest; the development `.env` loader is not used by test s
 The complete initial database schema is `apps/common/db/schema/0001_initial.sql`. Its reverse
 file is destructive and is for development reset only. Django's default auth user/admin apps are
 not installed, so there is no competing `auth_user` table; the schema's `users` table is the
-account source of truth. `GET /api/v1/me/` is protected by an explicitly enabled local-only
-`X-Dev-User-ID` identity header; it is disabled whenever Django debug mode is off. Google
-sign-in/session integration remains a later feature. The schema document still has explicit open
+account source of truth. `GET /api/v1/me/` requires a server-side Google login session.
+The development identity header has been removed. Follow [Google sign-in setup](docs/GOOGLE_AUTH.md)
+to configure the company Workspace domain, OAuth credentials and first super admin.
+The schema document still has explicit open
 choices; use the current product repository at `../docs/pravi-schema.md` and
 `../docs/docs/prd.md` before implementing those workflows.
 
@@ -60,3 +61,33 @@ grants, subsequent grant/revoke changes and account deactivation now record audi
 
 See [the delivery plan](docs/DEVELOPMENT_PLAN.md) for the current checkpoint and phase gates,
 and [the leave handoff](docs/LEAVE_HANDOFF.md) for parallel development responsibilities.
+
+## People and organization APIs
+
+`/api/v1/people/` provides account/permission administration, departments, teams, scoped
+employee profiles, assignment selectors and reporting relationships. Follow the
+[people API contract](docs/PEOPLE_API.md) for payloads, privacy rules and examples.
+This phase adds no migration beyond 0003. Use the configured Google session and CSRF token;
+the backend has no development login bypass. Frontend implementation belongs to its owner.
+
+## Recruitment jobs and intake
+
+Phase 3 adds `/api/v1/recruitment/` staff APIs and `/api/v1/careers/` public job/application
+APIs. See [the recruitment API contract](docs/RECRUITMENT_API.md) for fields, permissions,
+resume privacy, Turnstile/consent setup and operational limits. Apply migration 0004.
+Public submissions fail closed until bot protection and an approved consent notice are
+configured. Private resume bytes are transactional PostgreSQL data and have no media URL.
+
+## Review and screening
+
+Phase 5 adds interview scheduling/history, saved round forms, confidential feedback,
+super admin skip approvals, separate additional answers and daily reminder queues.
+Apply migration 0006 and see `docs/INTERVIEWS_AND_FEEDBACK_API.md`. Calendar/Meet/Zoom
+and external message delivery remain Phase 6 integration work.
+
+Phase 4 adds reviewer configuration/assignment, owned review decisions, job-move history,
+HR-only screening writes, pay-protected call reads, CSV/XLSX imports, rejection templates,
+explicit rejection email queueing and portal notifications. Apply migration 0005 and follow
+[the workflow API contract](docs/REVIEW_AND_SCREENING_API.md). Schedule
+`python manage.py remind_overdue_reviews` for overdue reminders. Emails are durably queued;
+external delivery is a later integration phase. No rejection email is automatic.

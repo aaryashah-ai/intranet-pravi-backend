@@ -1,0 +1,90 @@
+from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
+from ninja.errors import HttpError
+
+from apps.common.authorization import has_permission, require_permission
+from apps.common.services.accounts import require_account_manager
+from apps.people.queries import employees, organization, users
+from .common import audit_change, found, nonnull, today, write_transaction
+from .organization import require_active_employee
+
+
+def profile(actor, *, employee_id=None, own=False):
+    return found(employees.get_profile(actor_id=actor.id, can_manage=has_permission(actor, "people.manage"),
+                                      super_admin=actor.role == "super_admin", employee_id=employee_id, own=own),
+                 "Employee")
+
+
+def validate(values, *, old=None, employee_id=None):
+    nonnull(values, ("job_title", "joined_on", "meeting_provider"))
+    if values.get("left_on") is not None and values["left_on"] < values["joined_on"]:
+        raise HttpError(400, "left_on must be on or after joined_on")
+    if values.get("personal_email") is not None:
+        try:
+            validate_email(values["personal_email"])
+        except ValidationError as exc:
+            raise HttpError(400, "A valid personal email is required") from exc
+    team_id = values.get("team_id")
+    if team_id is not None and (old is None or old["team_id"] != team_id):
+        team = found(organization.get_team(team_id), "Team")
+        department = found(organization.get_department(team["department_id"]), "Department")
+        if not team["is_active"] or not department["is_active"]:
+            raise HttpError(400, "Choose an active team in an active department")
+    manager_id = values.get("manager_id")
+    if manager_id is not None and (old is None or old["manager_id"] != manager_id):
+        require_active_employee(manager_id)
+        if employee_id is not None and employee_id in {row["id"] for row in employees.reporting_chain(manager_id)}:
+            raise HttpError(400, "Reporting relationships cannot contain a loop")
+
+
+@write_transaction
+def create_employee(actor, *, user_id, values):
+    require_permission(actor, "people.manage")
+    user = found(users.get_user(user_id), "User")
+    require_account_manager(actor, user["role"])
+    if not user["is_active"]:
+        raise HttpError(400, "Cannot create a record for an inactive account")
+    values = {"meeting_provider": "google_meet", **values}
+    validate(values)
+    employee_id = employees.create(user_id, values)
+    result = profile(actor, employee_id=employee_id)
+    audit_change(actor, entity="employees", entity_id=employee_id, old={},
+                 new={field: result[field] for field in employees.PROFILE_FIELDS})
+    return result
+
+
+@write_transaction
+def patch_employee(actor, employee_id, changes):
+    require_permission(actor, "people.manage")
+    old = found(employees.get_record(employee_id), "Employee")
+    require_account_manager(actor, old["role"])
+    new = {**old, **changes}
+    validate(new, old=old, employee_id=employee_id)
+    employees.update(employee_id, new)
+    audit_change(actor, entity="employees", entity_id=employee_id,
+                 old={field: old[field] for field in employees.PROFILE_FIELDS},
+                 new={field: new[field] for field in employees.PROFILE_FIELDS})
+    return profile(actor, employee_id=employee_id)
+
+
+@write_transaction
+def set_own_meeting_provider(actor, provider):
+    record = found(employees.get_by_user(actor.id), "Employee")
+    old = employees.get_record(record["id"])
+    new = {**old, "meeting_provider": provider}
+    employees.update(record["id"], new)
+    audit_change(actor, entity="employees", entity_id=record["id"],
+                 old={"meeting_provider": old["meeting_provider"]}, new={"meeting_provider": provider})
+    return profile(actor, own=True)
+
+
+def directory(actor, *, permission, limit, offset):
+    full_access = any(has_permission(actor, key) for key in ("people.manage", "departments.manage", "leave.manage"))
+    if not full_access:
+        if permission == "reviews.do":
+            require_permission(actor, "reviews.assign")
+        elif permission == "interviews.take":
+            require_permission(actor, "interviews.schedule")
+        else:
+            raise HttpError(403, "Choose an authorized assignment list")
+    return employees.directory_page(permission=permission, today=today(), limit=limit, offset=offset)

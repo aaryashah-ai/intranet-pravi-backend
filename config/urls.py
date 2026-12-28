@@ -1,5 +1,5 @@
 from django.http import JsonResponse
-from django.urls import path
+from django.urls import include, path
 
 from apps.core.api.urls import api
 
@@ -9,6 +9,7 @@ def root(request):
 
 
 urlpatterns = [
+    path("accounts/", include("apps.accounts.urls")),
     path("", root, name="root"),
     path("api/v1/", api.urls),
 ]
