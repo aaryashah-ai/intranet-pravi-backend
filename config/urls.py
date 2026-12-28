@@ -1,0 +1,14 @@
+from django.http import JsonResponse
+from django.urls import path
+
+from apps.core.api.urls import api
+
+
+def root(request):
+    return JsonResponse({"service": "pravi-intranet-api", "api": "/api/v1/"})
+
+
+urlpatterns = [
+    path("", root, name="root"),
+    path("api/v1/", api.urls),
+]
