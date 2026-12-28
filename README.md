@@ -1,5 +1,5 @@
 # Pravi Intranet API
-
+hi
 Python 3.13, Django, Django Ninja, and PostgreSQL 17. Business schema is versioned raw SQL under
 `apps/common/db/schema/`; application data access uses parameterized SQL, not Django ORM models.
 Settings are split by environment; production does not use a checked-in secret or debug mode. The
