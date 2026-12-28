@@ -3,7 +3,7 @@
 from datetime import date, timedelta
 from uuid import UUID
 
-from ninja import Router
+from ninja import Router, Status
 
 from apps.hrms.api.schemas import (
     AccrualBatchOut,
@@ -112,7 +112,7 @@ def submit_leave_request(request, payload: LeaveRequestCreateIn):
         reason=payload.reason,
         cc_employee_ids=payload.cc_employee_ids,
     )
-    return 201, created
+    return Status(201, created)
 
 
 @router.get("/leave/requests/{request_id}", response=LeaveRequestDetailOut)
@@ -186,7 +186,7 @@ def create_leave_correction(request, payload: LeaveCorrectionIn):
         note=payload.note,
         request_id=payload.request_id,
     )
-    return 201, entry
+    return Status(201, entry)
 
 
 @router.get("/leave/calendar", response=LeaveCalendarOut)
@@ -214,7 +214,7 @@ def list_holidays(
 @router.post("/holidays", response={201: HolidayOut})
 def create_holiday(request, payload: HolidayIn):
     created = holiday_service.create_holiday(request.auth, day=payload.day, name=payload.name)
-    return 201, created
+    return Status(201, created)
 
 
 @router.patch("/holidays/{holiday_id}", response=HolidayOut)
@@ -227,7 +227,7 @@ def update_holiday(request, holiday_id: UUID, payload: HolidayIn):
 @router.delete("/holidays/{holiday_id}", response={204: None})
 def delete_holiday(request, holiday_id: UUID):
     holiday_service.delete_holiday(request.auth, holiday_id=holiday_id)
-    return 204, None
+    return Status(204, None)
 
 
 @router.get("/notifications", response=list[NotificationOut])

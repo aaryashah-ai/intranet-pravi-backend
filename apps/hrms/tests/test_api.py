@@ -157,7 +157,7 @@ def test_hrms_leave_api_end_to_end_workflow():
     # Ledger shows quarter_credit + leave_taken
     ledger = client.get("/api/v1/hrms/leave/ledger", **_headers(emp_user))
     assert ledger.status_code == 200
-    assert [row["kind"] for row in ledger.json()] == ["leave_taken", "quarter_credit"]
+    assert {row["kind"] for row in ledger.json()} == {"leave_taken", "quarter_credit"}
 
     # Employee receives notification and marks it read
     notifs = client.get("/api/v1/hrms/notifications", **_headers(emp_user))

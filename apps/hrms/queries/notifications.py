@@ -6,18 +6,22 @@ from uuid import UUID
 from apps.common.db.queries import fetch_all, fetch_one
 
 
-def insert_notification(*, user_id: UUID, kind: str, title: str, link: str) -> dict:
-    row = fetch_one(
+def insert_notification(*, user_id: UUID, kind: str, title: str, link: str) -> dict | None:
+    return fetch_one(
         """
         INSERT INTO notifications (user_id, kind, title, link)
-        VALUES (%s, %s, %s, %s)
+        SELECT %s, %s, %s, %s
+        WHERE NOT EXISTS (
+            SELECT 1
+            FROM notifications
+            WHERE user_id = %s
+              AND kind = %s
+              AND link = %s
+        )
         RETURNING id, user_id, kind, title, link, read_at, created_at
         """,
-        (user_id, kind, title, link),
+        (user_id, kind, title, link, user_id, kind, link),
     )
-    if row is None:
-        raise RuntimeError("Failed to insert notification")
-    return row
 
 
 def list_notifications_for_user(
