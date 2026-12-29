@@ -104,10 +104,86 @@ Sign out with `POST /accounts/logout/` and the CSRF header.
 | Every write returns 403 | Open the site on `localhost:3000` and check that `X-CSRFToken` is sent |
 | The backend does not start | Run `docker compose logs migrate` |
 
-Emails, Slack messages and calendar bookings are not sent from this setup.
+Emails, Slack messages and calendar bookings are not sent from this local setup.
 
-## For servers
+## Staging server
 
-The `Dockerfile` can also be used on a server. By default it uses the production settings, which
-require HTTPS, a real secret key, host names and Google values. The server's compose file, HTTPS
-proxy, scheduled jobs and backups are not set up yet.
+One AWS server in Mumbai runs the backend, PostgreSQL, the scheduled jobs and an HTTPS proxy.
+
+| | |
+|---|---|
+| Address | <https://3-6-179-178.sslip.io> (temporary, until a company address is chosen) |
+| AWS account and region | `153329477399`, `ap-south-1` |
+| CloudFormation stack | `pravi-staging`, from [aws/staging.yaml](aws/staging.yaml) |
+| Server | `i-02804436b6ccd99b3`, name `pravi-staging` |
+
+### How a change reaches the server
+
+Every push to `main` runs [the checks](../.github/workflows/backend-tests.yml). If all of them pass, GitHub:
+
+1. builds the image and stores it in AWS, named after the commit;
+2. asks the server to run [server/deploy.sh](server/deploy.sh), which backs up the database, stops the old version,
+   runs migrations and starts the new one. The backend is unavailable for about 30 seconds.
+
+If the new version does not start, the previous one is started again and the GitHub run fails.
+**Database changes are not undone.** If the old version cannot use the changed database, restore the backup.
+
+GitHub holds no AWS keys. It gets temporary access that can only store images and run that one deploy command.
+
+### Commands on the server
+
+There is no SSH. Connect with the AWS CLI and its
+[Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html):
+
+```bash
+aws ssm start-session --target i-02804436b6ccd99b3 --region ap-south-1
+sudo -i
+```
+
+| Task | Command |
+|---|---|
+| See what is running | `docker ps` |
+| Backend logs | `docker logs --tail 100 -f pravi-backend-1` |
+| Scheduled job logs | `docker logs --tail 100 -f pravi-jobs-1` |
+| Create the first administrator | `docker exec pravi-backend-1 python manage.py bootstrap_super_admin --email you@praviresearch.com --name "Your Name"` |
+| Go back to an older version | `bash /opt/pravi/current/deployment/server/deploy.sh <image>:<commit>`, for the previous version only |
+| Back up now | `bash /opt/pravi/current/deployment/server/backup.sh manual` |
+
+### Settings and secrets
+
+They are encrypted in AWS Systems Manager > Parameter Store, never in Git:
+
+| Parameter | Holds |
+|---|---|
+| `/pravi/staging/app-env` | Secret key, Google values, encryption keys, and any other value from [.env.example](../.env.example) |
+| `/pravi/staging/db-env` | `DOMAIN` and the database passwords |
+
+After editing one, re-run the last deploy from the GitHub Actions page. **Keep a separate copy of the encryption keys.**
+Encrypted data and its backups cannot be read without them. Do not change `DB_ADMIN_PASSWORD`; it is only used once.
+
+**To change the web address:** add a DNS `A` record pointing to `3.6.179.178`, set `DOMAIN` in `db-env`, and re-run the
+deploy. The certificate is created automatically. Google sign-in also needs
+`https://<address>/accounts/google/callback/` in the Google client, and the real `GOOGLE_CLIENT_ID` and
+`GOOGLE_CLIENT_SECRET` in `app-env`.
+
+### Backups
+
+The database is copied to S3 every night at 01:30 India time and before each deploy, and kept for 30 days. To restore one,
+which **replaces all current data**:
+
+```bash
+source /opt/pravi/server.env
+aws s3 ls s3://$BUCKET/backups/
+aws s3 cp s3://$BUCKET/backups/<file> /root/restore.dump
+docker stop pravi-backend-1 pravi-jobs-1
+docker exec -i pravi-db-1 pg_restore -U postgres -d pravi_intranet --clean --if-exists --single-transaction < /root/restore.dump
+docker start pravi-backend-1 pravi-jobs-1
+rm /root/restore.dump
+```
+
+### Not set up yet
+
+- Google sign-in, interview calendar bookings and public job applications need their values in `app-env`.
+- Nobody is alerted if the server, a scheduled job or a nightly backup fails.
+- The server does not install system updates by itself.
+- Behind the proxy, all public job applicants share one rate limit. Fix this before opening applications.

@@ -13,6 +13,8 @@ RUN pip install --no-cache-dir -r deployment/requirements.txt
 COPY manage.py ./
 COPY config config
 COPY apps apps
+# Server files travel with the version they belong to; the deploy unpacks them.
+COPY deployment deployment
 
 RUN useradd --no-create-home --shell /usr/sbin/nologin app
 USER app

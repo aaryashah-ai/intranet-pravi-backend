@@ -1,0 +1,100 @@
+# Staging server only. deploy.sh starts this; for a local setup use deployment/compose.yaml.
+name: pravi
+
+x-app-env: &app-env
+  DJANGO_SETTINGS_MODULE: config.settings.production
+  DJANGO_ALLOWED_HOSTS: ${DOMAIN}
+  DJANGO_CSRF_TRUSTED_ORIGINS: https://${DOMAIN}
+  GOOGLE_REDIRECT_URI: https://${DOMAIN}/accounts/google/callback/
+  DB_HOST: db
+  DB_PORT: "5432"
+  DB_NAME: pravi_intranet
+  DB_SSL_ROOT_CERT: /tls/ca.crt
+
+x-app: &app
+  image: ${IMAGE}
+  init: true
+  restart: unless-stopped
+  env_file:
+    - path: /opt/pravi/app.env
+      format: raw
+  volumes:
+    - /opt/pravi/tls/ca.crt:/tls/ca.crt:ro
+  depends_on:
+    db:
+      condition: service_healthy
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    command: -c ssl=on -c ssl_cert_file=/tls/server.crt -c ssl_key_file=/tls/server.key
+    environment:
+      POSTGRES_DB: pravi_intranet
+      POSTGRES_PASSWORD: ${DB_ADMIN_PASSWORD}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - /opt/pravi/tls:/tls:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d pravi_intranet"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    <<: *app
+    profiles: [tools]
+    restart: "no"
+    command: python manage.py migrate --noinput
+    environment:
+      <<: *app-env
+      DB_USER: pravi_migrator
+      DB_PASSWORD: ${DB_MIGRATOR_PASSWORD}
+
+  backend:
+    <<: *app
+    environment:
+      <<: *app-env
+      DB_USER: ${APP_DB_USER}
+      DB_PASSWORD: ${APP_DB_PASSWORD}
+    healthcheck:
+      # Django refuses requests without the real host name and HTTPS header.
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import os, urllib.request as r;
+          r.urlopen(r.Request('http://127.0.0.1:8000/api/v1/health/', headers={
+          'Host': os.environ['DJANGO_ALLOWED_HOSTS'], 'X-Forwarded-Proto': 'https'}), timeout=3)
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+
+  jobs:
+    <<: *app
+    command: python -m deployment.server.jobs
+    environment:
+      <<: *app-env
+      DB_USER: ${JOBS_DB_USER}
+      DB_PASSWORD: ${JOBS_DB_PASSWORD}
+
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  db-data:
+  caddy-data:

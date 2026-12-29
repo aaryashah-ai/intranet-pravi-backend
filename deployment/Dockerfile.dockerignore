@@ -5,6 +5,8 @@
 !config
 !apps
 !deployment/requirements.txt
+!deployment/server
+!deployment/sql
 **/__pycache__
 **/tests
 **/.env*

@@ -11,6 +11,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     services:
       postgres:
         image: postgres:17-alpine
@@ -42,7 +43,24 @@ jobs:
           DB_PASSWORD: local-only-password
           DB_HOST: 127.0.0.1
           DB_PORT: 5432
-        run: python manage.py check
+        run: |
+          python manage.py check
+          python manage.py makemigrations --check --dry-run
+      - name: Check production safety settings
+        env:
+          DJANGO_SETTINGS_MODULE: config.settings.production
+          DJANGO_ALLOWED_HOSTS: ci.example.com
+          GOOGLE_CLIENT_ID: ci
+          GOOGLE_CLIENT_SECRET: ci
+          GOOGLE_ALLOWED_DOMAINS: example.com
+          GOOGLE_REDIRECT_URI: https://ci.example.com/accounts/google/callback/
+          DB_SSL_ROOT_CERT: /not/used/by/this/check
+        run: |
+          export DJANGO_SECRET_KEY="$(openssl rand -hex 40)"
+          export PII_ENCRYPTION_KEYS="v1:$(openssl rand -base64 32)"
+          export PII_BLIND_INDEX_KEY="$(openssl rand -base64 32)"
+          export AUDIT_HMAC_KEYS="v1:$(openssl rand -base64 32)"
+          python manage.py check --deploy --fail-level WARNING
       - name: Apply, reverse, and reapply the business schema migration
         env:
           DJANGO_SETTINGS_MODULE: config.settings.test
@@ -67,6 +85,7 @@ jobs:
           python -m pytest
           --cov=apps.common.middleware.request_id
           --cov=apps.accounts
+          --cov=apps.hrms
           --cov=apps.people
           --cov=apps.recruitment
           --cov=apps.common.middleware.private_api
@@ -86,3 +105,81 @@ jobs:
           --cov=config.urls
           --cov-report=term-missing
           --cov-fail-under=90
+
+  security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The secret scan reads every past commit.
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Look for leaked secrets
+        run: >-
+          docker run --rm -v "$PWD:/repo:ro" ghcr.io/gitleaks/gitleaks:v8.30.1
+          git /repo --config /repo/.gitleaks.toml --redact --no-banner --verbose
+      - name: Look for libraries with known vulnerabilities
+        if: ${{ !cancelled() }}
+        run: |
+          python -m pip install pip-audit
+          pip-audit -r deployment/requirements.txt
+
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check the server scripts
+        run: shellcheck -S warning deployment/server/*.sh
+      - name: Build the image
+        run: docker build -f deployment/Dockerfile -t pravi-backend .
+
+  # Runs on main only, after every check above passes. Setup: deployment/README.md.
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [test, security, image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # One deploy at a time; a running one is never cut off.
+    concurrency:
+      group: deploy-staging
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_REGION: ap-south-1
+      REGISTRY: 153329477399.dkr.ecr.ap-south-1.amazonaws.com
+      SERVER_ID: i-02804436b6ccd99b3
+      DEPLOY_DOCUMENT: pravi-staging-DeployDocument-NqbxXDFAeKVx
+    steps:
+      - uses: actions/checkout@v7
+      - name: Get temporary AWS access
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::153329477399:role/pravi-staging-github-deploy
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Build and store the image
+        run: |
+          image="$REGISTRY/pravi-backend:$GITHUB_SHA"
+          aws ecr get-login-password | docker login --username AWS --password-stdin "$REGISTRY"
+          docker build -f deployment/Dockerfile -t "$image" .
+          docker push "$image"
+      - name: Deploy to the staging server
+        run: |
+          id=$(aws ssm send-command --instance-ids "$SERVER_ID" --document-name "$DEPLOY_DOCUMENT" \
+            --parameters "Tag=$GITHUB_SHA" --comment "GitHub run $GITHUB_RUN_ID" \
+            --query Command.CommandId --output text)
+          status=Pending
+          while [[ "$status" =~ ^(Pending|InProgress|Delayed)$ ]]; do
+            sleep 10
+            status=$(aws ssm get-command-invocation --command-id "$id" --instance-id "$SERVER_ID" \
+              --query Status --output text)
+          done
+          aws ssm get-command-invocation --command-id "$id" --instance-id "$SERVER_ID" \
+            --query '[StandardOutputContent, StandardErrorContent]' --output text
+          echo "Deploy result: $status"
+          [ "$status" = Success ]

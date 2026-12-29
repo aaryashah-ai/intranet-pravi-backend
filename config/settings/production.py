@@ -14,6 +14,8 @@ SECURE_SSL_REDIRECT = True
 SECURE_HSTS_SECONDS = int(os.environ.get("DJANGO_SECURE_HSTS_SECONDS", "3600"))  # noqa: F405
 SECURE_HSTS_INCLUDE_SUBDOMAINS = True
 SECURE_HSTS_PRELOAD = False
+# Preloading is hard to undo, so its deploy warning is turned off on purpose.
+SILENCED_SYSTEM_CHECKS = ["security.W021"]
 
 from apps.accounts.configuration import validate_google_configuration  # noqa: E402
 
