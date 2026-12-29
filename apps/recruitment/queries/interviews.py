@@ -109,6 +109,13 @@ def reschedule(interview_id, payload):
         integration_status='pending',sync_attempts=0,sync_error=NULL,next_sync_at=now() WHERE id=%s""", (payload.starts_at,payload.ends_at,payload.reason,interview_id))
 
 
+def replace_panel(interview_id, employee_ids, feedback_required):
+    execute('DELETE FROM interview_panel WHERE interview_id=%s AND NOT interviewer_id=ANY(%s::uuid[])', (interview_id,list(employee_ids)))
+    for employee_id in employee_ids:
+        execute('INSERT INTO interview_panel(interview_id,interviewer_id) VALUES (%s,%s) ON CONFLICT DO NOTHING', (interview_id,employee_id))
+    execute('UPDATE interviews SET feedback_required=%s WHERE id=%s', (feedback_required,interview_id))
+
+
 def cancel(interview_id):
     execute("""UPDATE interviews SET status='cancelled',revision=revision+1,integration_status='pending',
         sync_attempts=0,sync_error=NULL,next_sync_at=now() WHERE id=%s""", (interview_id,))

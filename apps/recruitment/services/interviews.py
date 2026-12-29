@@ -54,6 +54,16 @@ def zoom_capacity(provider, starts_at, ends_at, exclude=None):
         raise HttpError(409, 'The company Zoom host is already booked at this time')
 
 
+def choose_panel(ids):
+    if len(set(ids)) != len(ids):
+        raise HttpError(400, 'Panel members must differ')
+    return [found(q.employee(employee_id), 'Eligible interviewer') for employee_id in ids]
+
+
+def needs_feedback(panel):
+    return any(person['role'] != 'super_admin' for person in panel)
+
+
 def done(interview):
     return not interview['feedback_required'] or q.feedback(interview['id']) is not None or bool(q.excused(interview['id']))
 
@@ -123,9 +133,7 @@ def schedule(actor, application_id, payload):
     def run():
         eligible_application(application)
         valid_times(payload.starts_at,payload.ends_at)
-        if len(set(payload.panel_ids)) != len(payload.panel_ids):
-            raise HttpError(400, 'Panel members must differ')
-        panel = [found(q.employee(e), 'Eligible interviewer') for e in payload.panel_ids]
+        panel = choose_panel(payload.panel_ids)
         config = q.configuration()['rounds']
         if payload.round > len(config):
             raise HttpError(409, 'Configure this round before scheduling it')
@@ -139,8 +147,7 @@ def schedule(actor, application_id, payload):
         if q.conflict(payload.panel_ids,payload.starts_at,payload.ends_at):
             raise HttpError(409, 'An interviewer already has an overlapping interview')
         zoom_capacity(panel[0]['meeting_provider'],payload.starts_at,payload.ends_at)
-        required = any(p['role']!='super_admin' for p in panel)
-        interview = q.insert(application_id,payload,config[payload.round-1],required,panel[0]['meeting_provider'],actor.id)
+        interview = q.insert(application_id,payload,config[payload.round-1],needs_feedback(panel),panel[0]['meeting_provider'],actor.id)
         q.change(interview,actor.id,'scheduled')
         transition(application,'interviewing',actor.id)
         audit(actor.id,'interviews.scheduled',application_id,interview_id=interview['id'],round=payload.round)
@@ -171,6 +178,7 @@ def update_time(actor, interview_id, payload, cancel=False):
     require_permission(actor,'interviews.schedule')
     interview = scoped(actor,interview_id)
     def run():
+        removed = []
         active(interview)
         application = found(workflow.lock_application(interview['application_id']), 'Application')
         # A held, rejected or withdrawn candidate's appointment must still be removable from calendars.
@@ -190,15 +198,25 @@ def update_time(actor, interview_id, payload, cancel=False):
             previous = [i for i in q.for_application(interview['application_id']) if i['status']=='scheduled' and i['round']<interview['round']]
             if any(i['ends_at']>payload.starts_at for i in previous):
                 raise HttpError(409,'Interview overlaps an earlier round')
-            if q.conflict([p['id'] for p in q.panel(interview_id)],payload.starts_at,payload.ends_at,interview_id):
+            before = q.panel(interview_id)
+            changed = payload.panel_ids is not None and set(payload.panel_ids) != {p['id'] for p in before}
+            panel = choose_panel(payload.panel_ids) if changed else before
+            if q.conflict([p['id'] for p in panel],payload.starts_at,payload.ends_at,interview_id):
                 raise HttpError(409,'An interviewer already has an overlapping interview')
             zoom_capacity(interview['provider'],payload.starts_at,payload.ends_at,interview_id)
             q.reschedule(interview_id,payload)
+            if changed:
+                # The meeting itself stays the same, so its provider does too.
+                q.replace_panel(interview_id,payload.panel_ids,needs_feedback(panel))
+                removed = [p for p in before if p['id'] not in payload.panel_ids]
         new = q.get(interview_id)
         action = 'cancelled' if cancel else 'rescheduled'
         q.change(new,actor.id,action,payload.reason,interview)
         audit(actor.id,f'interviews.{action}',interview['application_id'],interview_id=interview_id,revision=new['revision'])
         queue_change(new,actor,action)
+        for person in removed:
+            staff_alert(key=f"interview:{interview_id}:{new['revision']}:{person['user_id']}",recipient=person,
+                        application_id=interview['application_id'],title='You no longer take this interview',actor_id=actor.id)
         return {'id':str(interview_id)}
     once(actor,f'interview.change:{interview_id}',payload.request_id,payload.model_dump(),run,interview['application_id'])
     return detail(actor,interview_id)

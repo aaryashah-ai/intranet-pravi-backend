@@ -28,7 +28,8 @@ the displayed role alone grants no administration power. Nobody can change their
 powers, change their own role or deactivate themselves. An active super admin must remain.
 
 Creating a role grants its starting set even when the creating admin does not hold those
-starting powers. Further overrides require the actor's power, or the target role's usual
+starting powers. HR starts with `people.manage` and `departments.manage`; HR accounts created before migration
+`0016` get them from a super admin. Further overrides require the actor's power, or the target role's usual
 starting set. Reserved settings/skip/admin-creation privileges are not in the catalog.
 `calls.log` is HR-only and requires `pay.view`. Batch updates handle that dependency
 regardless of JSON key order. Moving an HR account to another role removes call logging;
@@ -129,9 +130,11 @@ Child teams do not inherit from their parent. [What the two visibility rules mea
 | `POST /employees/` | `people.manage`; employee record for an existing active user |
 | `GET /employees/` | `people.manage`; paginated private profiles within actor's administration scope |
 | `GET /employees/me/` | Own private profile, or 404 if not yet provisioned |
+| `PATCH /employees/me/` | Own personal details only: phone, personal_email, date_of_birth, address, both emergency contact fields and blood_group |
 | `GET /employees/{employee_id}/` | Own profile or authorized people administrator; otherwise 404 |
 | `PATCH /employees/{employee_id}/` | `people.manage`; update work/personal record within administration scope |
 | `PATCH /employees/me/meeting-preference/` | Own meeting provider only |
+| `GET /colleagues/` | Any signed-in user; current staff with name, title, team, department, manager and group (`hr`, `admin`, `manager`, `employee`). No contact details |
 | `GET /directory/` | Active employee work metadata for authorized selectors |
 | `GET /direct-reports/` | Current user's active direct reports, using employees.manager_id |
 | `GET /reporting-tree/` | Work metadata and manager IDs for people/department/leave administrators |
@@ -143,7 +146,8 @@ actor ID, role, Google identity, user link or hiring application link is accepte
 
 Employee creation needs `user_id`, `job_title` and `joined_on`. Optional fields are team,
 manager, meeting_provider (`google_meet`, `zoom`, `in_person`), left_on, phone,
-personal_email, date_of_birth, address, emergency_contact_name and emergency_contact_phone.
+personal_email, date_of_birth, address, emergency_contact_name,
+emergency_contact_phone and blood_group (such as `O+`). date_of_birth must be in the past.
 Dates use `YYYY-MM-DD`; left_on must not precede joined_on. Optional fields can be cleared
 with null; required fields cannot. Leave the application link empty for existing staff.
 The future hiring service owns conversion and linking, rather than a client-supplied ID.
@@ -153,8 +157,8 @@ Use the account deactivation endpoint when access must end; scheduled offboardin
 not part of this phase. Former staff and future joiners are excluded from current selectors.
 
 The work directory returns IDs, display name, title, team/department, reporting manager
-and meeting preference. It never returns phone, personal email, birth date, address or
-emergency contacts. Full work-directory access requires people, department or leave
+and meeting preference. It never returns phone, personal email, birth date, address,
+blood group or emergency contacts. Full work-directory access requires people, department or leave
 administration. Otherwise review assigners must request `?permission=reviews.do`, and
 interview schedulers must request `?permission=interviews.take`. Those queries check the
 current explicit grant, so revoking it removes that person immediately. Review/interview

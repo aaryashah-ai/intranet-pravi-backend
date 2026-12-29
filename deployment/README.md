@@ -170,8 +170,8 @@ deploy. The certificate is created automatically. Google sign-in also needs
 
 ### Sign in without Google
 
-The main page, <https://3-6-179-178.sslip.io/>, lists invented people to open the intranet as: 2 admins, 1 HR and
-10 employees. Enter the shared `STAGING_LOGIN_CODE` from `app-env` once, then click a person. You can switch to another person
+The main page, <https://3-6-179-178.sslip.io/>, lists invented people to open the intranet as: 2 admins, 1 HR,
+2 managers and 5 employees. The current server was filled earlier and still has the previous 13 people. Enter the shared `STAGING_LOGIN_CODE` from `app-env` once, then click a person. You can switch to another person
 without typing it again. Real accounts are not listed, but their email works under "Use another added account".
 
 **Whoever has the code can sign in as any user, including the super admin.** Share it with testers only, and do not store real

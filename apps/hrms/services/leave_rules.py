@@ -239,6 +239,8 @@ def summarize_ledger(
             credited += days
         elif kind == "leave_taken":
             taken += abs(days)
+        elif entry.get("is_refund"):
+            taken -= days  # Approved leave that was withdrawn was not taken.
         elif kind == "year_end_expiry":
             expired += abs(days)
         elif kind == "correction":
@@ -307,10 +309,10 @@ def earliest_leave_start(today: date) -> date:
     return max(date(today.year, 1, 1), today - timedelta(days=MAX_BACKDATE_DAYS))
 
 
-def birthday_month_is_open(month: int, today: date) -> bool:
-    """Whether a birthday day in this year's birthday month can still be requested."""
-    last_day = date(today.year, month, monthrange(today.year, month)[1])
-    return last_day >= earliest_leave_start(today)
+def birthday_in(year: int, date_of_birth: date) -> date:
+    """The birthday in one year. Someone born on 29 February has 28 February in other years."""
+    last_day = monthrange(year, date_of_birth.month)[1]
+    return date(year, date_of_birth.month, min(date_of_birth.day, last_day))
 
 
 def first_day_back(today: date, leaves: Iterable[tuple[date, date]], holidays: Collection[date]) -> date:

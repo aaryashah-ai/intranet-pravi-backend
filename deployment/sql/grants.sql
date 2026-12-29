@@ -9,7 +9,7 @@ REVOKE UPDATE ON audit_events, leave_entries FROM pravi_app, pravi_jobs;
 REVOKE INSERT, UPDATE ON django_migrations FROM pravi_app, pravi_jobs;
 
 -- The only tables whose rows the application deletes.
-GRANT DELETE ON user_permissions, holidays, interview_rounds, google_login_attempts, django_session
+GRANT DELETE ON user_permissions, holidays, interview_rounds, interview_panel, google_login_attempts, django_session
     TO pravi_app, pravi_jobs;
 -- Scheduled cleanup. Résumé contents are removed by the cascade from resumes.
 GRANT DELETE ON recruitment_bot_tokens, recruitment_rate_buckets, resumes TO pravi_jobs;
@@ -17,7 +17,7 @@ GRANT DELETE ON recruitment_bot_tokens, recruitment_rate_buckets, resumes TO pra
 REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION app_user_id(), app_employee_id(), app_has_permission(text), app_manages(uuid),
     app_approves_for(uuid), app_is_leave_cc(uuid), app_on_approved_leave(uuid, date),
-    app_leave_access(), app_visible_leave(date, date) TO pravi_app, pravi_jobs;
+    app_leave_access(), app_visible_leave(date, date), app_birthdays(date, date) TO pravi_app, pravi_jobs;
 
 -- Scheduled jobs act for everyone and have no signed-in user.
 DROP POLICY IF EXISTS jobs_all_rows ON leave_requests;

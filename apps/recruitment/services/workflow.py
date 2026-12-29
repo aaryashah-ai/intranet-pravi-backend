@@ -122,6 +122,36 @@ def assign_batch(actor, payload):
 
 
 @write_transaction
+def assign_selected(actor, payload):
+    """Give chosen applications to chosen reviewers, leaving the rest of the job's list alone."""
+    actor = current_actor(actor)
+    require_permission(actor, 'reviews.assign')
+
+    def run():
+        chosen = {}
+        for share in payload.shares:
+            for application_id in share.application_ids:
+                if application_id in chosen:
+                    raise HttpError(400, 'An application must appear exactly once')
+                chosen[application_id] = share.reviewer_id
+        if not chosen:
+            raise HttpError(400, 'There are no applications to assign')
+        if len(chosen) > 500:
+            raise HttpError(400, 'Assign at most 500 applications at once')
+        reviewers = {reviewer_id: queries.reviewer(reviewer_id, today()) for reviewer_id in set(chosen.values())}
+        if None in reviewers.values():
+            raise HttpError(400, 'Reviewers must be current employees with reviews.do')
+        hours, batch_id, changed = queries.settings()['review_hours'], uuid4(), 0
+        for application_id in sorted(chosen):
+            application = found(queries.lock_application(application_id), 'Application')
+            if application['stage'] not in ('applied', 'in_review'):
+                raise HttpError(409, 'An application has moved past review; refresh and choose again')
+            changed += assign(application, reviewers[chosen[application_id]], actor.id, batch_id, hours)
+        return dict(batch_id=batch_id, assigned=changed, unchanged=len(chosen) - changed)
+    return once(actor, 'assign_selected', payload.request_id, payload.model_dump(), run)
+
+
+@write_transaction
 def decide(actor, review_id, payload):
     actor = current_actor(actor)
     require_permission(actor, 'reviews.do')

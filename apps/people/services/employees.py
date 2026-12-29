@@ -25,6 +25,8 @@ def validate(values, *, old=None, employee_id=None):
             validate_email(values["personal_email"])
         except ValidationError as exc:
             raise HttpError(400, "A valid personal email is required") from exc
+    if values.get("date_of_birth") is not None and values["date_of_birth"] >= today():
+        raise HttpError(400, "date_of_birth must be in the past")
     team_id = values.get("team_id")
     if team_id is not None and (old is None or old["team_id"] != team_id):
         team = found(organization.get_team(team_id), "Team")
@@ -71,13 +73,17 @@ def patch_employee(actor, employee_id, changes):
 
 
 @write_transaction
-def set_own_meeting_provider(actor, provider):
+def patch_own_record(actor, changes):
+    """The API schema limits the fields; work details stay with people.manage."""
     record = found(employees.get_by_user(actor.id), "Employee")
     old = employees.get_record(record["id"])
-    new = {**old, "meeting_provider": provider}
+    if not changes:
+        return profile(actor, own=True)
+    new = {**old, **changes}
+    validate(new, old=old, employee_id=record["id"])
     employees.update(record["id"], new)
     audit_change(actor, entity="employees", entity_id=record["id"],
-                 old={"meeting_provider": old["meeting_provider"]}, new={"meeting_provider": provider})
+                 old={field: old[field] for field in changes}, new=changes)
     return profile(actor, own=True)
 
 

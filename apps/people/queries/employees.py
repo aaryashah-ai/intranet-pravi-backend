@@ -8,13 +8,15 @@ from apps.common.security.fields import EMPLOYEES
 WORK_COLUMNS = """e.id, e.user_id, u.name, e.job_title, e.team_id, t.name AS team_name,
     t.department_id, d.name AS department_name, e.manager_id, e.meeting_provider"""
 PRIVATE_COLUMNS = """e.joined_on, e.left_on, e.application_id, e.phone, e.personal_email,
-    e.date_of_birth, e.address, e.emergency_contact_name, e.emergency_contact_phone, """ + ", ".join(
+    e.date_of_birth, e.address, e.emergency_contact_name, e.emergency_contact_phone, e.blood_group, """ + ", ".join(
     "e." + column for column in EMPLOYEES.stored)
 JOINS = """FROM employees e JOIN users u ON u.id = e.user_id
     LEFT JOIN teams t ON t.id = e.team_id LEFT JOIN departments d ON d.id = t.department_id """
+# What people may change on their own record.
+PERSONAL_FIELDS = ("phone", "personal_email", "date_of_birth", "address", "emergency_contact_name",
+                   "emergency_contact_phone", "blood_group")
 PROFILE_FIELDS = ("job_title", "team_id", "manager_id", "meeting_provider", "joined_on", "left_on",
-                  "phone", "personal_email", "date_of_birth", "address", "emergency_contact_name",
-                  "emergency_contact_phone")
+                  *PERSONAL_FIELDS)
 WRITE_COLUMNS = (*PROFILE_FIELDS, *EMPLOYEES.stored)
 
 
@@ -64,6 +66,16 @@ def directory_page(*, permission, today, limit, offset):
     items = fetch_all("SELECT " + WORK_COLUMNS + " " + JOINS + where
                       + " ORDER BY lower(u.name), e.id LIMIT %s OFFSET %s", (*params, limit, offset))
     return {"items": items, "total": total, "limit": limit, "offset": offset}
+
+
+def colleagues(today):
+    """Work details that any signed-in person may see about current staff."""
+    return fetch_all("SELECT " + WORK_COLUMNS + """,
+        CASE WHEN u.role = 'hr' THEN 'hr' WHEN u.role IN ('admin', 'super_admin') THEN 'admin'
+            WHEN EXISTS (SELECT 1 FROM employees r JOIN users ru ON ru.id = r.user_id WHERE r.manager_id = e.id
+                AND ru.is_active AND (r.left_on IS NULL OR r.left_on >= %s)) THEN 'manager'
+            ELSE 'employee' END AS "group" """ + JOINS + """
+        WHERE u.is_active AND (e.left_on IS NULL OR e.left_on >= %s) ORDER BY lower(u.name), e.id""", (today, today))
 
 
 def direct_reports(user_id, today):

@@ -106,7 +106,9 @@ def test_cancelled_leave_is_refunded_even_after_a_linked_correction(people):
     approvals.approve_leave_request(people['manager'], request_id=request_id)
     ledger.create_correction(people['hr'], employee_id=people['ids']['employee'], days=Decimal(1), note='x', request_id=request_id)
     requests.cancel_leave_request(people['employee'], request_id=request_id)
-    assert ledger.get_balance_summary(people['employee'])['available_balance'] == Decimal(11)
+    summary = ledger.get_balance_summary(people['employee'])
+    assert (summary['available_balance'], summary['total_taken']) == (Decimal(11), Decimal(0))
+    assert summary['total_corrections'] == Decimal(11)  # The opening balance and the linked correction, not the refund.
     refund = fetch_all('SELECT days FROM leave_entries WHERE reversal_of=%s', (request_id,))
     assert [row['days'] for row in refund] == [Decimal(1)]
 

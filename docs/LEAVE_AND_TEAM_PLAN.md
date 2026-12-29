@@ -1,5 +1,9 @@
 # Plan: team leave visibility, approver emails and two leave types
 
+> **Changed later on 29 December 2026:** Part B no longer applies. Employees cannot request birthday leave; someone with
+> `leave.manage` credits it for the exact birthday. See [LEAVE_API.md](LEAVE_API.md#birthday-leave). Migrations `0014`
+> to `0016` are now taken, so the one that drops unencrypted columns becomes `0017`.
+
 ## Context
 
 - **Team visibility:** managers can see their members' leave, but the rule is fixed in code. Teammates cannot see each

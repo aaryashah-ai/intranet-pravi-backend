@@ -38,7 +38,8 @@ previous answers. All saved questions require an answer when feedback is submitt
   history; interviewers see their own assigned panels only.
 - `GET /interviews/{id}/`: scheduler or assigned panel member with `interviews.take`.
 - `POST /interviews/{id}/reschedule/`: scheduler; `request_id`, `expected_revision`,
-  new `starts_at`/`ends_at`, nonblank `reason`.
+  new `starts_at`/`ends_at`, nonblank `reason`. Optional `panel_ids` replaces the interviewers; left out, they stay.
+  People taken off are notified, and the meeting provider does not change.
 - `POST /interviews/{id}/cancel/`: scheduler; `request_id`, `expected_revision`, `reason`.
 
 Times require an explicit timezone offset and are stored at millisecond precision to
