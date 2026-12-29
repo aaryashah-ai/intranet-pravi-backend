@@ -100,5 +100,6 @@ Emails, Slack messages and calendar bookings are not sent from this setup.
 ## For servers
 
 The `Dockerfile` can also be used on a server. By default it uses the production settings, which
-require HTTPS, a real secret key, host names and Google values. The server's compose file, HTTPS
+require HTTPS, a real secret key, host names, Google values, a database certificate and encryption
+keys. Follow [the data protection guide](../docs/DATA_PROTECTION.md) for database roles and keys. The server's compose file, HTTPS
 proxy, scheduled jobs and backups are not set up yet.

@@ -6,12 +6,10 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
-from django.db import transaction
-
 from apps.common.authentication import AuthenticatedUser
 from apps.common.authorization import require_permission
 from apps.common.db.queries import fetch_all, fetch_one
-from apps.common.services.audit import record_event
+from apps.common.services.audit import audited_transaction, record_event
 from apps.hrms.queries import employees as employee_queries
 from apps.hrms.queries import holidays as holiday_queries
 from apps.hrms.queries import settings as settings_queries
@@ -32,7 +30,7 @@ class EscalationResult:
     escalated_request_ids: tuple[UUID, ...]
 
 
-@transaction.atomic
+@audited_transaction
 def run_escalation_sweep(
     *,
     actor: AuthenticatedUser | None = None,

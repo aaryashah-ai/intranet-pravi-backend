@@ -123,7 +123,7 @@ class ApplicationOut(Schema):
     applied_at: datetime
     updated_at: datetime
     full_name: str
-    email: str
+    email: str | None  # Null once the candidate has been anonymized.
     phone: str | None
     city: str | None
     experience_years: Decimal | None

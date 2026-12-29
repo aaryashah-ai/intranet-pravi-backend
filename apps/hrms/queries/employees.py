@@ -142,19 +142,12 @@ def is_manager_away_on_date(manager_employee_id: UUID, check_day: date) -> bool:
         SELECT
             u.is_active,
             e.left_on,
-            EXISTS (
-                SELECT 1
-                FROM leave_requests AS lr
-                WHERE lr.employee_id = e.id
-                  AND lr.status = 'approved'
-                  AND lr.from_day <= %s
-                  AND lr.to_day >= %s
-            ) AS on_leave
+            app_on_approved_leave(e.id, %s) AS on_leave
         FROM employees AS e
         JOIN users AS u ON u.id = e.user_id
         WHERE e.id = %s
         """,
-        (check_day, check_day, manager_employee_id),
+        (check_day, manager_employee_id),
     )
     if row is None:
         return True

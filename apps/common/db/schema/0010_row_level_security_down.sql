@@ -1,0 +1,18 @@
+DROP POLICY notifications_send ON notifications;
+DROP POLICY notifications_mark_read ON notifications;
+DROP POLICY notifications_read ON notifications;
+ALTER TABLE notifications DISABLE ROW LEVEL SECURITY;
+DROP POLICY leave_entries_append ON leave_entries;
+DROP POLICY leave_entries_read ON leave_entries;
+ALTER TABLE leave_entries DISABLE ROW LEVEL SECURITY;
+DROP POLICY leave_requests_change ON leave_requests;
+DROP POLICY leave_requests_submit ON leave_requests;
+DROP POLICY leave_requests_read ON leave_requests;
+ALTER TABLE leave_requests DISABLE ROW LEVEL SECURITY;
+DROP FUNCTION app_on_approved_leave(uuid, date);
+DROP FUNCTION app_is_leave_cc(uuid);
+DROP FUNCTION app_approves_for(uuid);
+DROP FUNCTION app_manages(uuid);
+DROP FUNCTION app_has_permission(text);
+DROP FUNCTION app_employee_id();
+DROP FUNCTION app_user_id();

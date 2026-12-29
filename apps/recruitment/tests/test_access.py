@@ -72,13 +72,16 @@ def test_admin_filters_pagination_and_no_pay(submit, admin):
     client = admin[1]
     response = client.get(BASE + 'applications/', {
         'department_id': job['department_id'], 'job_id': job['id'], 'stage': 'applied',
-        'channel': 'career_page', 'search': 'APPLICANT@', 'limit': 1,
+        'channel': 'career_page', 'search': ' APPLICANT@example.test ', 'limit': 1,
     })
     assert response.status_code == 200
     assert response.json()['total'] == 1
     assert response.json()['items'][0]['id'] == str(first['id'])
     assert client.get(BASE + 'applications/', {'limit': 1, 'offset': 1}).json()['total'] == 2
     assert client.get(BASE + 'applications/', {'department_id': str(uuid4())}).json()['total'] == 0
+    # Encrypted email matches only as a whole address; names still match partially.
+    assert client.get(BASE + 'applications/', {'search': 'applicant@'}).json()['total'] == 0
+    assert client.get(BASE + 'applications/', {'search': 'second syn'}).json()['total'] == 1
     assert client.get(BASE + 'applications/', {'search': "%' OR TRUE --"}).json()['total'] == 0
     assert client.get(BASE + 'applications/', {'stage': 'hired'}).json()['total'] == 0
     assert client.get(BASE + 'applications/', {'channel': 'linkedin'}).json()['total'] == 0

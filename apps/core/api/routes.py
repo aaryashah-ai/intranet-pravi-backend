@@ -5,6 +5,7 @@ from uuid import UUID
 from apps.common.authentication import AuthenticatedUser
 
 from .schemas import CurrentUserOut, HealthOut, NotificationOut, NotificationReadOut
+from apps.common.db.rls import with_rls
 from apps.common.queries import messaging
 from apps.people.api.schemas import Page
 from apps.people.services.common import found
@@ -31,10 +32,12 @@ def current_user(request, response: HttpResponse):
 
 
 @router.get('/notifications/', response=Page[NotificationOut])
+@with_rls
 def notifications(request, unread: bool = False, limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
     return messaging.inbox(request.auth.id, unread, limit, offset)
 
 
 @router.post('/notifications/{notification_id}/read/', response=NotificationReadOut)
+@with_rls
 def read_notification(request, notification_id: UUID):
     return found(messaging.mark_read(request.auth.id, notification_id), 'Notification')

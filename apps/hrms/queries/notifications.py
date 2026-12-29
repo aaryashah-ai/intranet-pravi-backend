@@ -4,24 +4,12 @@ import json
 from uuid import UUID
 
 from apps.common.db.queries import fetch_all, fetch_one
+from apps.common.queries import messaging
 
 
-def insert_notification(*, user_id: UUID, kind: str, title: str, link: str) -> dict | None:
-    return fetch_one(
-        """
-        INSERT INTO notifications (user_id, kind, title, link)
-        SELECT %s, %s, %s, %s
-        WHERE NOT EXISTS (
-            SELECT 1
-            FROM notifications
-            WHERE user_id = %s
-              AND kind = %s
-              AND link = %s
-        )
-        RETURNING id, user_id, kind, title, link, read_at, created_at
-        """,
-        (user_id, kind, title, link, user_id, kind, link),
-    )
+def insert_notification(*, user_id: UUID, kind: str, title: str, link: str) -> None:
+    """Notify a user once per kind and link. Row-level security hides other users' rows from the sender."""
+    messaging.notify(dedupe_key=f"leave:{user_id}:{kind}:{link}", user_id=user_id, kind=kind, title=title, link=link)
 
 
 def list_notifications_for_user(

@@ -10,6 +10,7 @@ from django.db import IntegrityError, transaction
 
 from apps.accounts import queries
 from apps.accounts.google import LoginError
+from apps.common.db.locks import lock_audit_chain
 from apps.common.services.audit import record_event
 
 
@@ -46,6 +47,7 @@ def resolve_account(claims: dict):
     # The caller only supplies verified Google claims, never a client-posted identity.
     try:
         with transaction.atomic():
+            lock_audit_chain()
             account = queries.lock_active_account(claims["email"].strip().lower())
             if account is None:
                 raise LoginError("account_not_authorized")

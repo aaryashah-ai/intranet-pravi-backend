@@ -67,6 +67,9 @@ jobs:
           python -m pytest
           --cov=apps.common.middleware.request_id
           --cov=apps.accounts
+          --cov=apps.common.security
+          --cov=apps.common.db.rls
+          --cov=apps.hrms
           --cov=apps.people
           --cov=apps.recruitment
           --cov=apps.common.middleware.private_api

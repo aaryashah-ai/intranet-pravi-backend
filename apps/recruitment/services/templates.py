@@ -72,6 +72,8 @@ def queue_rejection(actor, application_id, payload):
         existing = queries.outbox_by_key(key)
         if existing:
             return {'message_id': str(existing['id'])}
+        if application['email'] is None:
+            raise HttpError(409, 'This candidate has been anonymized')
         template = found(queries.get(payload.template_id), 'Template')
         if not template['is_active']:
             raise HttpError(400, 'Choose an active rejection template')

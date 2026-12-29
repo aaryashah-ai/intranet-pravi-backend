@@ -5,6 +5,7 @@ from uuid import UUID
 
 from ninja import Router, Status
 
+from apps.common.db.rls import with_rls
 from apps.hrms.api.schemas import (
     AccrualBatchOut,
     EscalationResultOut,
@@ -42,6 +43,7 @@ from apps.hrms.services import requests as request_service
 from apps.hrms.services.leave_rules import today_ist
 
 router = Router(tags=["hrms-leave"])
+router.add_decorator(with_rls)
 
 
 @router.get("/leave/settings", response=LeaveSettingsOut)

@@ -1,4 +1,8 @@
+import hashlib
+
 from apps.common.db.queries import execute, fetch_one
+from apps.common.security import crypto
+from apps.recruitment.queries import candidates
 
 
 def notice(version, text):
@@ -18,15 +22,9 @@ def channel(job_id, tracking_code):
 
 
 def find_or_create_candidate(payload, now, delete_after):
-    email = payload.email.strip().lower()
-    candidate = fetch_one("""INSERT INTO candidates (full_name,email,phone,city,experience_years,
-        notice_period_days,class_10,class_12,degree,masters,consent_at,consent_version,delete_after)
-        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
-        ON CONFLICT (lower(email)) DO NOTHING RETURNING id""",
-        (payload.full_name, email, payload.phone, payload.city, payload.experience_years,
-         payload.notice_period_days, payload.class_10, payload.class_12, payload.degree, payload.masters,
-         now, payload.consent_version, delete_after))
-    return candidate or fetch_one('SELECT id FROM candidates WHERE lower(email)=%s FOR UPDATE', (email,))
+    values = {**payload.model_dump(), 'email': payload.email.strip().lower()}
+    return (candidates.create(values, delete_after, consent_at=now, consent_version=payload.consent_version)
+            or candidates.find(values['email']))
 
 
 def create_application(candidate_id, job_id, platform):
@@ -37,9 +35,11 @@ def create_application(candidate_id, job_id, platform):
 def save_material(application_id, now, version, file_name, mime_type, content):
     execute('INSERT INTO application_consents (application_id,accepted_at,notice_version) VALUES (%s,%s,%s)',
             (application_id, now, version))
-    resume = fetch_one("""INSERT INTO resumes (application_id,storage_key,file_name,mime_type,size_bytes)
-        VALUES (%s,%s,%s,%s,%s) RETURNING id""",
-        (application_id, f'db/resumes/{application_id}', file_name, mime_type, len(content)))
-    execute('INSERT INTO resume_contents (resume_id,content) VALUES (%s,%s)', (resume['id'], content))
+    resume = fetch_one("""INSERT INTO resumes (application_id,storage_key,file_name,mime_type,size_bytes,content_sha256)
+        VALUES (%s,%s,%s,%s,%s,%s) RETURNING id""",
+        (application_id, f'db/resumes/{application_id}', file_name, mime_type, len(content),
+         hashlib.sha256(content).hexdigest()))
+    execute('INSERT INTO resume_contents (resume_id,content_enc) VALUES (%s,%s)', (resume['id'],
+            crypto.encrypt_bytes(content, table='resume_contents', column='content', row_id=resume['id'])))
     execute("""INSERT INTO stage_events (application_id,from_stage,to_stage,changed_by)
         VALUES (%s,NULL,'applied',NULL)""", (application_id,))

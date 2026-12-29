@@ -11,8 +11,9 @@ def enqueue(*, dedupe_key, application_id, created_by, channel, to_email, subjec
 
 
 def notify(*, dedupe_key, user_id, kind, title, link):
+    # Naming the conflict column or returning the row would need read access to another user's notification.
     execute("""INSERT INTO notifications (dedupe_key,user_id,kind,title,link) VALUES (%s,%s,%s,%s,%s)
-        ON CONFLICT (dedupe_key) DO NOTHING""", (dedupe_key, user_id, kind, title, link))
+        ON CONFLICT DO NOTHING""", (dedupe_key, user_id, kind, title, link))
 
 
 def inbox(user_id, unread, limit, offset):

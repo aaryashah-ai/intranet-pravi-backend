@@ -191,6 +191,7 @@ class EmailOut(Schema):
     attempts: int
     created_at: datetime
     sent_at: datetime | None
+    redacted_at: datetime | None  # Set once retention has removed the recipient, subject and body.
 
 
 class ImportRow(Input):

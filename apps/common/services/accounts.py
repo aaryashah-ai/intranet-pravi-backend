@@ -3,14 +3,13 @@
 import json
 from uuid import UUID
 
-from django.db import transaction
 from ninja.errors import HttpError
 
 from apps.common.authentication import AuthenticatedUser
 from apps.common.authorization import has_permission
 from apps.common.db.queries import execute, fetch_all, fetch_one
 from apps.common.db.locks import lock_people_graph
-from apps.common.services.audit import record_event
+from apps.common.services.audit import audited_transaction, record_event
 
 ASSIGNABLE_ROLES = frozenset({"employee", "hr", "admin", "super_admin"})
 
@@ -25,7 +24,7 @@ def require_account_manager(actor: AuthenticatedUser, target_role: str | None = 
     raise HttpError(403, "Permission denied")
 
 
-@transaction.atomic
+@audited_transaction
 def create_account(actor: AuthenticatedUser, *, email: str, name: str, role: str) -> UUID:
     """Create an account and grant permissions whose default_roles include its role."""
     if role not in ASSIGNABLE_ROLES:
@@ -71,7 +70,7 @@ def create_account(actor: AuthenticatedUser, *, email: str, name: str, role: str
     return user_id
 
 
-@transaction.atomic
+@audited_transaction
 def set_user_permission(
     actor: AuthenticatedUser,
     *,
@@ -141,7 +140,7 @@ def set_user_permission(
                      new_value={"permission": permission_key, "enabled": enabled})
 
 
-@transaction.atomic
+@audited_transaction
 def deactivate_account(actor: AuthenticatedUser, *, target_user_id: UUID) -> bool:
     """Deactivate an account without permitting self-deactivation or removing the last super admin."""
     if actor.id == target_user_id:

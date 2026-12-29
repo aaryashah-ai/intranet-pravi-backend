@@ -6,7 +6,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 from ninja.errors import HttpError
 
-from apps.common.db.locks import lock_people_graph
+from apps.common.db.locks import lock_audit_chain, lock_people_graph
 from apps.common.services.audit import record_event
 
 
@@ -15,6 +15,7 @@ def write_transaction(function):
     def wrapped(*args, **kwargs):
         try:
             with transaction.atomic():
+                lock_audit_chain()
                 lock_people_graph()
                 return function(*args, **kwargs)
         except IntegrityError as exc:

@@ -23,7 +23,7 @@ Writes also require the CSRF cookie and `X-CSRFToken`, obtained from `/accounts/
 | `GET /resumes/{id}/content/` | Same application scope; private PDF preview or Word download; `download=true` forces attachment |
 
 Lists return `{items, total, limit, offset}` with limit 50 by default, maximum 100.
-Application filters are `search` (name/email), `job_id`, `department_id`, `stage`, `channel`.
+Application filters are `search` (part of a name, or a complete email address, because email is encrypted), `job_id`, `department_id`, `stage`, `channel`.
 Filtering and pagination preserve the authorization predicate. Applications, rather than
 distinct people, are listed: one candidate can have an application for several jobs.
 UI filter persistence is the frontend developer's responsibility.
@@ -109,6 +109,8 @@ the notice text requires a new version. Each new application has its own consent
 including when the same candidate later applies for another job. Candidate `delete_after`
 is the date three calendar years after initial intake (Feb 29 maps to Feb 28). This is a
 review date, not automatic deletion; the retention/deletion policy is still awaiting approval.
+`anonymize_candidates` only lists eligible candidates until then. Once a candidate is anonymized,
+`full_name` is `Removed candidate` and `email` is null. See `DATA_PROTECTION.md`.
 
 Emails are normalized and unique ignoring case. Same email and same job yields the same
 generic 202 receipt without creating another resume, application, consent or audit event.

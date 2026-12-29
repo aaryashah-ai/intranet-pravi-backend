@@ -17,7 +17,7 @@ from apps.common.services.audit import record_event
 from apps.common.services.actors import current_actor
 from apps.people.services.common import found, today, write_transaction
 from apps.recruitment.api.workflow_schemas import ImportRow
-from apps.recruitment.queries import imports as queries, jobs
+from apps.recruitment.queries import candidates, imports as queries, jobs
 from apps.recruitment.services.commands import once
 
 MAX_BYTES = 2 * 1024 * 1024
@@ -131,14 +131,14 @@ def persist(actor, job_id, request_id, dry_run, rows, digest):
                 report.append(dict(row=number, status='invalid', error=error))
                 continue
             email = values['email']
-            if email in seen or queries.candidate_exists(email):
+            if email in seen or candidates.find(email):
                 report.append(dict(row=number, status='duplicate'))
                 continue
             seen.add(email)
             if dry_run:
                 report.append(dict(row=number, status='ready'))
                 continue
-            candidate = queries.insert_candidate(values, delete_after)
+            candidate = candidates.create(values, delete_after)
             if candidate is None:
                 report.append(dict(row=number, status='duplicate'))
                 continue

@@ -6,12 +6,11 @@ from dataclasses import dataclass
 from decimal import Decimal
 from uuid import UUID
 
-from django.db import transaction
 from ninja.errors import HttpError
 
 from apps.common.authentication import AuthenticatedUser
 from apps.common.authorization import require_permission
-from apps.common.services.audit import record_event
+from apps.common.services.audit import audited_transaction, record_event
 from apps.hrms.queries import employees as employee_queries
 from apps.hrms.queries import ledger as ledger_queries
 from apps.hrms.queries import settings as settings_queries
@@ -32,7 +31,7 @@ class AccrualBatchResult:
     skipped_entries: int
 
 
-@transaction.atomic
+@audited_transaction
 def run_quarterly_credit(
     actor: AuthenticatedUser,
     *,
@@ -93,7 +92,7 @@ def run_quarterly_credit(
     )
 
 
-@transaction.atomic
+@audited_transaction
 def run_year_end_expiry(
     actor: AuthenticatedUser,
     *,
@@ -164,7 +163,7 @@ def run_year_end_expiry(
     )
 
 
-@transaction.atomic
+@audited_transaction
 def run_year_start_rollover(
     actor: AuthenticatedUser,
     *,

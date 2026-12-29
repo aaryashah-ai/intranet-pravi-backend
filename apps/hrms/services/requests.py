@@ -7,12 +7,11 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID
 
-from django.db import transaction
 from ninja.errors import HttpError
 
 from apps.common.authentication import AuthenticatedUser
 from apps.common.authorization import has_permission
-from apps.common.services.audit import record_event
+from apps.common.services.audit import audited_transaction, record_event
 from apps.hrms.queries import employees as employee_queries
 from apps.hrms.queries import holidays as holiday_queries
 from apps.hrms.queries import ledger as ledger_queries
@@ -58,7 +57,7 @@ def _resolve_approver_and_escalation(
     raise HttpError(422, "No eligible approver is configured for your account")
 
 
-@transaction.atomic
+@audited_transaction
 def submit_leave_request(
     actor: AuthenticatedUser,
     *,
@@ -215,7 +214,7 @@ def get_request_detail(actor: AuthenticatedUser, *, request_id: UUID) -> dict:
     return detail
 
 
-@transaction.atomic
+@audited_transaction
 def cancel_leave_request(
     actor: AuthenticatedUser,
     *,
