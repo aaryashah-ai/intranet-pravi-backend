@@ -1,8 +1,10 @@
 import os
 import subprocess
 import sys
+from io import StringIO
 
 import pytest
+from django.core.management import CommandError, call_command
 from django.test import Client
 
 from apps.common.db.queries import execute, fetch_all, fetch_one
@@ -88,3 +90,33 @@ def test_only_staging_settings_accept_the_code(module, code, expected):
         assert 'STAGING_LOGIN_CODE must have' in result.stderr
     else:
         assert result.stdout.strip() == expected, result.stderr
+
+
+def test_main_page_opens_the_choice_of_demo_people_and_allows_switching(client, account, settings):
+    call_command('bootstrap_super_admin', email='owner@example.test', name='Owner', stdout=StringIO())
+    call_command('seed_demo', stdout=StringIO())
+    roles = [row['role'] for row in fetch_all("SELECT role FROM users WHERE email LIKE 'demo.%%'", ())]
+    assert (roles.count('admin'), roles.count('hr'), roles.count('employee'), len(roles)) == (2, 1, 10, 13)
+    stages = {row['stage'] for row in fetch_all('SELECT stage FROM applications')}
+    assert stages == {'applied', 'in_review', 'shortlisted', 'screened', 'interviewing', 'rejected'}
+    assert {row['status'] for row in fetch_all('SELECT status FROM leave_requests')} == {
+        'pending', 'approved', 'rejected', 'cancelled'}
+
+    page = client.get('/', follow=True)
+    assert 'demo.hr1@example.test' in page.content.decode()
+    assert 'owner@example.test' not in page.content.decode()
+    client.post(URL, {'email': 'demo.hr1@example.test', 'code': CODE})
+    assert client.get('/api/v1/me/').json()['role'] == 'hr'
+    client.post(URL, {'email': 'demo.employee4@example.test'})
+    assert client.get('/api/v1/me/').json()['name'] == 'Ananya Das'
+    assert client.get('/api/v1/hrms/leave/balance').status_code == 200
+
+    again = StringIO()
+    call_command('seed_demo', stdout=again)
+    assert 'already there' in again.getvalue()
+
+
+def test_demo_data_is_refused_outside_staging(settings):
+    settings.STAGING_LOGIN_CODE, settings.DEBUG = '', False
+    with pytest.raises(CommandError, match='staging or local'):
+        call_command('seed_demo')

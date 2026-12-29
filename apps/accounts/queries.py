@@ -1,6 +1,6 @@
 """Google identity and one-use login state persistence. Business data uses raw SQL."""
 
-from apps.common.db.queries import execute, fetch_one
+from apps.common.db.queries import execute, fetch_all, fetch_one
 
 
 def save_attempt(*, state_hash, binding_hash, nonce, verifier):
@@ -41,4 +41,13 @@ def identity_matches(*, user_id, subject):
     return fetch_one(
         "SELECT hosted_domain FROM google_identities WHERE user_id = %s AND subject = %s",
         (user_id, subject),
+    )
+
+
+def demo_accounts():
+    """People added by seed_demo, for the staging sign-in page. Real accounts are never listed."""
+    return fetch_all(
+        """SELECT u.email, u.name, u.role, e.job_title FROM users u LEFT JOIN employees e ON e.user_id = u.id
+        WHERE u.is_active AND lower(u.email) LIKE 'demo.%%'
+        ORDER BY array_position(ARRAY['super_admin', 'admin', 'hr', 'employee'], u.role), e.joined_on, u.name""", (),
     )

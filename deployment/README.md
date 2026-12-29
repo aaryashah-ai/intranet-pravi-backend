@@ -168,9 +168,15 @@ deploy. The certificate is created automatically. Google sign-in also needs
 
 ### Sign in without Google
 
-Staging has its own sign-in page: <https://3-6-179-178.sslip.io/accounts/staging/login/>. It accepts the email of a user who
-has already been added, plus the shared `STAGING_LOGIN_CODE` from `app-env`. **Whoever has the code can sign in as any user,
-including the super admin**, so share it with testers only and do not store real company data while it is set.
+The main page, <https://3-6-179-178.sslip.io/>, lists invented people to open the intranet as: 2 admins, 1 HR and
+10 employees. Enter the shared `STAGING_LOGIN_CODE` from `app-env` once, then click a person. You can switch to another person
+without typing it again. Real accounts are not listed, but their email works under "Use another added account".
+
+**Whoever has the code can sign in as any user, including the super admin.** Share it with testers only, and do not store real
+company data while it is set.
+
+The invented data was added once with `docker exec pravi-jobs-1 python manage.py seed_demo`. It cannot be removed piece by piece,
+because the audit history is permanent: start with an empty database before using this server for real data.
 
 Changing the code signs out everyone who used it. Removing it turns the page off. Production cannot turn it on: only
 `config/settings/staging.py` reads it. Google sign-in works alongside it.

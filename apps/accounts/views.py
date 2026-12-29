@@ -9,10 +9,11 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_variables
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
+from apps.accounts import queries
 from apps.accounts.configuration import validate_google_configuration
 from apps.accounts.google import LoginError, exchange_and_verify
 from apps.accounts.services import consume_login, digest, resolve_account, resolve_staging_account, start_login
-from apps.common.authentication import authenticate_session
+from apps.common.authentication import authenticate_session, signed_in_with_staging_code
 from apps.common.services.audit import record_event
 
 
@@ -78,13 +79,17 @@ def google_callback(request):
 def staging_login(request):
     if not settings.STAGING_LOGIN_CODE:
         raise Http404
+    page = {"accounts": queries.demo_accounts(), "user": authenticate_session(request)}
+    # Someone who already gave the code can switch to another person without typing it again.
+    page["code_known"] = page["user"] is not None and signed_in_with_staging_code(request.session)
     if request.method == "GET":
-        return render(request, "accounts/staging_login.html")
+        return render(request, "accounts/staging_login.html", page)
     email = request.POST.get("email", "")
+    code = settings.STAGING_LOGIN_CODE if page["code_known"] else request.POST.get("code", "")
     try:
-        user_id = resolve_staging_account(email=email, code=request.POST.get("code", ""))
+        user_id = resolve_staging_account(email=email, code=code)
     except LoginError as exc:
-        return render(request, "accounts/staging_login.html", {"failed": True}, status=exc.status)
+        return render(request, "accounts/staging_login.html", {**page, "failed": True}, status=exc.status)
     # Changing the code also ends every session that was started with it.
     start_session(request, user_id, email, staging_code_hash=digest(settings.STAGING_LOGIN_CODE))
     return HttpResponseRedirect("/")
