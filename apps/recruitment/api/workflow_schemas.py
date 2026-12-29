@@ -151,7 +151,7 @@ class CallOut(Schema):
 
 
 class TemplateCreate(Input):
-    key: Annotated[str, StringConstraints(pattern=r'^candidate_rejection(?:_[a-z0-9]+)*$', max_length=100)]
+    key: Annotated[str, StringConstraints(pattern=r'^candidate_(?:rejection|on_hold)(?:_[a-z0-9]+)*$', max_length=100)]
     name: Name
     subject: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
     body: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=10000)]
@@ -171,7 +171,7 @@ class TemplateOut(Schema):
     subject: str
     body: str
     is_active: bool
-    updated_by: UUID
+    updated_by: UUID | None  # None for wording that ships with the system and was never edited.
     updated_at: datetime
 
 
@@ -182,6 +182,7 @@ class RejectionRequest(Input):
 
 class EmailOut(Schema):
     id: UUID
+    kind: Literal['rejection', 'on_hold']
     created_by: UUID | None
     template_id: UUID | None
     to_email: str
