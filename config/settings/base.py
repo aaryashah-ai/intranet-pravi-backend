@@ -104,6 +104,23 @@ ZOOM_CLIENT_SECRET = os.environ.get('ZOOM_CLIENT_SECRET', '').strip()
 ZOOM_HOST_EMAIL = os.environ.get('ZOOM_HOST_EMAIL', '').strip()
 ZOOM_MAX_CONCURRENT_MEETINGS = int(os.environ.get('ZOOM_MAX_CONCURRENT_MEETINGS', '1'))
 
+# Email and Slack delivery (docs/MESSAGES.md). A blank host or token keeps that channel's messages waiting.
+SITE_URL = os.environ.get('SITE_URL', '').strip().rstrip('/')
+SMTP_HOST = os.environ.get('SMTP_HOST', '').strip()
+SMTP_SECURITY = os.environ.get('SMTP_SECURITY', '').strip().lower() or 'starttls'
+EMAIL_FROM = os.environ.get('EMAIL_FROM', '').strip()
+SLACK_BOT_TOKEN = os.environ.get('SLACK_BOT_TOKEN', '').strip()
+MAILERS = {'default': {
+    'BACKEND': 'django.core.mail.backends.smtp.EmailBackend',
+    'OPTIONS': {
+        'host': SMTP_HOST or 'localhost',
+        'port': int(os.environ.get('SMTP_PORT', '').strip() or (465 if SMTP_SECURITY == 'ssl' else 587)),
+        'username': os.environ.get('SMTP_USER', '').strip(),
+        'password': os.environ.get('SMTP_PASSWORD', '').strip(),
+        'use_tls': SMTP_SECURITY != 'ssl', 'use_ssl': SMTP_SECURITY == 'ssl', 'timeout': 15,
+    },
+}}
+
 # Public recruitment intake remains disabled until bot protection and approved notice exist.
 TURNSTILE_SECRET_KEY = os.environ.get('TURNSTILE_SECRET_KEY', '').strip()
 TURNSTILE_ALLOWED_HOSTNAMES = tuple(host.strip().lower() for host in

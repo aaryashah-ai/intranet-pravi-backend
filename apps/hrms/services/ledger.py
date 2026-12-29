@@ -12,6 +12,7 @@ from apps.common.authorization import has_permission, require_permission
 from apps.common.services.audit import audited_transaction, record_event
 from apps.hrms.queries import employees as employee_queries
 from apps.hrms.queries import ledger as ledger_queries
+from apps.hrms.queries import requests as request_queries
 from apps.hrms.queries import settings as settings_queries
 from apps.hrms.services.leave_rules import (
     ALLOWED_LEDGER_KINDS,
@@ -132,6 +133,12 @@ def create_correction(
     employee = employee_queries.get_employee_for_update(employee_id)
     if employee is None:
         raise HttpError(404, "Employee not found")
+    if employee["user_id"] == actor.id:
+        raise HttpError(403, "Another leave manager must correct your own balance")
+    if request_id is not None:
+        request = request_queries.get_leave_request_for_update(request_id)
+        if request is None or request["employee_id"] != employee_id:
+            raise HttpError(400, "The leave request belongs to another employee")
 
     old_balance = ledger_queries.get_employee_balance(employee_id)
     entry = ledger_queries.insert_correction_entry(

@@ -1,5 +1,3 @@
-from datetime import datetime, time, timedelta
-from zoneinfo import ZoneInfo
 from uuid import UUID
 from ninja import Query, Router
 from pydantic import AwareDatetime
@@ -8,7 +6,7 @@ from apps.people.api.schemas import Page
 from apps.recruitment.api.workflow_schemas import CallInput, CallOut
 from apps.recruitment.queries import screening as queries
 from apps.recruitment.services import screening
-from apps.people.services.common import today
+from apps.recruitment.services.access_log import record_open
 
 router = Router(tags=['screening calls'])
 
@@ -21,12 +19,13 @@ def log_screening_call(request, application_id: UUID, payload: CallInput):
 @router.get('/applications/{application_id}/calls/', response=Page[CallOut])
 def screening_history(request, application_id: UUID, limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
     screening.require_access(request.auth, application_id)
-    return queries.history(application_id, limit, offset)
+    calls = queries.history(application_id, limit, offset)
+    record_open(request.auth, application_id, 'calls')
+    return calls
 
 
 @router.get('/screening-callbacks/', response=Page[CallOut])
 def pending_callbacks(request, through: AwareDatetime | None = None,
                       limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
     require_permission(request.auth, 'pay.view')
-    cutoff = datetime.combine(today() + timedelta(days=1), time.min, ZoneInfo('Asia/Kolkata')) - timedelta(microseconds=1)
-    return queries.callbacks(request.auth, through or cutoff, limit, offset)
+    return queries.callbacks(request.auth, through or screening.end_of_today(), limit, offset)

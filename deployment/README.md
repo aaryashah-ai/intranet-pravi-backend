@@ -200,7 +200,8 @@ rm /root/restore.dump
 
 ### Not set up yet
 
-- Google sign-in, interview calendar bookings and public job applications need their values in `app-env`.
+- Google sign-in, interview calendar bookings, public job applications, email and Slack need their values in `app-env`.
+  See [MESSAGES.md](../docs/MESSAGES.md) for email and Slack.
 - Nobody is alerted if the server, a scheduled job or a nightly backup fails.
 - The server does not install system updates by itself.
 - Behind the proxy, all public job applicants share one rate limit. Fix this before opening applications.

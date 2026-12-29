@@ -72,6 +72,17 @@ def channels(job_id):
     return rows
 
 
+def channels_to_post(limit, offset):
+    # Only an open job in an active department can be posted.
+    where = """ FROM job_channels jc JOIN jobs j ON j.id=jc.job_id JOIN departments d ON d.id=j.department_id
+        WHERE jc.status='to_post' AND j.status='open' AND d.is_active"""
+    total = fetch_one('SELECT COUNT(*) AS n' + where)['n']
+    items = fetch_all("""SELECT jc.id,jc.job_id,j.title AS job_title,jc.platform,
+        '/careers/' || j.slug || '?tracking_code=' || jc.tracking_code AS application_path""" + where
+        + ' ORDER BY j.created_at,j.id,jc.platform LIMIT %s OFFSET %s', (limit, offset))
+    return dict(items=items, total=total, limit=limit, offset=offset)
+
+
 def add_channel(job_id, platform, code):
     execute('INSERT INTO job_channels (job_id,platform,tracking_code) VALUES (%s,%s,%s)', (job_id, platform, code))
 

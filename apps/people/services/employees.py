@@ -4,6 +4,7 @@ from ninja.errors import HttpError
 
 from apps.common.authorization import has_permission, require_permission
 from apps.common.services.accounts import require_account_manager
+from apps.hrms.services.reassignment import reassign_pending_requests
 from apps.people.queries import employees, organization, users
 from .common import audit_change, found, nonnull, today, write_transaction
 from .organization import require_active_employee
@@ -64,6 +65,8 @@ def patch_employee(actor, employee_id, changes):
     audit_change(actor, entity="employees", entity_id=employee_id,
                  old={field: old[field] for field in employees.PROFILE_FIELDS},
                  new={field: new[field] for field in employees.PROFILE_FIELDS})
+    if (new["manager_id"], new["team_id"]) != (old["manager_id"], old["team_id"]):
+        reassign_pending_requests(actor_user_id=actor.id)
     return profile(actor, employee_id=employee_id)
 
 

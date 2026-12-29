@@ -1,12 +1,19 @@
+from datetime import datetime, time, timedelta
+from zoneinfo import ZoneInfo
+
 from django.utils import timezone
 from ninja.errors import HttpError
 from apps.common.authorization import require_permission
 from apps.common.services.actors import current_actor
-from apps.people.services.common import found, write_transaction
+from apps.people.services.common import found, today, write_transaction
 from apps.recruitment.queries import applications, workflow
 from apps.recruitment.queries import screening as queries
 from apps.recruitment.services.commands import once
 from apps.recruitment.services.workflow import audit, transition
+
+
+def end_of_today():
+    return datetime.combine(today() + timedelta(days=1), time.min, ZoneInfo('Asia/Kolkata')) - timedelta(microseconds=1)
 
 
 def require_access(actor, application_id):

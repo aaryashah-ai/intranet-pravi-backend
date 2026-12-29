@@ -192,3 +192,19 @@ def test_linked_employee_and_future_date_are_not_eligible(rejected, capsys):
     execute('UPDATE candidates SET delete_after=current_date')
     call_command('anonymize_candidates')
     assert capsys.readouterr().out.count('0 candidates') == 2
+
+
+def test_hr_sees_candidates_past_their_review_date(rejected, hr, staff):  # noqa: F811
+    path = f'{BASE}retention/'
+    assert staff(role='employee', permissions={'reviews.do'})[1].get(path).status_code == 403
+    page = hr[1].get(path).json()
+    assert page['total'] == 1
+    item, = page['items']
+    assert (item['full_name'], item['applications']) == ('Synthetic Applicant', 1)
+    assert set(item) == {'candidate_id', 'full_name', 'delete_after', 'applications', 'last_applied_at'}
+    for _ in range(2):
+        call_command('remind_retention_review')
+    link = '/recruitment/retention'
+    assert [row['link'] for row in fetch_all('SELECT link FROM notifications WHERE link=%s', (link,))] == [link]
+    execute('UPDATE candidates SET delete_after=current_date+1')
+    assert hr[1].get(path).json() == {'items': [], 'total': 0, 'limit': 50, 'offset': 0}

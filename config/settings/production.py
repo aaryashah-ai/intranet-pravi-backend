@@ -34,6 +34,8 @@ DATABASES["default"]["OPTIONS"] = {  # noqa: F405
     "sslrootcert": os.environ["DB_SSL_ROOT_CERT"].strip(),  # noqa: F405
 }
 
+from apps.common.configuration import validate_delivery  # noqa: E402
 from apps.common.security.keys import validate_keys  # noqa: E402
 
 validate_keys(production=True)
+validate_delivery(globals())

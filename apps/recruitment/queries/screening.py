@@ -29,6 +29,15 @@ def history(application_id, limit, offset):
     return dict(items=[SCREENING_CALLS.open(item) for item in items], total=total, limit=limit, offset=offset)
 
 
+def count_to_call(actor):
+    # A requested call back is counted by callbacks() instead, once it is due.
+    scope, params = application_scope(actor)
+    return fetch_one("""SELECT COUNT(*) AS n FROM applications a LEFT JOIN LATERAL (
+        SELECT sc.outcome FROM screening_calls sc WHERE sc.application_id=a.id ORDER BY called_at DESC,id DESC LIMIT 1
+        ) latest ON TRUE WHERE a.stage='shortlisted' AND latest.outcome IS DISTINCT FROM 'call_back'
+        AND (SELECT screening_call FROM settings WHERE singleton) AND (""" + scope + ')', params)['n']
+
+
 def callbacks(actor, through, limit, offset):
     scope, params = application_scope(actor)
     query = """SELECT latest.* FROM applications a JOIN LATERAL (

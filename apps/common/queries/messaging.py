@@ -27,3 +27,27 @@ def inbox(user_id, unread, limit, offset):
 def mark_read(user_id, notification_id):
     return fetch_one('UPDATE notifications SET read_at=COALESCE(read_at,now()) WHERE id=%s AND user_id=%s RETURNING id,read_at',
                      (notification_id, user_id))
+
+
+def expire(channel, days):
+    return execute("""UPDATE email_outbox SET status='failed',last_error='expired'
+        WHERE status='queued' AND channel=%s AND created_at < now()-make_interval(days=>%s)
+        AND (lease_until IS NULL OR lease_until < clock_timestamp())""", (channel, days))
+
+
+def claim(channel):
+    """Take the next due message for five minutes. A crash during delivery makes it due again."""
+    row = fetch_one("""UPDATE email_outbox SET attempts=attempts+1,lease_until=clock_timestamp()+interval '5 minutes'
+        WHERE id=(SELECT id FROM email_outbox WHERE status='queued' AND channel=%s AND next_attempt_at<=clock_timestamp()
+            AND (lease_until IS NULL OR lease_until < clock_timestamp())
+            ORDER BY next_attempt_at,id LIMIT 1 FOR UPDATE SKIP LOCKED)
+        RETURNING id,to_email,cc_emails,subject,body,data,attempts,lease_until""", (channel,))
+    return row and {**row, 'cc_emails': json.loads(row['cc_emails']), 'data': json.loads(row['data'])}
+
+
+def finish(message, status, *, error=None, delay_minutes=0):
+    execute("""UPDATE email_outbox SET status=%s,last_error=%s,lease_until=NULL,
+        sent_at=CASE WHEN %s='sent' THEN clock_timestamp() END,
+        next_attempt_at=clock_timestamp()+make_interval(mins=>%s)
+        WHERE id=%s AND status='queued' AND lease_until=%s""",
+        (status, error, status, delay_minutes, message['id'], message['lease_until']))

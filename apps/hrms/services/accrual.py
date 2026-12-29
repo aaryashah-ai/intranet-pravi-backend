@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date, timedelta
 from decimal import Decimal
 from uuid import UUID
 
@@ -19,8 +20,12 @@ from apps.hrms.services.leave_rules import (
     calculate_year_end_expiry,
     quarter_bounds,
     quantize_days,
+    today_ist,
     year_end_cutoff_utc,
 )
+
+# A missed quarter can still be credited within a year. Ledger rows cannot be deleted if one is wrong.
+MAX_CREDIT_DELAY = timedelta(days=366)
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +42,7 @@ def run_quarterly_credit(
     *,
     period: str,
     require_authz: bool = True,
+    today: date | None = None,
 ) -> AccrualBatchResult:
     """Credit settings.leave_days_per_quarter to all eligible employees for YYYY-Qn idempotently."""
     if require_authz:
@@ -46,6 +52,11 @@ def run_quarterly_credit(
         period_start, period_end = quarter_bounds(period)
     except ValueError as exc:
         raise HttpError(400, str(exc)) from exc
+    today = today or today_ist()
+    if period_start > today:
+        raise HttpError(400, "This quarter has not started yet")
+    if period_start < today - MAX_CREDIT_DELAY:
+        raise HttpError(400, "This quarter is too old to credit. Use a correction instead")
 
     policy = settings_queries.get_leave_settings()
     credit_days = quantize_days(int(policy["leave_days_per_quarter"]))
@@ -98,6 +109,7 @@ def run_year_end_expiry(
     *,
     year: int,
     require_authz: bool = True,
+    today: date | None = None,
 ) -> AccrualBatchResult:
     """Expire unused balance above settings.leave_carry_limit for leave year YYYY idempotently.
 
@@ -107,6 +119,8 @@ def run_year_end_expiry(
         require_permission(actor, LEAVE_MANAGE_PERMISSION)
     if year < 2000 or year > 2100:
         raise HttpError(400, "Invalid leave year")
+    if year >= (today or today_ist()).year:
+        raise HttpError(400, "This leave year has not ended yet")
 
     period = str(year)
     policy = settings_queries.get_leave_settings()
@@ -169,10 +183,11 @@ def run_year_start_rollover(
     *,
     closing_year: int,
     require_authz: bool = True,
+    today: date | None = None,
 ) -> tuple[AccrualBatchResult, AccrualBatchResult]:
     """Run closing-year expiry BEFORE crediting (closing_year + 1)-Q1."""
     if require_authz:
         require_permission(actor, LEAVE_MANAGE_PERMISSION)
-    expiry_result = run_year_end_expiry(actor, year=closing_year, require_authz=False)
-    q1_result = run_quarterly_credit(actor, period=f"{closing_year + 1}-Q1", require_authz=False)
+    expiry_result = run_year_end_expiry(actor, year=closing_year, require_authz=False, today=today)
+    q1_result = run_quarterly_credit(actor, period=f"{closing_year + 1}-Q1", require_authz=False, today=today)
     return expiry_result, q1_result

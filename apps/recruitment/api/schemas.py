@@ -59,6 +59,14 @@ class ChannelPatch(Input):
     posting_url: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)] | None = None
 
 
+class PendingChannel(Schema):
+    id: UUID
+    job_id: UUID
+    job_title: str
+    platform: Platform
+    application_path: str
+
+
 class ChannelOut(Schema):
     id: UUID
     platform: Platform
@@ -109,6 +117,14 @@ class ResumeOut(Schema):
     mime_type: str
     size_bytes: int
     uploaded_at: datetime
+
+
+class RetentionCandidate(Schema):
+    candidate_id: UUID
+    full_name: str
+    delete_after: date
+    applications: int
+    last_applied_at: datetime | None
 
 
 class ApplicationOut(Schema):

@@ -13,13 +13,14 @@ from ninja.files import UploadedFile
 
 from apps.common.authorization import has_permission, require_permission
 from apps.people.services.common import found
-from apps.recruitment.queries import applications, jobs
+from apps.recruitment.queries import applications, jobs, retention
 from apps.recruitment.services import intake, protection
 from apps.recruitment.services import jobs as job_services
+from apps.recruitment.services.access_log import record_open
 from .schemas import (
     ApplicationDetail, ApplicationInput, ApplicationOut, ChannelOut, ChannelPatch,
-    ConsentNotice, IntakeAccepted, JobCreate, JobOut, JobPatch, JobStatus, Page,
-    Platform, PublicJob, Source, Stage,
+    ConsentNotice, IntakeAccepted, JobCreate, JobOut, JobPatch, JobStatus, Page, PendingChannel,
+    Platform, PublicJob, RetentionCandidate, Source, Stage,
 )
 from .reviews import router as reviews_router
 from .screening import router as screening_router
@@ -73,6 +74,12 @@ def update_channel(request, job_id: UUID, platform: Platform, payload: ChannelPa
     return job_services.patch_channel(request.auth, job_id, platform, payload.model_dump(exclude_unset=True))
 
 
+@router.get('/channels/to-post/', response=Page[PendingChannel])
+def channels_to_post(request, limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
+    require_permission(request.auth, 'jobs.manage')
+    return jobs.channels_to_post(limit, offset)
+
+
 @router.get('/applications/', response=Page[ApplicationOut])
 def list_applications(request, search: str = Query('', max_length=200), job_id: UUID | None = None,
                       department_id: UUID | None = None, stage: Stage | None = None, channel: Source | None = None,
@@ -87,6 +94,7 @@ def application_detail(request, application_id: UUID):
     require_candidate_reader(request.auth)
     row = found(applications.get(request.auth, application_id), 'Application')
     row['resumes'] = applications.resumes(application_id)
+    record_open(request.auth, application_id, 'profile')
     return row
 
 
@@ -99,11 +107,19 @@ def resume_content(request, resume_id: UUID, download: bool = False):
     if not hmac.compare_digest(hashlib.sha256(content).hexdigest(), row['content_sha256'] or ''):
         logger.error('Resume %s failed its integrity check', resume_id)
         raise HttpError(500, 'The stored file failed its integrity check')
+    record_open(request.auth, row['application_id'], 'resume')
     response = FileResponse(io.BytesIO(content), content_type=row['mime_type'],
                             as_attachment=download or row['mime_type'] != 'application/pdf', filename=row['file_name'])
     response['Content-Security-Policy'] = "sandbox; default-src 'none'; frame-ancestors 'self'"
     response['Referrer-Policy'] = 'no-referrer'
     return response
+
+
+@router.get('/retention/', response=Page[RetentionCandidate])
+def candidates_past_review_date(request, limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0, le=100_000)):
+    # Read only: the anonymize_candidates command removes details, and only once that is approved.
+    require_permission(request.auth, 'candidates.manage')
+    return retention.review_page(limit, offset)
 
 
 @public_router.get('/consent/', response=ConsentNotice)

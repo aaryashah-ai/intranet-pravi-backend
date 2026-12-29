@@ -21,6 +21,8 @@ def preview_working_days(*, from_day: date, to_day: date) -> dict:
     """Compute authoritative IST working-day breakdown for a date range."""
     if to_day < from_day:
         raise HttpError(400, "End date cannot be earlier than start date")
+    if (to_day - from_day).days > MAX_CALENDAR_SPAN_DAYS:
+        raise HttpError(400, "Date range cannot exceed 366 days")
 
     holidays = holiday_queries.list_holidays(from_day=from_day, to_day=to_day)
     holiday_map = {row["day"]: row["name"] for row in holidays}

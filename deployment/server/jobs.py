@@ -14,7 +14,7 @@ logger = logging.getLogger('jobs')
 
 def due_jobs(now):
     """Return the commands to run at this minute, in India time."""
-    jobs = [['sync_interviews'], ['remind_overdue_reviews'], ['remind_missing_feedback']]
+    jobs = [['sync_interviews'], ['remind_overdue_reviews'], ['remind_missing_feedback'], ['send_messages']]
     if now.minute % 30 == 0 and now.weekday() < 5:
         jobs.append(['escalate_pending_leave'])
     if now.minute == 10:
@@ -27,6 +27,8 @@ def due_jobs(now):
             jobs.append(['process_leave_year_end', '--year', str(now.year - 1), '--with-q1'])
         elif now.month in (4, 7, 10):
             jobs.append(['credit_quarterly_leave', '--period', f'{now.year}-Q{now.month // 3 + 1}'])
+    if now.day == 1 and now.minute == 15 and now.hour >= 9:
+        jobs.append(['remind_retention_review'])  # Sends once a month, however often it runs.
     return jobs
 
 

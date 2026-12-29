@@ -66,6 +66,7 @@ Run these with `DB_USER=pravi_jobs`, alongside the existing jobs.
 | --- | --- | --- |
 | `verify_audit_chain --expect <saved head>` | Daily | Fails if an audit event was changed or removed |
 | `redact_outbox` | Daily | Clears messages 30 days after sending, or 90 days after creation if they failed |
+| `remind_retention_review` | Monthly | Tells HR that candidates are past their review date, if there are any |
 | `anonymize_candidates` | Daily | Lists eligible candidates. Changes nothing without `--apply` |
 
 `verify_audit_chain` prints the newest `sequence:hash`. **Save it outside the database** and pass it to the next run;

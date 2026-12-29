@@ -12,7 +12,7 @@ from django.test import Client  # noqa: E402
 
 from apps.common.db.queries import fetch_one  # noqa: E402
 from apps.common.tests.test_authentication import create_user, login_session  # noqa: E402
-from apps.hrms.services.leave_rules import today_ist  # noqa: E402
+from apps.hrms.services.leave_rules import quarter_for_date, today_ist  # noqa: E402
 
 
 def _seed_employee(user_id: UUID, *, manager_id: UUID | None = None) -> UUID:
@@ -74,7 +74,7 @@ def test_hrms_leave_api_end_to_end_workflow(settings):
 
     credit_res = hr_client.post(
         "/api/v1/hrms/leave/jobs/quarterly-credits",
-        data=json.dumps({"period": "2026-Q4"}),
+        data=json.dumps({"period": quarter_for_date(today_ist())}),
         content_type="application/json",
     )
     assert credit_res.status_code == 200

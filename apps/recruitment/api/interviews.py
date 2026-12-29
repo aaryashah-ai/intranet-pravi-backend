@@ -5,7 +5,9 @@ from apps.recruitment.api.interview_schemas import (
     Reason, SkipDecision, AccessDecision, ExtraQuestion, ExtraAnswer, HiringDecision,
     ConfigurationOut, InterviewOut, FeedbackOut, SkipOut, AccessOut, AccessRecord, Identifier, ConfidentialOut, HiringOut,
 )
+from apps.recruitment.queries import interviews as queries
 from apps.recruitment.services import interview_sync, interviews as service
+from apps.recruitment.services.access_log import record_open
 
 router = Router(tags=['interviews and feedback'])
 
@@ -62,7 +64,9 @@ def retry_sync(request, interview_id: UUID):
 
 @router.get('/interviews/{interview_id}/feedback/', response=FeedbackOut)
 def feedback(request, interview_id: UUID):
-    return service.read_feedback(request.auth,interview_id)
+    result = service.read_feedback(request.auth,interview_id)
+    record_open(request.auth,queries.get(interview_id)['application_id'],'feedback')
+    return result
 
 
 @router.post('/interviews/{interview_id}/feedback/', response={201:FeedbackOut})

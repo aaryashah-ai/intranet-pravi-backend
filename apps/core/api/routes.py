@@ -4,11 +4,12 @@ from uuid import UUID
 
 from apps.common.authentication import AuthenticatedUser
 
-from .schemas import CurrentUserOut, HealthOut, NotificationOut, NotificationReadOut
+from .schemas import CurrentUserOut, HealthOut, NotificationOut, NotificationReadOut, PendingWorkOut
 from apps.common.db.rls import with_rls
 from apps.common.queries import messaging
 from apps.people.api.schemas import Page
 from apps.people.services.common import found
+from apps.recruitment.services import pending
 
 router = Router(tags=["system"])
 
@@ -29,6 +30,11 @@ def current_user(request, response: HttpResponse):
         "role": user.role,
         "permissions": sorted(user.permissions),
     }
+
+
+@router.get('/pending-work/', response=PendingWorkOut)
+def pending_work(request):
+    return pending.counts(request.auth)
 
 
 @router.get('/notifications/', response=Page[NotificationOut])

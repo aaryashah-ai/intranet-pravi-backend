@@ -18,9 +18,27 @@ Writes also require the CSRF cookie and `X-CSRFToken`, obtained from `/accounts/
 | `PATCH /jobs/{id}/` | `jobs.manage`; edit job, open, pause, close or reopen |
 | `GET /jobs/{id}/channels/` | `jobs.manage`; platform status, unique tracking code, relative application path |
 | `PATCH /jobs/{id}/channels/{platform}/` | `jobs.manage`; update posting status and optional HTTP(S) posting URL |
+| `GET /channels/to-post/` | `jobs.manage`; platforms not posted yet, for open jobs in active departments |
 | `GET /applications/` | All records with `candidates.manage`, otherwise only assigned records with the applicable participation power |
 | `GET /applications/{id}/` | Scoped application detail, qualifications, consent and resume metadata |
 | `GET /resumes/{id}/content/` | Same application scope; private PDF preview or Word download; `download=true` forces attachment |
+
+When a super admin opens a candidate's profile, resume, screening calls or feedback, a
+`candidate.opened` audit event records who, which application and which view. Lists are not logged.
+
+### Home page counts
+
+`GET /api/v1/pending-work/` works for any signed-in user. A count is `null` when the person does not
+do that work, so leave it off the page.
+
+| Count | Who gets it | What it counts |
+|---|---|---|
+| `reviews` | `reviews.do` | Own pending reviews, as in `/reviews/mine/` |
+| `calls` | HR accounts with `calls.log` and `pay.view` | Shortlisted candidates to call, except those who asked for a call back |
+| `callbacks` | Same as `calls` | Call backs due by the end of today, as in `/screening-callbacks/` |
+| `feedback` | `interviews.take` | Own finished interviews with missing feedback, as in the daily email |
+| `feedback_skips` | Super admin | Skip requests waiting, as in `/feedback-skips/pending/` |
+| `channels_to_post` | `jobs.manage` | Platforms to post, as in `/channels/to-post/` |
 
 Lists return `{items, total, limit, offset}` with limit 50 by default, maximum 100.
 Application filters are `search` (part of a name, or a complete email address, because email is encrypted), `job_id`, `department_id`, `stage`, `channel`.
@@ -111,6 +129,11 @@ is the date three calendar years after initial intake (Feb 29 maps to Feb 28). T
 review date, not automatic deletion; the retention/deletion policy is still awaiting approval.
 `anonymize_candidates` only lists eligible candidates until then. Once a candidate is anonymized,
 `full_name` is `Removed candidate` and `email` is null. See `DATA_PROTECTION.md`.
+
+`GET /api/v1/recruitment/retention/` lists candidates past their review date, for people with
+`candidates.manage`. Each item has `candidate_id`, `full_name`, `delete_after`, `applications` and
+`last_applied_at`. It is read only. HR gets a portal alert and an email on the first of each month if the list is
+not empty; both link to `/recruitment/retention`, a page the frontend still needs.
 
 Emails are normalized and unique ignoring case. Same email and same job yields the same
 generic 202 receipt without creating another resume, application, consent or audit event.

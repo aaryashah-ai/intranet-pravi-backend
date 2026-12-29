@@ -17,6 +17,16 @@ class CurrentUserOut(Schema):
     permissions: list[str]
 
 
+class PendingWorkOut(Schema):
+    """A count is null when the person does not do that kind of work."""
+    reviews: int | None
+    calls: int | None
+    callbacks: int | None
+    feedback: int | None
+    feedback_skips: int | None
+    channels_to_post: int | None
+
+
 class NotificationOut(Schema):
     id: UUID
     kind: str

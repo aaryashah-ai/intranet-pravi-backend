@@ -29,6 +29,11 @@ def test_leave_escalation_runs_on_weekdays_only():
     assert ['escalate_pending_leave'] not in due_jobs(datetime(2027, 1, 3, 10, 30, tzinfo=IST))
 
 
+def test_retention_reminder_runs_on_the_first_of_the_month():
+    assert ['remind_retention_review'] in due_jobs(datetime(2027, 2, 1, 9, 15, tzinfo=IST))
+    assert ['remind_retention_review'] not in due_jobs(datetime(2027, 2, 2, 9, 15, tzinfo=IST))
+
+
 def test_a_slow_job_does_not_hide_the_next_ones():
     last = datetime(2027, 4, 1, 0, 3, tzinfo=IST)
     jobs = jobs_between(last, last + timedelta(minutes=5))
