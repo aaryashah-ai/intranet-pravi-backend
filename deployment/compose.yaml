@@ -1,0 +1,56 @@
+# Local development only: backend and database for frontend work. See README.md.
+name: pravi-backend
+
+x-backend: &backend
+  image: pravi-backend:local
+  build:
+    context: ..
+    dockerfile: deployment/Dockerfile
+  env_file: .env
+  environment:
+    DJANGO_SETTINGS_MODULE: config.settings.development
+    DB_HOST: db
+    DB_PORT: "5432"
+    DB_NAME: pravi_intranet
+    DB_USER: pravi
+    DB_PASSWORD: local-only-password
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: pravi_intranet
+      POSTGRES_USER: pravi
+      POSTGRES_PASSWORD: local-only-password
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U pravi -d pravi_intranet"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    <<: *backend
+    command: python manage.py migrate --noinput
+    depends_on:
+      db:
+        condition: service_healthy
+
+  backend:
+    <<: *backend
+    # Reachable from this computer only.
+    ports:
+      - "127.0.0.1:${BACKEND_PORT:-8000}:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+
+volumes:
+  db-data:

@@ -1,0 +1,10 @@
+# Send only what the image needs. Secrets in .env files never enter the build.
+*
+!manage.py
+!requirements.txt
+!config
+!apps
+!deployment/requirements.txt
+**/__pycache__
+**/tests
+**/.env*
