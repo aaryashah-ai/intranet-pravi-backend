@@ -24,7 +24,8 @@ def test_concurrent_reporting_changes_cannot_create_mutual_manager_loop():
             cursor.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
             try:
                 cursor.execute(sql.SQL("SET search_path TO {}, public").format(sql.Identifier(schema)))
-                for script in ("0001_initial.sql", "0002_departments_and_audit.sql"):
+                for script in ("0001_initial.sql", "0002_departments_and_audit.sql", "0004_recruitment_intake.sql",
+                               "0009_data_protection.sql"):
                     cursor.execute((schema_dir / script).read_text(encoding="utf-8"))
                 operator, first, second = uuid4(), uuid4(), uuid4()
                 for user_id, role in ((operator, "super_admin"), (first, "employee"), (second, "employee")):

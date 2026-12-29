@@ -88,7 +88,7 @@ def test_holiday_crud_permissions_and_audit():
     assert holiday_service.list_holidays(year=2026) == []
 
     audits = fetch_all(
-        "SELECT action, new_value FROM audit_events WHERE entity = 'holidays' AND entity_id = %s",
+        "SELECT action, new_value FROM audit_events WHERE entity = 'holidays' AND entity_id = %s ORDER BY chain_seq",
         (str(created["id"]),),
     )
     assert [a["action"] for a in audits] == ["holiday.created", "holiday.updated", "holiday.deleted"]

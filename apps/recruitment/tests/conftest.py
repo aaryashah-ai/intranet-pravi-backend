@@ -6,6 +6,7 @@ from django.test import Client
 from pypdf import PdfWriter
 from apps.common.authentication import AuthenticatedUser
 from apps.common.db.queries import fetch_all, fetch_one
+from apps.common.security.fields import CANDIDATES
 from apps.common.tests.test_authentication import create_user, login_session
 
 
@@ -91,7 +92,7 @@ def submit(client, make_job, form, bot):
         job = job or make_job()
         response = client.post(f"/api/v1/careers/jobs/{job['slug']}/apply/", form(**changes))
         assert response.status_code == 202, response.content
-        row = fetch_one('SELECT a.* FROM applications a JOIN candidates c ON c.id=a.candidate_id WHERE a.job_id=%s AND lower(c.email)=%s',
-                        (job['id'], changes.get('email', 'applicant@example.test').strip().lower()))
+        row = fetch_one('SELECT a.* FROM applications a JOIN candidates c ON c.id=a.candidate_id WHERE a.job_id=%s AND c.email_hmac=%s',
+                        (job['id'], CANDIDATES.lookup('email', changes.get('email', 'applicant@example.test'))))
         return job, row
     return make

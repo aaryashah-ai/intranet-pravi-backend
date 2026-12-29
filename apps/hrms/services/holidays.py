@@ -5,12 +5,11 @@ from __future__ import annotations
 from datetime import date
 from uuid import UUID
 
-from django.db import transaction
 from ninja.errors import HttpError
 
 from apps.common.authentication import AuthenticatedUser
 from apps.common.authorization import require_permission
-from apps.common.services.audit import record_event
+from apps.common.services.audit import audited_transaction, record_event
 from apps.hrms.queries import holidays as holiday_queries
 from apps.hrms.services.leave_rules import LEAVE_MANAGE_PERMISSION
 
@@ -21,7 +20,7 @@ def list_holidays(*, year: int | None = None, from_day: date | None = None, to_d
     return holiday_queries.list_holidays(year=year, from_day=from_day, to_day=to_day)
 
 
-@transaction.atomic
+@audited_transaction
 def create_holiday(actor: AuthenticatedUser, *, day: date, name: str) -> dict:
     require_permission(actor, LEAVE_MANAGE_PERMISSION)
     cleaned_name = name.strip()
@@ -43,7 +42,7 @@ def create_holiday(actor: AuthenticatedUser, *, day: date, name: str) -> dict:
     return created
 
 
-@transaction.atomic
+@audited_transaction
 def update_holiday(actor: AuthenticatedUser, *, holiday_id: UUID, day: date, name: str) -> dict:
     require_permission(actor, LEAVE_MANAGE_PERMISSION)
     cleaned_name = name.strip()
@@ -72,7 +71,7 @@ def update_holiday(actor: AuthenticatedUser, *, holiday_id: UUID, day: date, nam
     return updated
 
 
-@transaction.atomic
+@audited_transaction
 def delete_holiday(actor: AuthenticatedUser, *, holiday_id: UUID) -> None:
     require_permission(actor, LEAVE_MANAGE_PERMISSION)
     deleted = holiday_queries.delete_holiday(holiday_id)

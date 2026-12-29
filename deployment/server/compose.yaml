@@ -75,6 +75,9 @@ services:
   jobs:
     <<: *app
     command: python -m deployment.server.jobs
+    volumes:
+      - /opt/pravi/tls/ca.crt:/tls/ca.crt:ro
+      - /opt/pravi/state:/state
     environment:
       <<: *app-env
       DB_USER: ${JOBS_DB_USER}

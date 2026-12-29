@@ -10,3 +10,7 @@ ALLOWED_HOSTS = ["testserver", "localhost", "127.0.0.1"]
 DATABASES["default"]["TEST"] = {  # noqa: F405
     "NAME": os.environ.get("DB_TEST_NAME", "test_pravi_intranet"),
 }
+# Published test-only keys; production settings refuse them.
+PII_ENCRYPTION_KEYS = "v1:dGVzdC1vbmx5LXBpaS1lbmNyeXB0aW9uLWtleS0wMDE="
+PII_BLIND_INDEX_KEY = "dGVzdC1vbmx5LWJsaW5kLWluZGV4LWhtYWMta2V5LTE="
+AUDIT_HMAC_KEYS = "v1:dGVzdC1vbmx5LWF1ZGl0LWNoYWluLWhtYWMta2V5LTE="

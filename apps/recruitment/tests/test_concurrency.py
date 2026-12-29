@@ -28,7 +28,7 @@ def test_simultaneous_duplicate_intake_and_rate_limit(settings):
             cursor.execute(sql.SQL('CREATE SCHEMA {}').format(sql.Identifier(schema)))
             try:
                 cursor.execute(sql.SQL('SET search_path TO {}, public').format(sql.Identifier(schema)))
-                for script in ('0001_initial.sql', '0002_departments_and_audit.sql', '0003_google_auth.sql', '0004_recruitment_intake.sql'):
+                for script in ('0001_initial.sql', '0002_departments_and_audit.sql', '0003_google_auth.sql', '0004_recruitment_intake.sql', '0009_data_protection.sql'):
                     cursor.execute((schema_dir / script).read_text(encoding='utf-8'))
                 cursor.execute("INSERT INTO users (email,name,role) VALUES ('admin@example.test','Test','hr') RETURNING id")
                 actor_id = cursor.fetchone()[0]

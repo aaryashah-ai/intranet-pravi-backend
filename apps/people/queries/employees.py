@@ -1,23 +1,35 @@
 """Employee reads keep ownership limits in SQL and separate work from personal fields."""
 
+from uuid import uuid4
+
 from apps.common.db.queries import execute, fetch_all, fetch_one
+from apps.common.security.fields import EMPLOYEES
 
 WORK_COLUMNS = """e.id, e.user_id, u.name, e.job_title, e.team_id, t.name AS team_name,
     t.department_id, d.name AS department_name, e.manager_id, e.meeting_provider"""
 PRIVATE_COLUMNS = """e.joined_on, e.left_on, e.application_id, e.phone, e.personal_email,
-    e.date_of_birth, e.address, e.emergency_contact_name, e.emergency_contact_phone"""
+    e.date_of_birth, e.address, e.emergency_contact_name, e.emergency_contact_phone, """ + ", ".join(
+    "e." + column for column in EMPLOYEES.stored)
 JOINS = """FROM employees e JOIN users u ON u.id = e.user_id
     LEFT JOIN teams t ON t.id = e.team_id LEFT JOIN departments d ON d.id = t.department_id """
 PROFILE_FIELDS = ("job_title", "team_id", "manager_id", "meeting_provider", "joined_on", "left_on",
                   "phone", "personal_email", "date_of_birth", "address", "emergency_contact_name",
                   "emergency_contact_phone")
+WRITE_COLUMNS = (*PROFILE_FIELDS, *EMPLOYEES.stored)
+
+
+def write_values(employee_id, values):
+    # Personal fields are stored encrypted; their original plain columns are always cleared.
+    plain = {field: None if field in EMPLOYEES.columns else values.get(field) for field in PROFILE_FIELDS}
+    sealed = EMPLOYEES.seal(employee_id, values)
+    return tuple({**plain, **sealed}[column] for column in WRITE_COLUMNS)
 
 
 def get_profile(*, actor_id, can_manage, super_admin, employee_id=None, own=False):
-    return fetch_one("SELECT " + WORK_COLUMNS + ", " + PRIVATE_COLUMNS + ", u.role " + JOINS + """
+    return EMPLOYEES.open(fetch_one("SELECT " + WORK_COLUMNS + ", " + PRIVATE_COLUMNS + ", u.role " + JOINS + """
         WHERE (%s::uuid IS NULL OR e.id = %s) AND (NOT %s OR e.user_id = %s)
         AND (e.user_id = %s OR (%s AND (%s OR u.role NOT IN ('admin', 'super_admin'))))""",
-        (employee_id, employee_id, own, actor_id, actor_id, can_manage, super_admin))
+        (employee_id, employee_id, own, actor_id, actor_id, can_manage, super_admin)))
 
 
 def profile_page(*, super_admin, actor_id, limit, offset):
@@ -26,11 +38,11 @@ def profile_page(*, super_admin, actor_id, limit, offset):
     total = fetch_one("SELECT COUNT(*) AS total " + JOINS + where, params)["total"]
     items = fetch_all("SELECT " + WORK_COLUMNS + ", " + PRIVATE_COLUMNS + ", u.role " + JOINS + where
                       + " ORDER BY lower(u.name), e.id LIMIT %s OFFSET %s", (*params, limit, offset))
-    return {"items": items, "total": total, "limit": limit, "offset": offset}
+    return {"items": [EMPLOYEES.open(item) for item in items], "total": total, "limit": limit, "offset": offset}
 
 
 def get_record(employee_id):
-    return fetch_one("SELECT e.*, u.role, u.is_active AS user_active " + JOINS + "WHERE e.id = %s", (employee_id,))
+    return EMPLOYEES.open(fetch_one("SELECT e.*, u.role, u.is_active AS user_active " + JOINS + "WHERE e.id = %s", (employee_id,)))
 
 
 def get_by_user(user_id):
@@ -73,12 +85,15 @@ def reporting_chain(employee_id):
 
 
 def create(user_id, values):
-    return fetch_one("INSERT INTO employees (user_id, " + ", ".join(PROFILE_FIELDS) + ") VALUES ("
-                     + ", ".join(["%s"] * (len(PROFILE_FIELDS) + 1)) + ") RETURNING id",
-                     (user_id, *(values.get(field) for field in PROFILE_FIELDS)))["id"]
+    # The ID is part of the encryption context, so it must exist before the insert.
+    employee_id = uuid4()
+    execute("INSERT INTO employees (id, user_id, " + ", ".join(WRITE_COLUMNS) + ") VALUES ("
+            + ", ".join(["%s"] * (len(WRITE_COLUMNS) + 2)) + ")",
+            (employee_id, user_id, *write_values(employee_id, values)))
+    return employee_id
 
 
 def update(employee_id, values):
     # Column identifiers are a fixed server-side tuple, never request-provided keys.
-    execute("UPDATE employees SET " + ", ".join(field + " = %s" for field in PROFILE_FIELDS)
-            + " WHERE id = %s", (*(values[field] for field in PROFILE_FIELDS), employee_id))
+    execute("UPDATE employees SET " + ", ".join(field + " = %s" for field in WRITE_COLUMNS)
+            + " WHERE id = %s", (*write_values(employee_id, values), employee_id))

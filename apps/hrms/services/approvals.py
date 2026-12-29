@@ -5,12 +5,11 @@ from __future__ import annotations
 from decimal import Decimal
 from uuid import UUID
 
-from django.db import transaction
 from ninja.errors import HttpError
 
 from apps.common.authentication import AuthenticatedUser
 from apps.common.authorization import has_permission
-from apps.common.services.audit import record_event
+from apps.common.services.audit import audited_transaction, record_event
 from apps.hrms.queries import employees as employee_queries
 from apps.hrms.queries import ledger as ledger_queries
 from apps.hrms.queries import requests as request_queries
@@ -80,7 +79,7 @@ def get_approval_detail(actor: AuthenticatedUser, *, request_id: UUID) -> dict:
     return detail
 
 
-@transaction.atomic
+@audited_transaction
 def approve_leave_request(
     actor: AuthenticatedUser,
     *,
@@ -167,7 +166,7 @@ def approve_leave_request(
     return updated
 
 
-@transaction.atomic
+@audited_transaction
 def reject_leave_request(
     actor: AuthenticatedUser,
     *,

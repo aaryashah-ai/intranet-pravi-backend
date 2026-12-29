@@ -1,5 +1,10 @@
 from datetime import datetime, timedelta
 
+import pytest
+from django.core.management import CommandError, call_command
+
+from apps.common.db.queries import execute
+from deployment.server import jobs as scheduled
 from deployment.server.jobs import IST, due_jobs, jobs_between
 
 
@@ -30,3 +35,22 @@ def test_a_slow_job_does_not_hide_the_next_ones():
     assert ['credit_quarterly_leave', '--period', '2027-Q2'] in jobs
     assert jobs.count(['sync_interviews']) == 1
     assert jobs_between(last, last) == []
+
+
+@pytest.mark.django_db
+def test_audit_check_notices_that_the_newest_event_was_deleted(tmp_path, monkeypatch):
+    from uuid import uuid4
+
+    from apps.common.services.audit import record_event
+
+    monkeypatch.setattr(scheduled, 'AUDIT_HEAD', tmp_path / 'audit-head')
+    scheduled.verify_audit_chain(call_command)
+    assert not scheduled.AUDIT_HEAD.exists()
+    for _ in range(2):
+        record_event(actor_id=None, action='test', entity='test', entity_id=uuid4(), old_value={}, new_value={})
+    scheduled.verify_audit_chain(call_command)
+    assert scheduled.AUDIT_HEAD.read_text().startswith('2:')
+    execute('ALTER TABLE audit_events DISABLE TRIGGER USER')
+    execute('DELETE FROM audit_events WHERE chain_seq = 2')
+    with pytest.raises(CommandError):
+        scheduled.verify_audit_chain(call_command)

@@ -29,7 +29,7 @@ The OpenAPI schema describes exact fields and response types.
 | `POST /email-templates/` | `templates.edit`; create rejection wording |
 | `PATCH /email-templates/{id}/` | `templates.edit`; edit or retire wording, no hard delete |
 | `POST /applications/{id}/rejection-email/` | `candidates.manage`; explicitly queue rejection email for a rejected application |
-| `GET /applications/{id}/emails/` | `candidates.manage`; paginated rejection messages with exact queued text and delivery status |
+| `GET /applications/{id}/emails/` | `candidates.manage`; paginated rejection messages with exact queued text and delivery status. Once `redacted_at` is set, retention has removed the recipient, subject and body: show "content removed" |
 
 Shared portal notification routes are `GET /api/v1/notifications/?unread=true` and
 `POST /api/v1/notifications/{id}/read/`. Only the signed-in recipient can list or mark

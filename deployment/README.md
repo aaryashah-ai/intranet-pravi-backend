@@ -123,7 +123,7 @@ Every push to `main` runs [the checks](../.github/workflows/backend-tests.yml). 
 
 1. builds the image and stores it in AWS, named after the commit;
 2. asks the server to run [server/deploy.sh](server/deploy.sh), which backs up the database, stops the old version,
-   runs migrations and starts the new one. The backend is unavailable for about 30 seconds.
+   runs migrations, sets the database permissions and starts the new one. The backend is unavailable for about 30 seconds.
 
 If the new version does not start, the previous one is started again and the GitHub run fails.
 **Database changes are not undone.** If the old version cannot use the changed database, restore the backup.
@@ -159,7 +159,7 @@ They are encrypted in AWS Systems Manager > Parameter Store, never in Git:
 | `/pravi/staging/db-env` | `DOMAIN` and the database passwords |
 
 After editing one, re-run the last deploy from the GitHub Actions page. **Keep a separate copy of the encryption keys.**
-Encrypted data and its backups cannot be read without them. Do not change `DB_ADMIN_PASSWORD`; it is only used once.
+Encrypted data and its backups cannot be read without them. See [the data protection guide](../docs/DATA_PROTECTION.md). Do not change `DB_ADMIN_PASSWORD`; it is only used once.
 
 **To change the web address:** add a DNS `A` record pointing to `3.6.179.178`, set `DOMAIN` in `db-env`, and re-run the
 deploy. The certificate is created automatically. Google sign-in also needs
@@ -177,6 +177,8 @@ aws s3 ls s3://$BUCKET/backups/
 aws s3 cp s3://$BUCKET/backups/<file> /root/restore.dump
 docker stop pravi-backend-1 pravi-jobs-1
 docker exec -i pravi-db-1 pg_restore -U postgres -d pravi_intranet --clean --if-exists --single-transaction < /root/restore.dump
+# The audit check remembers the newest event, which a restore moves back.
+rm -f /opt/pravi/state/audit-head
 docker start pravi-backend-1 pravi-jobs-1
 rm /root/restore.dump
 ```

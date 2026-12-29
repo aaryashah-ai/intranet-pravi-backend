@@ -357,7 +357,7 @@ def list_request_audit_history(request_id: UUID) -> list[dict]:
         FROM audit_events
         WHERE entity = 'leave_requests'
           AND entity_id = %s
-        ORDER BY at ASC
+        ORDER BY at ASC, chain_seq ASC
         """,
         (str(request_id),),
     )

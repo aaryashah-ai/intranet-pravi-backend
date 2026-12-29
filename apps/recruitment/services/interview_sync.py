@@ -5,12 +5,12 @@ transaction, then records the result only if nobody changed the interview meanwh
 """
 import logging
 
-from django.db import transaction
 from django.utils import timezone
 from ninja.errors import HttpError
 
 from apps.common.authorization import require_permission
 from apps.common.services.actors import current_actor
+from apps.common.services.audit import audited_transaction
 from apps.common.services.messaging import staff_alert
 from apps.people.services.common import write_transaction
 from apps.recruitment.integrations import google_calendar, zoom
@@ -35,7 +35,7 @@ def deliver(interview, calendar, meetings):
     title = f"Interview: {invitation['job_title']} - {interview['round_name']}"
     people = [*interviews.panel(interview['id']), interviews.scheduler(interview['scheduled_by']), invitation]
     # The same person can be both HR and interviewer; a deactivated scheduler is absent.
-    attendees = list(dict.fromkeys(person['email'].lower() for person in people if person))
+    attendees = list(dict.fromkeys(person['email'].lower() for person in people if person and person['email']))
     link = None
     if interview['provider'] == 'zoom':
         meeting_id, link = meetings.save(interview, title=title)
@@ -50,7 +50,7 @@ def deliver(interview, calendar, meetings):
         raise ProviderError('google_meet_link_pending')
 
 
-@transaction.atomic
+@audited_transaction
 def record_success(interview):
     if q.complete(interview):
         audit(None, 'interviews.calendar_synced', interview['application_id'],
@@ -58,7 +58,7 @@ def record_success(interview):
     q.release(interview)
 
 
-@transaction.atomic
+@audited_transaction
 def record_failure(interview, error):
     final = not error.retryable or interview['sync_attempts'] >= MAX_ATTEMPTS
     if q.fail(interview, error.code, final, 2 ** (interview['sync_attempts'] - 1)) and final:

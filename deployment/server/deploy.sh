@@ -65,6 +65,9 @@ JOBS_DB_USER=$jobs_user
 JOBS_DB_PASSWORD=$jobs_password
 VALUES
 
+# Written by the jobs container, whose user has ID 1000.
+install -d -o 1000 -m 700 "$root/state"
+
 compose "$release" up -d --wait db
 if [ -n "$previous" ]; then
   echo "Backing up the database"

@@ -1,5 +1,6 @@
 """Delivery state for calendar and meeting provisioning."""
 from apps.common.db.queries import execute, fetch_one
+from apps.common.security.fields import CANDIDATES
 
 
 def claim():
@@ -14,8 +15,8 @@ def claim():
 
 
 def invitation(application_id):
-    return fetch_one("""SELECT c.email,j.title AS job_title FROM applications a
-        JOIN candidates c ON c.id=a.candidate_id JOIN jobs j ON j.id=a.job_id WHERE a.id=%s""", (application_id,))
+    return CANDIDATES.open(fetch_one("""SELECT c.id,c.email,c.phone,c.email_enc,c.phone_enc,c.email_hmac,j.title AS job_title FROM applications a
+        JOIN candidates c ON c.id=a.candidate_id JOIN jobs j ON j.id=a.job_id WHERE a.id=%s""", (application_id,)))
 
 
 def save_zoom(interview_id, meeting_id, link):

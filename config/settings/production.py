@@ -20,3 +20,20 @@ SILENCED_SYSTEM_CHECKS = ["security.W021"]
 from apps.accounts.configuration import validate_google_configuration  # noqa: E402
 
 validate_google_configuration()
+
+# The development login header was removed. Refuse to start if anyone tries to bring it back here.
+DEV_AUTH_ENABLED = False
+if os.environ.get("DEV_AUTH_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}:  # noqa: F405
+    raise RuntimeError("DEV_AUTH_ENABLED must not be set in production.")
+
+# Encrypt database traffic and verify the server. DB_HOST must match the certificate's host name.
+if not os.environ.get("DB_SSL_ROOT_CERT", "").strip():  # noqa: F405
+    raise RuntimeError("DB_SSL_ROOT_CERT must be set in production.")
+DATABASES["default"]["OPTIONS"] = {  # noqa: F405
+    "sslmode": "verify-full",
+    "sslrootcert": os.environ["DB_SSL_ROOT_CERT"].strip(),  # noqa: F405
+}
+
+from apps.common.security.keys import validate_keys  # noqa: E402
+
+validate_keys(production=True)

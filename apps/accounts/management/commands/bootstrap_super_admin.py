@@ -6,6 +6,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.core.validators import validate_email
 from django.db import IntegrityError, transaction
 
+from apps.common.db.locks import lock_audit_chain
 from apps.common.db.queries import execute, fetch_all, fetch_one
 from apps.common.services.audit import record_event
 
@@ -29,6 +30,7 @@ class Command(BaseCommand):
             raise CommandError("Set the company domain and supply a name and matching email")
         try:
             with transaction.atomic():
+                lock_audit_chain()
                 execute("SELECT pg_advisory_xact_lock(%s)", (7755123,))
                 if fetch_one("SELECT id FROM users WHERE role = 'super_admin' AND is_active = TRUE LIMIT 1"):
                     raise CommandError("An active super admin already exists; use normal account administration")

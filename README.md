@@ -59,6 +59,7 @@ The migration also makes audit history append-only in PostgreSQL. Default permis
 grants, subsequent grant/revoke changes and account deactivation now record audit metadata.
 `calls.log` requires `pay.view`; revoke call logging before revoking pay access.
 
+See [data protection](docs/DATA_PROTECTION.md) for encryption keys, database roles and scheduled cleanup.
 See [the delivery plan](docs/DEVELOPMENT_PLAN.md) for the current checkpoint and phase gates,
 and [the leave handoff](docs/LEAVE_HANDOFF.md) for parallel development responsibilities.
 

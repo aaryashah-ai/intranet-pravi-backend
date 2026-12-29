@@ -1,4 +1,7 @@
+import hashlib
+import hmac
 import io
+import logging
 from uuid import UUID
 
 from django.conf import settings
@@ -24,6 +27,7 @@ from .templates import router as templates_router
 from .imports import router as imports_router
 from .interviews import router as interviews_router
 
+logger = logging.getLogger(__name__)
 router = Router(tags=['recruitment'])
 public_router = Router(tags=['public careers'], auth=None)
 
@@ -91,7 +95,11 @@ def application_detail(request, application_id: UUID):
 def resume_content(request, resume_id: UUID, download: bool = False):
     require_candidate_reader(request.auth)
     row = found(applications.resume(request.auth, resume_id), 'Resume')
-    response = FileResponse(io.BytesIO(bytes(row['content'])), content_type=row['mime_type'],
+    content = bytes(row['content'])
+    if not hmac.compare_digest(hashlib.sha256(content).hexdigest(), row['content_sha256'] or ''):
+        logger.error('Resume %s failed its integrity check', resume_id)
+        raise HttpError(500, 'The stored file failed its integrity check')
+    response = FileResponse(io.BytesIO(content), content_type=row['mime_type'],
                             as_attachment=download or row['mime_type'] != 'application/pdf', filename=row['file_name'])
     response['Content-Security-Policy'] = "sandbox; default-src 'none'; frame-ancestors 'self'"
     response['Referrer-Policy'] = 'no-referrer'

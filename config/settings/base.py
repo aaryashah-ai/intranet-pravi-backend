@@ -110,3 +110,13 @@ RECRUITMENT_CONSENT_TEXT = os.environ.get('RECRUITMENT_CONSENT_TEXT', '').strip(
 RECRUITMENT_INTAKE_PER_MINUTE = int(os.environ.get('RECRUITMENT_INTAKE_PER_MINUTE', '10'))
 DATA_UPLOAD_MAX_MEMORY_SIZE = 6 * 1024 * 1024
 DATA_UPLOAD_MAX_NUMBER_FILES = 1
+
+# Data protection keys (docs/DATA_PROTECTION.md). The first version in each list is used for new writes.
+PII_ENCRYPTION_KEYS = os.environ.get('PII_ENCRYPTION_KEYS', '').strip()
+AUDIT_HMAC_KEYS = os.environ.get('AUDIT_HMAC_KEYS', '').strip()
+PII_BLIND_INDEX_KEY = os.environ.get('PII_BLIND_INDEX_KEY', '').strip()
+# Delivered and abandoned message text is removed after these periods by redact_outbox.
+OUTBOX_SENT_RETENTION_DAYS = int(os.environ.get('OUTBOX_SENT_RETENTION_DAYS', '30'))
+OUTBOX_FAILED_RETENTION_DAYS = int(os.environ.get('OUTBOX_FAILED_RETENTION_DAYS', '90'))
+# Keep false until HR and legal approve automatic candidate anonymization.
+CANDIDATE_ANONYMIZATION_APPROVED = os.environ.get('CANDIDATE_ANONYMIZATION_APPROVED', 'false').lower() == 'true'

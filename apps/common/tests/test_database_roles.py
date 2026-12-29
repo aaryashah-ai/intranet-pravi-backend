@@ -1,0 +1,158 @@
+"""Run real workflows as the restricted production roles. Superusers, as used by CI, ignore row-level security."""
+from datetime import date, timedelta
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+from django.core.management import call_command
+from django.db import ProgrammingError, transaction
+
+from apps.common.db.queries import execute, fetch_all, fetch_one
+from apps.common.db.rls import rls_context
+from apps.common.services.messaging import staff_alert
+from apps.hrms.services import approvals, calendar, escalation, holidays, ledger, notifications, requests
+from apps.hrms.services.leave_rules import today_ist
+from apps.hrms.tests.test_api import test_hrms_leave_api_end_to_end_workflow as leave_api_workflow
+from apps.hrms.tests.test_phase3_db import _make_employee, _make_user, _next_weekday
+
+pytestmark = pytest.mark.django_db
+SQL = Path(__file__).resolve().parents[3] / 'deployment' / 'sql'
+
+
+@pytest.fixture
+def become():
+    # The test transaction is rolled back, which also removes the roles.
+    for name in ('roles.sql', 'grants.sql'):
+        execute((SQL / name).read_text(encoding='utf-8'), None)
+    return lambda role: execute(f'SET LOCAL ROLE {role}')
+
+
+@pytest.fixture
+def people():
+    hr = _make_user(email='hr@example.test', name='HR', role='hr', grant_leave_manage=True)
+    manager, employee, other = (_make_user(email=f'{name}@example.test', name=name, role='employee')
+                                for name in ('manager', 'employee', 'other'))
+    ids = {'hr': _make_employee(hr.id), 'manager': _make_employee(manager.id)}
+    ids['employee'] = _make_employee(employee.id, manager_id=ids['manager'])
+    ids['other'] = _make_employee(other.id, manager_id=ids['hr'])
+    for employee_id in ids.values():
+        execute("INSERT INTO leave_entries (employee_id,days,kind,note,created_by) VALUES (%s,10,'correction','Opening',%s)",
+                (employee_id, hr.id))
+    return {'hr': hr, 'manager': manager, 'employee': employee, 'other': other, 'ids': ids}
+
+
+def denied(statement):
+    with pytest.raises(ProgrammingError, match='permission denied|must be owner|row-level security'), transaction.atomic():
+        execute(statement)
+
+
+def submit(person, offset=7, cc=()):
+    day = _next_weekday(today_ist() + timedelta(days=offset))
+    with rls_context(person.id):
+        return requests.submit_leave_request(person, from_day=day, to_day=day, reason='Private', cc_employee_ids=cc)
+
+
+def visible(person, table):
+    with rls_context(person.id):
+        return fetch_one(f'SELECT COUNT(*) AS n FROM {table}')['n']
+
+
+@pytest.mark.parametrize('role', ['pravi_app', 'pravi_jobs'])
+def test_runtime_roles_cannot_rewrite_history_or_change_the_schema(become, role):
+    become(role)
+    for statement in ("UPDATE audit_events SET action='x'", 'DELETE FROM audit_events', 'TRUNCATE audit_events',
+                      'ALTER TABLE audit_events DISABLE TRIGGER USER', 'UPDATE leave_entries SET days=1',
+                      'DELETE FROM users', 'DELETE FROM candidates', 'DELETE FROM django_migrations', 'CREATE TABLE extra (id int)',
+                      'ALTER TABLE leave_requests DISABLE ROW LEVEL SECURITY'):
+        denied(statement)
+
+
+def test_scripts_can_be_run_again(become):
+    for name in ('roles.sql', 'grants.sql'):
+        execute((SQL / name).read_text(encoding='utf-8'), None)
+    roles = fetch_all("SELECT rolsuper OR rolcreatedb OR rolcreaterole OR rolbypassrls AS powerful FROM pg_roles WHERE rolname IN ('pravi_migrator','pravi_app','pravi_jobs')")
+    assert len(roles) == 3 and not any(row['powerful'] for row in roles)
+
+
+def test_leave_api_works_as_the_application_role(become, settings):
+    become('pravi_app')
+    leave_api_workflow(settings)
+
+
+def test_unfiltered_queries_return_only_permitted_rows(become, people):
+    become('pravi_app')
+    for table in ('leave_requests', 'leave_entries', 'notifications'):
+        assert fetch_one(f'SELECT COUNT(*) AS n FROM {table}')['n'] == 0  # No user context.
+    submit(people['employee'])
+    assert [visible(people[name], 'leave_requests') for name in ('employee', 'manager', 'hr', 'other')] == [1, 1, 1, 0]
+    assert [visible(people[name], 'leave_entries') for name in ('employee', 'manager', 'hr', 'other')] == [1, 2, 4, 1]
+    assert [visible(people[name], 'notifications') for name in ('employee', 'manager', 'hr', 'other')] == [0, 1, 0, 0]
+    with rls_context(people['other'].id):
+        assert execute("UPDATE leave_requests SET status='approved'") == 0
+        assert execute('UPDATE notifications SET read_at=now()') == 0
+        denied(f"INSERT INTO leave_entries (employee_id,days,kind,created_by) VALUES ('{people['ids']['other']}',50,'correction','{people['other'].id}')")
+        denied(f"INSERT INTO leave_requests (employee_id,approver_id,from_day,to_day,days,reason) VALUES "
+               f"('{people['ids']['employee']}','{people['ids']['hr']}','2027-03-01','2027-03-01',1,'x')")
+
+
+def test_cc_recipient_can_open_the_request(become, people):
+    become('pravi_app')
+    created = submit(people['employee'], cc=[people['ids']['other']])
+    assert visible(people['other'], 'leave_requests') == 1
+    assert visible(people['other'], 'leave_entries') == 1
+    with rls_context(people['other'].id):
+        assert requests.get_request_detail(people['other'], request_id=created['id'])['id'] == created['id']
+
+
+def test_approval_cancellation_and_balances(become, people):
+    become('pravi_app')
+    created = submit(people['employee'])
+    with rls_context(people['manager'].id):
+        approvals.approve_leave_request(people['manager'], request_id=created['id'])
+        assert notifications.list_my_notifications(people['manager'])
+    with rls_context(people['employee'].id):
+        assert ledger.get_balance_summary(people['employee'])['available_balance'] == Decimal('9.00')
+        requests.cancel_leave_request(people['employee'], request_id=created['id'])
+        assert ledger.get_balance_summary(people['employee'])['available_balance'] == Decimal('10.00')
+
+
+def test_absent_manager_still_escalates_without_exposing_their_leave(become, people):
+    become('pravi_app')
+    today = today_ist()
+    with rls_context(people['manager'].id):
+        own = requests.submit_leave_request(people['manager'], from_day=today, to_day=today + timedelta(days=7), reason='Private')
+    with rls_context(people['hr'].id):
+        approvals.approve_leave_request(people['hr'], request_id=own['id'])
+    assert submit(people['employee'], offset=14)['escalated_at'] is not None
+    assert visible(people['employee'], 'leave_requests') == 1
+
+
+def test_configuration_and_holiday_deletes_still_work(become, people):
+    become('pravi_app')
+    with rls_context(people['hr'].id):
+        holiday = holidays.create_holiday(people['hr'], day=date(2027, 1, 26), name='Holiday')
+        holidays.delete_holiday(people['hr'], holiday_id=holiday['id'])
+    for table in ('user_permissions', 'interview_rounds', 'google_login_attempts', 'django_session'):
+        execute(f'DELETE FROM {table}')
+
+
+def test_staff_alert_reaches_another_user_once(become, people):
+    become('pravi_app')
+    recipient = {'user_id': people['other'].id, 'email': people['other'].email}
+    for _ in range(2):
+        staff_alert(key='same', recipient=recipient, application_id=None, title='Task')
+    assert visible(people['other'], 'notifications') == 1
+
+
+def test_scheduled_jobs_work_as_the_jobs_role(become, people):
+    become('pravi_app')
+    submit(people['employee'])
+    become('pravi_jobs')
+    # No request user: clear the context left behind by the shared test transaction.
+    fetch_one("SELECT set_config('app.current_user_id','',true)")
+    execute("UPDATE leave_requests SET requested_at=now()-interval '30 days'")
+    assert escalation.run_escalation_sweep(actor_user_id=people['hr'].id).escalated_count == 1
+    assert fetch_one('SELECT COUNT(*) AS n FROM leave_entries')['n'] == 4
+    for command in ('prune_recruitment_intake', 'redact_outbox', 'anonymize_candidates', 'verify_audit_chain',
+                    'encrypt_existing_pii', 'remind_overdue_reviews', 'remind_missing_feedback'):
+        call_command(command)

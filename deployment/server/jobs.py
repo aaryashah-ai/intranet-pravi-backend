@@ -1,10 +1,14 @@
 """Runs the scheduled jobs on the server, one after another. All of them are safe to repeat."""
+import io
 import logging
 import time
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 IST = timezone(timedelta(hours=5, minutes=30))
 MINUTE = timedelta(minutes=1)
+# Newest verified audit event, kept outside the database so that deleting it there is noticed.
+AUDIT_HEAD = Path('/state/audit-head')
 logger = logging.getLogger('jobs')
 
 
@@ -16,7 +20,7 @@ def due_jobs(now):
     if now.minute == 10:
         jobs.append(['prune_recruitment_intake'])
     if (now.hour, now.minute) == (3, 0):
-        jobs.append(['clearsessions'])
+        jobs += [['clearsessions'], ['redact_outbox'], ['anonymize_candidates'], ['verify_audit_chain']]
     # Repeated every hour of the day, so a failure or restart at midnight does not skip a quarter.
     if now.day == 1 and now.minute == 5:
         if now.month == 1:
@@ -35,13 +39,26 @@ def jobs_between(last, now):
     return jobs
 
 
+def verify_audit_chain(call_command):
+    saved = AUDIT_HEAD.read_text().strip() if AUDIT_HEAD.exists() else ''
+    output = io.StringIO()
+    call_command('verify_audit_chain', *(['--expect', saved] if saved else []), stdout=output)
+    head = output.getvalue().split()[-1]
+    if not head.startswith('0:'):
+        AUDIT_HEAD.write_text(head)
+    logger.info('Audit events verified up to %s', head)
+
+
 def run(job):
     from django.core.management import call_command
     from django.db import close_old_connections
 
     close_old_connections()
     try:
-        call_command(*job)
+        if job == ['verify_audit_chain']:
+            verify_audit_chain(call_command)
+        else:
+            call_command(*job)
     except Exception:
         logger.exception('Job failed: %s', ' '.join(job))
 

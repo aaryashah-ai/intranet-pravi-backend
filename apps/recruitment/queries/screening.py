@@ -1,4 +1,7 @@
-from apps.common.db.queries import fetch_all, fetch_one
+from uuid import uuid4
+
+from apps.common.db.queries import execute, fetch_all, fetch_one
+from apps.common.security.fields import SCREENING_CALLS
 from apps.recruitment.queries.applications import application_scope
 
 FIELDS = ('outcome', 'callback_at', 'experience_years', 'current_pay', 'expected_pay', 'notice_period_days',
@@ -7,20 +10,23 @@ FIELDS = ('outcome', 'callback_at', 'experience_years', 'current_pay', 'expected
 
 
 def insert(application_id, actor_id, values):
-    return fetch_one('INSERT INTO screening_calls (application_id,called_by,called_at,' + ','.join(FIELDS)
-                     + ') VALUES (%s,%s,clock_timestamp(),' + ','.join(['%s'] * len(FIELDS)) + ') RETURNING id',
-                     (application_id, actor_id, *(values[key] for key in FIELDS)))['id']
+    call_id = uuid4()
+    row = {**{key: values[key] for key in FIELDS if key not in SCREENING_CALLS.columns},
+           **SCREENING_CALLS.seal(call_id, values), 'id': call_id, 'application_id': application_id, 'called_by': actor_id}
+    execute(f"INSERT INTO screening_calls ({','.join(row)},called_at) VALUES ({','.join(['%s'] * len(row))},clock_timestamp())",
+            tuple(row.values()))
+    return call_id
 
 
 def get(call_id):
-    return fetch_one('SELECT * FROM screening_calls WHERE id=%s', (call_id,))
+    return SCREENING_CALLS.open(fetch_one('SELECT * FROM screening_calls WHERE id=%s', (call_id,)))
 
 
 def history(application_id, limit, offset):
     total = fetch_one('SELECT COUNT(*) AS n FROM screening_calls WHERE application_id=%s', (application_id,))['n']
     items = fetch_all('SELECT * FROM screening_calls WHERE application_id=%s ORDER BY called_at DESC,id DESC LIMIT %s OFFSET %s',
                      (application_id, limit, offset))
-    return dict(items=items, total=total, limit=limit, offset=offset)
+    return dict(items=[SCREENING_CALLS.open(item) for item in items], total=total, limit=limit, offset=offset)
 
 
 def callbacks(actor, through, limit, offset):
@@ -32,4 +38,4 @@ def callbacks(actor, through, limit, offset):
     params = (through, *params)
     total = fetch_one('SELECT COUNT(*) AS n FROM (' + query + ') matching', params)['n']
     items = fetch_all(query + ' ORDER BY latest.callback_at,latest.id LIMIT %s OFFSET %s', (*params, limit, offset))
-    return dict(items=items, total=total, limit=limit, offset=offset)
+    return dict(items=[SCREENING_CALLS.open(item) for item in items], total=total, limit=limit, offset=offset)
