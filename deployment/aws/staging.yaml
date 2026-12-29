@@ -19,12 +19,10 @@ Parameters:
   InstanceType:
     Type: String
     Default: t3.small
-  GitHubOwner:
+  GitHubSubject:
     Type: String
-    Default: aaryashah-ai
-  GitHubRepository:
-    Type: String
-    Default: intranet-pravi-backend
+    Description: The only GitHub repository and branch allowed to deploy
+    Default: repo:aaryashah-ai@374577040/intranet-pravi-backend@1514772903:ref:refs/heads/main
 
 Resources:
   Images:
@@ -283,11 +281,8 @@ Resources:
             Condition:
               StringEquals:
                 token.actions.githubusercontent.com:aud: sts.amazonaws.com
-              # GitHub adds numeric IDs after each @ for repositories created since July 2026.
-              StringLike:
-                token.actions.githubusercontent.com:sub:
-                  - !Sub repo:${GitHubOwner}/${GitHubRepository}:ref:refs/heads/main
-                  - !Sub repo:${GitHubOwner}@*/${GitHubRepository}@*:ref:refs/heads/main
+                # GitHub's fixed IDs for the owner and repository, so a reused name gets no access.
+                token.actions.githubusercontent.com:sub: !Ref GitHubSubject
       Policies:
         - PolicyName: deploy
           PolicyDocument:
