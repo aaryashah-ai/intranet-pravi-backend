@@ -1,8 +1,14 @@
 # Caddy gets and renews the HTTPS certificate for this name by itself.
 {$DOMAIN} {
-	# The API reference is for developers; read it on a local setup.
-	@reference path /api/v1/docs* /api/v1/openapi.json
-	respond @reference 404
+	# "route" keeps this order. Otherwise Caddy would forward the API reference before refusing it.
+	route {
+		# The API reference is for developers; read it on a local setup.
+		@reference path /api/v1/docs* /api/v1/openapi.json
+		respond @reference 404
 
-	reverse_proxy backend:8000
+		@backend path /api/* /accounts/*
+		reverse_proxy @backend backend:8000
+
+		reverse_proxy frontend:3000
+	}
 }

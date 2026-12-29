@@ -25,6 +25,14 @@ query() {
   compose "$release" exec -T db psql -X -q -v ON_ERROR_STOP=1 -1 -d pravi_intranet "$@" -f -
 }
 
+# The frontend image that belongs to a release, or nothing for releases from before the frontend was hosted.
+frontend_of() {
+  local file=$1/deployment/server/frontend-version
+  if [ -f "$file" ]; then
+    echo "${image%:*}:frontend-$(tr -d '[:space:]' < "$file")"
+  fi
+}
+
 read_secret() {
   aws ssm get-parameter --region "$REGION" --name "/pravi/staging/$1" --with-decryption \
     --query Parameter.Value --output text > "$root/$2.new"
@@ -33,14 +41,17 @@ read_secret() {
 
 rollback() {
   trap - ERR
-  echo "Deploy of $tag failed. Last backend log lines:"
-  compose "$release" logs --no-log-prefix --tail 30 backend || true
+  echo "Deploy of $tag failed. Last log lines:"
+  compose "$release" logs --tail 30 backend || true
+  if [ -n "$frontend" ]; then
+    compose "$release" logs --tail 15 frontend || true
+  fi
   if [ -z "$previous" ]; then
     echo "There is no previous version to return to."
-  elif compose "$previous" up -d --wait --wait-timeout 120 backend jobs proxy; then
+  elif compose "$previous" up -d --wait --wait-timeout 120 --remove-orphans; then
     echo "Returned to $(basename "$previous")."
   else
-    echo "The previous version did not start either. The backend is DOWN."
+    echo "The previous version did not start either. The intranet is DOWN."
   fi
   exit 1
 }
@@ -57,13 +68,20 @@ else
   app_user=pravi_migrator app_password=$DB_MIGRATOR_PASSWORD
   jobs_user=$app_user jobs_password=$app_password
 fi
+frontend=$(frontend_of "$release")
 cat > "$release/release.env" <<VALUES
 IMAGE=$image
+FRONTEND_IMAGE=$frontend
 APP_DB_USER=$app_user
 APP_DB_PASSWORD=$app_password
 JOBS_DB_USER=$jobs_user
 JOBS_DB_PASSWORD=$jobs_password
 VALUES
+
+# Downloaded before anything stops, so a missing image changes nothing.
+if [ -n "$frontend" ] && ! docker image inspect "$frontend" > /dev/null 2>&1; then
+  docker pull -q "$frontend"
+fi
 
 # Written by the jobs container, whose user has ID 1000.
 install -d -o 1000 -m 700 "$root/state"
@@ -104,10 +122,12 @@ if [ -f "$sql/roles.sql" ]; then
   compose "$release" run --rm jobs python manage.py encrypt_existing_pii
 fi
 
-compose "$release" up -d --wait --wait-timeout 120 --remove-orphans backend jobs proxy
+compose "$release" up -d --wait --wait-timeout 120 --remove-orphans
 # Through the real address, so the certificate and proxy are checked too.
-curl -fsS --retry 12 --retry-delay 5 --retry-all-errors --max-time 10 -o /dev/null \
-  --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/api/v1/health/"
+for page in api/v1/health/ ${frontend:+login}; do
+  curl -fsS --retry 12 --retry-delay 5 --retry-all-errors --max-time 10 -o /dev/null \
+    --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/$page"
+done
 trap - ERR
 
 ln -sfn "$release" "$root/current"
@@ -115,5 +135,7 @@ echo "Running $tag at https://$DOMAIN"
 
 # Keep this version and the previous one.
 keep="$tag|$(basename "${previous:-none}")"
-docker images "${image%:*}" --format '{{.Tag}}' | { grep -vxE "$keep" || true; } | xargs -r -I{} docker rmi "${image%:*}:{}"
+old_frontend=$(frontend_of "${previous:-none}")
+images="$keep|${frontend##*:}|${old_frontend##*:}"
+docker images "${image%:*}" --format '{{.Tag}}' | { grep -vxE "$images" || true; } | xargs -r -I{} docker rmi "${image%:*}:{}"
 find "$root/releases" -mindepth 1 -maxdepth 1 -type d | { grep -vE "/($keep)$" || true; } | xargs -r rm -rf

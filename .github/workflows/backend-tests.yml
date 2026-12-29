@@ -138,6 +138,16 @@ jobs:
         run: shellcheck -S warning deployment/server/*.sh
       - name: Build the image
         run: docker build -f deployment/Dockerfile -t pravi-backend .
+      - name: Find the frontend version
+        id: frontend
+        run: echo "commit=$(cat deployment/server/frontend-version)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          repository: aaryashah-ai/intranet-pravi
+          ref: ${{ steps.frontend.outputs.commit }}
+          path: frontend
+      - name: Build the frontend image
+        run: docker build -f deployment/frontend/Dockerfile -t pravi-frontend frontend
 
   # Runs on main only, after every check above passes. Setup: deployment/README.md.
   deploy:
@@ -170,6 +180,30 @@ jobs:
           aws ecr get-login-password | docker login --username AWS --password-stdin "$REGISTRY"
           docker build -f deployment/Dockerfile -t "$image" .
           docker push "$image"
+      # The storage deletes old images, so the frontend's may be missing even if its version did not change.
+      - name: Look for the frontend image
+        id: frontend
+        run: |
+          commit=$(cat deployment/server/frontend-version)
+          image="$REGISTRY/pravi-backend:frontend-$commit"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          if docker manifest inspect "$image" > /dev/null 2>&1; then echo "stored=yes" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/checkout@v7
+        if: steps.frontend.outputs.stored != 'yes'
+        with:
+          repository: aaryashah-ai/intranet-pravi
+          ref: ${{ steps.frontend.outputs.commit }}
+          path: frontend
+      - name: Build and store the frontend image
+        if: steps.frontend.outputs.stored != 'yes'
+        env:
+          IMAGE: ${{ steps.frontend.outputs.image }}
+          SITE_KEY: ${{ vars.TURNSTILE_SITE_KEY }}
+        run: |
+          docker build -f deployment/frontend/Dockerfile --build-arg "NEXT_PUBLIC_TURNSTILE_SITE_KEY=$SITE_KEY" \
+            -t "$IMAGE" frontend
+          docker push "$IMAGE"
       - name: Deploy to the staging server
         run: |
           id=$(aws ssm send-command --instance-ids "$SERVER_ID" --document-name "$DEPLOY_DOCUMENT" \

@@ -108,7 +108,8 @@ Emails, Slack messages and calendar bookings are not sent from this local setup.
 
 ## Staging server
 
-One AWS server in Mumbai runs the backend, PostgreSQL, the scheduled jobs and an HTTPS proxy.
+One AWS server in Mumbai runs the frontend, the backend, PostgreSQL, the scheduled jobs and an HTTPS proxy.
+The proxy sends `/api` and `/accounts` to the backend and every other address to the frontend.
 
 | | |
 |---|---|
@@ -121,14 +122,33 @@ One AWS server in Mumbai runs the backend, PostgreSQL, the scheduled jobs and an
 
 Every push to `main` runs [the checks](../.github/workflows/backend-tests.yml). If all of them pass, GitHub:
 
-1. builds the image and stores it in AWS, named after the commit;
-2. asks the server to run [server/deploy.sh](server/deploy.sh), which backs up the database, stops the old version,
-   runs migrations, sets the database permissions and starts the new one. The backend is unavailable for about 30 seconds.
+1. builds the backend image and stores it in AWS, named after the commit;
+2. builds the frontend image the same way, unless AWS already has that frontend version;
+3. asks the server to run [server/deploy.sh](server/deploy.sh), which backs up the database, stops the old version,
+   runs migrations, sets the database permissions and starts the new one. The site is unavailable for about 30 seconds.
 
-If the new version does not start, the previous one is started again and the GitHub run fails.
+If the new backend or frontend does not start, the previous version of both is started again and the GitHub run fails.
 **Database changes are not undone.** If the old version cannot use the changed database, restore the backup.
 
 GitHub holds no AWS keys. It gets temporary access that can only store images and run that one deploy command.
+
+### Update the frontend
+
+The frontend is in its own repository, [intranet-pravi](https://github.com/aaryashah-ai/intranet-pravi). **Merging there does
+not change the server.** [server/frontend-version](server/frontend-version) holds the frontend commit that the server runs.
+To put a newer one online:
+
+1. Copy the full commit ID (40 characters) of the merged frontend change.
+2. Replace the ID in `deployment/server/frontend-version`, and open a pull request in this repository.
+3. Merge it when the checks pass. They also build that frontend version.
+
+To go back, put the older ID in the file the same way.
+
+The frontend repository is public, so GitHub can read it here. If it becomes private, the two checkout steps for it in
+[the workflow](../.github/workflows/backend-tests.yml) need a token.
+
+For public job applications, set the GitHub variable `TURNSTILE_SITE_KEY` in this repository. It is built into the pages, so
+it takes effect with the next new frontend version.
 
 ### Commands on the server
 
@@ -144,6 +164,7 @@ sudo -i
 |---|---|
 | See what is running | `docker ps` |
 | Backend logs | `docker logs --tail 100 -f pravi-backend-1` |
+| Frontend logs | `docker logs --tail 100 -f pravi-frontend-1` |
 | Scheduled job logs | `docker logs --tail 100 -f pravi-jobs-1` |
 | Create the first administrator | `docker exec pravi-backend-1 python manage.py bootstrap_super_admin --email you@praviresearch.com --name "Your Name"` |
 | Go back to an older version | `bash /opt/pravi/current/deployment/server/deploy.sh <image>:<commit>`, for the previous version only |
@@ -170,7 +191,7 @@ deploy. The certificate is created automatically. Google sign-in also needs
 
 ### Sign in without Google
 
-The main page, <https://3-6-179-178.sslip.io/>, lists invented people to open the intranet as: 2 admins, 1 HR,
+The page <https://3-6-179-178.sslip.io/accounts/staging/login/> lists invented people to open the intranet as: 2 admins, 1 HR,
 2 managers and 5 employees. The current server was filled earlier and still has the previous 13 people. Enter the shared `STAGING_LOGIN_CODE` from `app-env` once, then click a person. You can switch to another person
 without typing it again. Real accounts are not listed, but their email works under "Use another added account".
 
