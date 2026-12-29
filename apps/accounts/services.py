@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import hmac
 import secrets
 from urllib.parse import urlencode
 
@@ -15,7 +16,7 @@ from apps.common.services.audit import record_event
 
 
 def digest(value: str) -> str:
-    return hashlib.sha256(value.encode("ascii")).hexdigest()
+    return hashlib.sha256(value.encode()).hexdigest()
 
 
 def start_login(request) -> str:
@@ -64,3 +65,17 @@ def resolve_account(claims: dict):
     except IntegrityError as exc:
         # The Google subject is already bound elsewhere; never reassign it by email.
         raise LoginError("account_not_authorized") from exc
+
+
+@transaction.atomic
+def resolve_staging_account(*, email: str, code: str):
+    """Staging only: accept an existing account and the shared code instead of a Google identity."""
+    if not hmac.compare_digest(code.encode(), settings.STAGING_LOGIN_CODE.encode()):
+        raise LoginError("staging_login_failed")
+    lock_audit_chain()
+    account = queries.lock_active_account(email.strip().lower())
+    if account is None:
+        raise LoginError("staging_login_failed")
+    record_event(actor_id=account["id"], action="session.login", entity="users",
+                 entity_id=account["id"], old_value={}, new_value={"provider": "staging_code"})
+    return account["id"]

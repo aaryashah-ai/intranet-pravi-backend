@@ -166,6 +166,15 @@ deploy. The certificate is created automatically. Google sign-in also needs
 `https://<address>/accounts/google/callback/` in the Google client, and the real `GOOGLE_CLIENT_ID` and
 `GOOGLE_CLIENT_SECRET` in `app-env`.
 
+### Sign in without Google
+
+Staging has its own sign-in page: <https://3-6-179-178.sslip.io/accounts/staging/login/>. It accepts the email of a user who
+has already been added, plus the shared `STAGING_LOGIN_CODE` from `app-env`. **Whoever has the code can sign in as any user,
+including the super admin**, so share it with testers only and do not store real company data while it is set.
+
+Changing the code signs out everyone who used it. Removing it turns the page off. Production cannot turn it on: only
+`config/settings/staging.py` reads it. Google sign-in works alongside it.
+
 ### Backups
 
 The database is copied to S3 every night at 01:30 India time and before each deploy, and kept for 30 days. To restore one,

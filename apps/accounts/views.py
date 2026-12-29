@@ -2,15 +2,16 @@
 
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
-from django.http import HttpResponseRedirect, JsonResponse
+from django.http import Http404, HttpResponseRedirect, JsonResponse
 from django.middleware.csrf import get_token, rotate_token
+from django.shortcuts import render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_variables
-from django.views.decorators.http import require_GET, require_POST
+from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from apps.accounts.configuration import validate_google_configuration
 from apps.accounts.google import LoginError, exchange_and_verify
-from apps.accounts.services import consume_login, resolve_account, start_login
+from apps.accounts.services import consume_login, digest, resolve_account, resolve_staging_account, start_login
 from apps.common.authentication import authenticate_session
 from apps.common.services.audit import record_event
 
@@ -21,6 +22,16 @@ def configuration_error():
     except (ImproperlyConfigured, ValueError):
         return JsonResponse({"error": "google_login_not_configured"}, status=503)
     return None
+
+
+def start_session(request, user_id, email, **proof):
+    # Flush anonymous/old sessions instead of carrying an existing identity into a new login.
+    request.session.flush()
+    request.session["user_id"] = str(user_id)
+    request.session["authenticated_email"] = email.strip().lower()
+    request.session.update(proof)
+    request.session.set_expiry(settings.SESSION_COOKIE_AGE)
+    rotate_token(request)
 
 
 @never_cache
@@ -55,16 +66,28 @@ def google_callback(request):
     except LoginError as exc:
         response = JsonResponse({"error": exc.code}, status=exc.status)
     else:
-        # Flush anonymous/old sessions instead of carrying an existing identity into a new login.
-        request.session.flush()
-        request.session["user_id"] = str(user_id)
-        request.session["google_subject"] = claims["sub"]
-        request.session["authenticated_email"] = claims["email"].strip().lower()
-        request.session.set_expiry(settings.SESSION_COOKIE_AGE)
-        rotate_token(request)
+        start_session(request, user_id, claims["email"], google_subject=claims["sub"])
         response = HttpResponseRedirect("/")
     response["Referrer-Policy"] = "no-referrer"
     return response
+
+
+@never_cache
+@require_http_methods(["GET", "POST"])
+@sensitive_variables()
+def staging_login(request):
+    if not settings.STAGING_LOGIN_CODE:
+        raise Http404
+    if request.method == "GET":
+        return render(request, "accounts/staging_login.html")
+    email = request.POST.get("email", "")
+    try:
+        user_id = resolve_staging_account(email=email, code=request.POST.get("code", ""))
+    except LoginError as exc:
+        return render(request, "accounts/staging_login.html", {"failed": True}, status=exc.status)
+    # Changing the code also ends every session that was started with it.
+    start_session(request, user_id, email, staging_code_hash=digest(settings.STAGING_LOGIN_CODE))
+    return HttpResponseRedirect("/")
 
 
 @never_cache

@@ -1,5 +1,7 @@
-"""Server-side Google sessions over the schema's users table."""
+"""Server-side sessions over the schema's users table."""
 
+import hashlib
+import hmac
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -8,6 +10,19 @@ from ninja.security import APIKeyCookie
 
 from apps.accounts.queries import identity_matches
 from apps.common.queries.users import get_active_user_with_permissions
+
+
+def signed_in_with_staging_code(session) -> bool:
+    """Always false in production, where STAGING_LOGIN_CODE cannot be set."""
+    if not settings.STAGING_LOGIN_CODE:
+        return False
+    current = hashlib.sha256(settings.STAGING_LOGIN_CODE.encode()).hexdigest()
+    return hmac.compare_digest(session.get("staging_code_hash", ""), current)
+
+
+def signed_in_with_google(session, user_id) -> bool:
+    identity = identity_matches(user_id=user_id, subject=session.get("google_subject", ""))
+    return identity is not None and identity["hosted_domain"] in settings.GOOGLE_ALLOWED_DOMAINS
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,9 +42,8 @@ def authenticate_session(request) -> AuthenticatedUser | None:
         return None
 
     row = get_active_user_with_permissions(user_id)
-    identity = identity_matches(user_id=user_id, subject=request.session.get("google_subject", ""))
-    if (row is None or identity is None
-            or identity["hosted_domain"] not in settings.GOOGLE_ALLOWED_DOMAINS
+    if (row is None
+            or not (signed_in_with_google(request.session, user_id) or signed_in_with_staging_code(request.session))
             or row["email"].lower() != request.session.get("authenticated_email")
             or row["email"].rsplit("@", 1)[-1].lower() not in settings.GOOGLE_ALLOWED_DOMAINS):
         request.session.flush()
