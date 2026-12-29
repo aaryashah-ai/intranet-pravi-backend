@@ -54,6 +54,14 @@ In the frontend repository, `.env.local` needs:
 BACKEND_URL=http://127.0.0.1:8000
 ```
 
+`next.config.ts` must also keep the final `/` of each path. Without this, every request redirects
+in a loop. Put these two lines **first** in the list returned by `rewrites()`:
+
+```ts
+{ source: "/api/:path*/", destination: `${backendUrl}/api/:path*/` },
+{ source: "/accounts/:path*/", destination: `${backendUrl}/accounts/:path*/` },
+```
+
 Start it with `npm run dev`, then open <http://localhost:3000/accounts/google/login/>. After
 signing in you return to `/`, and <http://localhost:3000/api/v1/me/> shows your account.
 
@@ -92,6 +100,7 @@ Sign out with `POST /accounts/logout/` and the CSRF header.
 | `google_login_not_configured` | Fill in the Google values, then run `docker compose up -d` |
 | `account_not_authorized` | Your email has no account yet. Do step 2.3 |
 | `redirect_uri_mismatch` from Google | The Google client must allow `http://localhost:3000/accounts/google/callback/` |
+| `ERR_TOO_MANY_REDIRECTS` | Add the two `next.config.ts` lines from step 3 and restart `npm run dev` |
 | Every write returns 403 | Open the site on `localhost:3000` and check that `X-CSRFToken` is sent |
 | The backend does not start | Run `docker compose logs migrate` |
 
