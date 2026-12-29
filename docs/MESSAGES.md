@@ -13,6 +13,7 @@ minute from the jobs container. Without the settings below, messages wait and no
 | `SMTP_PORT` | Only if the provider uses another port |
 | `SMTP_USER`, `SMTP_PASSWORD` | From the email provider |
 | `EMAIL_FROM` | For example `Pravi Intranet <intranet@example.com>` |
+| `EMAIL_REDIRECT_TO` | Staging only. Testers who receive every email, separated by commas |
 | `SLACK_BOT_TOKEN` | Bot token (`xoxb-`). Blank keeps Slack off |
 
 Any email provider that offers SMTP works, including Google Workspace and Amazon SES. The Slack app needs the bot
@@ -21,8 +22,29 @@ scopes `users:read.email`, `users:read` and `chat:write`. People are found by th
 On the staging server, `SITE_URL` is already set. Put the other values in `app-env`. Production settings refuse to
 start with email or Slack on but no `https` `SITE_URL`, or with email on but no `EMAIL_FROM`.
 
-Staging has demo people whose addresses do not exist. Clear their waiting messages before turning email on there,
-or the bounces can harm the company domain's reputation.
+## Email on staging
+
+Demo people have addresses that do not exist, so staging sends every email, including recruitment email, to
+`EMAIL_REDIRECT_TO` instead. The subject starts with `[For approver@…]` and copied people are listed in the text.
+Staging refuses to start with `SMTP_HOST` but no `EMAIL_REDIRECT_TO`, and production refuses to start if it is set.
+Slack is not redirected.
+
+1. Create a free [Brevo](https://www.brevo.com) account, verify a sender address and create an SMTP key.
+2. Add these to `/pravi/staging/app-env` and re-run the last deploy:
+
+   ```
+   SMTP_HOST=smtp-relay.brevo.com
+   SMTP_PORT=587
+   SMTP_USER=<login shown by Brevo>
+   SMTP_PASSWORD=<SMTP key>
+   EMAIL_FROM=Pravi Intranet <verified sender>
+   EMAIL_REDIRECT_TO=<tester addresses>
+   ```
+
+3. Run `docker exec pravi-jobs-1 python manage.py send_test_email`.
+
+Emails waiting from the last 7 days are sent to the testers when this is first turned on. Brevo's free plan has a
+daily limit, so check it on their pricing page. Links open only where the frontend is served at `SITE_URL`.
 
 ## What happens to a message
 

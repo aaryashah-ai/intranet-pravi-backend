@@ -12,12 +12,40 @@ from ninja.errors import HttpError
 
 from apps.common.authentication import AuthenticatedUser
 from apps.hrms.queries import notifications as notification_queries
+from apps.hrms.services.leave_rules import BIRTHDAY_LEAVE
 
 
 def _date_span_label(ctx: dict) -> str:
     from_iso = ctx["from_day"].isoformat()
     to_iso = ctx["to_day"].isoformat()
     return from_iso if from_iso == to_iso else f"{from_iso} to {to_iso}"
+
+
+def _requested(ctx: dict) -> str:
+    """Describe the leave to the applicant and the people who decide it."""
+    return "birthday leave" if ctx["leave_type"] == BIRTHDAY_LEAVE else f"{ctx['days']} working day(s) of leave"
+
+
+def _shared_copies(ctx: dict) -> list[str]:
+    """Birthday leave reveals a birth month, so copied people get their own email without the type."""
+    return [] if ctx["leave_type"] == BIRTHDAY_LEAVE else [row["email"] for row in ctx["cc_recipients"]]
+
+
+def _notify_copied(ctx: dict, *, created_by: UUID, event: str, exclude: UUID, title: str, subject: str, body: str,
+                   metadata: dict) -> None:
+    link = f"/leave/requests/{ctx['id']}"
+    channels = ("email", "slack") if ctx["leave_type"] == BIRTHDAY_LEAVE else ("slack",)
+    for person in ctx["cc_recipients"]:
+        if person["user_id"] == exclude:
+            continue
+        notification_queries.insert_notification(
+            user_id=person["user_id"], kind=f"leave.{event}_cc", title=title, link=link)
+        for channel in channels:
+            notification_queries.insert_outbox_if_absent(
+                dedupe_key=f"leave:{ctx['id']}:{event}:{channel}:{person['user_id']}",
+                created_by=created_by, channel=channel, to_email=person["email"], cc_emails=[],
+                subject=subject, body=body, data={**metadata, "link": link, "role": "cc"},
+            )
 
 
 def _enqueue_portal_and_channels(
@@ -61,8 +89,6 @@ def notify_leave_submitted(*, actor_user_id: UUID, request_id: UUID) -> None:
 
     span = _date_span_label(ctx)
     days = str(ctx["days"])
-    cc_list = ctx["cc_recipients"]
-    cc_emails = [row["email"] for row in cc_list]
     metadata = {
         "request_id": str(request_id),
         "event": "submitted",
@@ -77,33 +103,21 @@ def notify_leave_submitted(*, actor_user_id: UUID, request_id: UUID) -> None:
         created_by=actor_user_id,
         recipient_user_id=ctx["approver_user_id"],
         recipient_email=ctx["approver_email"],
-        cc_emails=cc_emails,
-        title=f"{ctx['applicant_name']} requested {days} day(s) leave ({span})",
+        cc_emails=_shared_copies(ctx),
+        title=f"{ctx['applicant_name']} requested {_requested(ctx)} ({span})",
         link=f"/leave/approvals/{request_id}",
         subject=f"Leave approval needed: {ctx['applicant_name']} ({span})",
-        body=f"{ctx['applicant_name']} requested {days} working day(s) of leave for {span}.",
+        body=f"{ctx['applicant_name']} requested {_requested(ctx)} for {span}.",
         metadata=metadata,
     )
 
-    for cc in cc_list:
-        if cc["user_id"] == ctx["approver_user_id"]:
-            continue
-        notification_queries.insert_notification(
-            user_id=cc["user_id"],
-            kind="leave.submitted_cc",
-            title=f"CC: {ctx['applicant_name']} requested leave ({span})",
-            link=f"/leave/requests/{request_id}",
-        )
-        notification_queries.insert_outbox_if_absent(
-            dedupe_key=f"leave:{request_id}:submitted:slack:{cc['user_id']}",
-            created_by=actor_user_id,
-            channel="slack",
-            to_email=cc["email"],
-            cc_emails=[],
-            subject=f"CC: Leave request from {ctx['applicant_name']}",
-            body=f"{ctx['applicant_name']} requested {days} working day(s) of leave for {span}.",
-            data={**metadata, "link": f"/leave/requests/{request_id}", "role": "cc"},
-        )
+    _notify_copied(
+        ctx, created_by=actor_user_id, event="submitted", exclude=ctx["approver_user_id"],
+        title=f"CC: {ctx['applicant_name']} requested leave ({span})",
+        subject=f"CC: Leave request from {ctx['applicant_name']}",
+        body=f"{ctx['applicant_name']} requested {days} working day(s) of leave for {span}.",
+        metadata=metadata,
+    )
 
 
 def notify_leave_reassigned(*, actor_user_id: UUID, request_id: UUID) -> None:
@@ -122,7 +136,7 @@ def notify_leave_reassigned(*, actor_user_id: UUID, request_id: UUID) -> None:
         title=f"{ctx['applicant_name']}'s leave request ({span}) now needs your approval",
         link=f"/leave/approvals/{request_id}",
         subject=f"Leave approval needed: {ctx['applicant_name']} ({span})",
-        body=f"{ctx['applicant_name']}'s leave request for {span} now needs your approval.",
+        body=f"{ctx['applicant_name']}'s request for {_requested(ctx)} ({span}) now needs your approval.",
         metadata={"request_id": str(request_id), "event": "reassigned"},
     )
 
@@ -135,8 +149,6 @@ def notify_leave_decision(*, actor_user_id: UUID, request_id: UUID, decision: st
 
     span = _date_span_label(ctx)
     days = str(ctx["days"])
-    cc_list = ctx["cc_recipients"]
-    cc_emails = [row["email"] for row in cc_list]
     metadata = {
         "request_id": str(request_id),
         "event": decision,
@@ -151,33 +163,21 @@ def notify_leave_decision(*, actor_user_id: UUID, request_id: UUID, decision: st
         created_by=actor_user_id,
         recipient_user_id=ctx["applicant_user_id"],
         recipient_email=ctx["applicant_email"],
-        cc_emails=cc_emails,
+        cc_emails=_shared_copies(ctx),
         title=f"Your leave request ({span}) was {decision}",
         link=f"/leave/requests/{request_id}",
         subject=f"Leave request {decision}: {span}",
-        body=f"Leave request for {ctx['applicant_name']} ({days} working day(s), {span}) was {decision}.",
+        body=f"{ctx['applicant_name']}'s request for {_requested(ctx)} ({span}) was {decision}.",
         metadata=metadata,
     )
 
-    for cc in cc_list:
-        if cc["user_id"] == ctx["applicant_user_id"]:
-            continue
-        notification_queries.insert_notification(
-            user_id=cc["user_id"],
-            kind=f"leave.{decision}_cc",
-            title=f"CC: {ctx['applicant_name']}'s leave ({span}) was {decision}",
-            link=f"/leave/requests/{request_id}",
-        )
-        notification_queries.insert_outbox_if_absent(
-            dedupe_key=f"leave:{request_id}:{decision}:slack:{cc['user_id']}",
-            created_by=actor_user_id,
-            channel="slack",
-            to_email=cc["email"],
-            cc_emails=[],
-            subject=f"CC: Leave request {decision}",
-            body=f"{ctx['applicant_name']}'s leave request ({span}) was {decision}.",
-            data={**metadata, "link": f"/leave/requests/{request_id}", "role": "cc"},
-        )
+    _notify_copied(
+        ctx, created_by=actor_user_id, event=decision, exclude=ctx["applicant_user_id"],
+        title=f"CC: {ctx['applicant_name']}'s leave ({span}) was {decision}",
+        subject=f"CC: Leave request {decision}",
+        body=f"{ctx['applicant_name']}'s leave request ({span}) was {decision}.",
+        metadata=metadata,
+    )
 
 
 def notify_leave_escalated(*, actor_user_id: UUID | None, request_id: UUID) -> None:
@@ -212,7 +212,7 @@ def notify_leave_escalated(*, actor_user_id: UUID | None, request_id: UUID) -> N
             title=f"Escalated leave request: {ctx['applicant_name']} ({span})",
             link=f"/leave/approvals/{request_id}",
             subject=f"Escalated leave approval needed: {ctx['applicant_name']} ({span})",
-            body=f"Leave request from {ctx['applicant_name']} ({days} day(s), {span}) has been escalated to HR.",
+            body=f"{ctx['applicant_name']}'s request for {_requested(ctx)} ({span}) has been escalated to HR.",
             metadata=metadata,
         )
 

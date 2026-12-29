@@ -176,3 +176,40 @@ class EmployeePatch(Input):
 
 class MeetingPreference(Input):
     meeting_provider: Provider
+
+
+MemberLeaveView = Literal["none", "today", "dates", "details"]
+ManagerLeaveScope = Literal["reports", "team", "team_and_below"]
+
+
+class TeamSettingsPatch(Input):
+    """For a team, null returns to the company value. Company values cannot be null."""
+    member_leave_view: MemberLeaveView | None = None
+    manager_leave_scope: ManagerLeaveScope | None = None
+    leave_days_per_quarter: Annotated[int, Field(strict=True, ge=0, le=30)] | None = None
+    leave_carry_limit: Annotated[int, Field(strict=True, ge=0, le=120)] | None = None
+    escalate_after_days: Annotated[int, Field(strict=True, ge=1, le=30)] | None = None
+
+
+class CompanySettingsOut(Schema):
+    member_leave_view: MemberLeaveView
+    manager_leave_scope: ManagerLeaveScope
+    leave_days_per_quarter: int
+    leave_carry_limit: int
+    escalate_after_days: int
+
+
+class TeamSetting(Schema, Generic[T]):
+    value: T
+    source: Literal["team", "company"]
+    company_value: T
+
+
+class TeamSettingsOut(Schema):
+    team_id: UUID
+    team_name: str
+    member_leave_view: TeamSetting[MemberLeaveView]
+    manager_leave_scope: TeamSetting[ManagerLeaveScope]
+    leave_days_per_quarter: TeamSetting[int]
+    leave_carry_limit: TeamSetting[int]
+    escalate_after_days: TeamSetting[int]

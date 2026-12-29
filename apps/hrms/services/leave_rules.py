@@ -6,6 +6,7 @@ isolation while acting as the single source of truth across HRMS services.
 
 from __future__ import annotations
 
+from calendar import monthrange
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -20,6 +21,10 @@ LEAVE_MANAGE_PERMISSION = "leave.manage"
 TWO_DP = Decimal("0.01")
 QUARTER_PERIOD_RE = re.compile(r"^([0-9]{4})-Q([1-4])$")
 YEAR_PERIOD_RE = re.compile(r"^([0-9]{4})$")
+
+ANNUAL_LEAVE = "leave"
+BIRTHDAY_LEAVE = "birthday"
+MAX_BACKDATE_DAYS = 7
 
 ALLOWED_LEAVE_STATUSES = frozenset({"pending", "approved", "rejected", "cancelled"})
 ALLOWED_LEDGER_KINDS = frozenset({"quarter_credit", "leave_taken", "year_end_expiry", "correction"})
@@ -296,6 +301,25 @@ def can_cancel_request(
         # Even a leave manager cannot take back their own leave once it has started.
         return request_from_day > today
     return is_manager
+
+
+def earliest_leave_start(today: date) -> date:
+    return max(date(today.year, 1, 1), today - timedelta(days=MAX_BACKDATE_DAYS))
+
+
+def birthday_month_is_open(month: int, today: date) -> bool:
+    """Whether a birthday day in this year's birthday month can still be requested."""
+    last_day = date(today.year, month, monthrange(today.year, month)[1])
+    return last_day >= earliest_leave_start(today)
+
+
+def first_day_back(today: date, leaves: Iterable[tuple[date, date]], holidays: Collection[date]) -> date:
+    """Return the first working day after today that no leave covers, so back-to-back leave counts as one."""
+    periods = list(leaves)
+    day = today + timedelta(days=1)
+    while day.weekday() >= 5 or day in holidays or any(start <= day <= end for start, end in periods):
+        day += timedelta(days=1)
+    return day
 
 
 def dates_overlap(start_a: date, end_a: date, start_b: date, end_b: date) -> bool:

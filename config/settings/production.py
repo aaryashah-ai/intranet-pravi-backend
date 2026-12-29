@@ -6,6 +6,10 @@ if not ALLOWED_HOSTS:  # noqa: F405
     raise RuntimeError("Set DJANGO_ALLOWED_HOSTS to the production host names.")
 
 DEBUG = False
+# Staging loads this file too. Anywhere else, real people would silently get no email.
+if (os.environ.get("EMAIL_REDIRECT_TO", "").strip()  # noqa: F405
+        and os.environ.get("DJANGO_SETTINGS_MODULE") != "config.settings.staging"):  # noqa: F405
+    raise RuntimeError("EMAIL_REDIRECT_TO must not be set in production.")
 # The deployment proxy must overwrite X-Forwarded-Proto before it reaches Django.
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 SESSION_COOKIE_SECURE = True

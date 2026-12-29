@@ -29,7 +29,9 @@ from apps.hrms.api.schemas import (
     LeaveRequestDetailOut,
     LeaveRequestSummaryOut,
     LeaveSettingsOut,
+    LeaveType,
     NotificationOut,
+    TeamTodayOut,
     WorkingDayPreviewIn,
     WorkingDayPreviewOut,
     Year,
@@ -95,6 +97,7 @@ def list_leave_requests(
     request,
     scope: str = "mine",
     status: str | None = None,
+    leave_type: LeaveType | None = None,
     from_day: Day | None = None,
     to_day: Day | None = None,
     limit: int = 50,
@@ -104,6 +107,7 @@ def list_leave_requests(
         request.auth,
         scope=scope,
         status=status,
+        leave_type=leave_type,
         from_day=from_day,
         to_day=to_day,
         limit=limit,
@@ -119,6 +123,7 @@ def submit_leave_request(request, payload: LeaveRequestCreateIn):
         to_day=payload.to_day,
         reason=payload.reason,
         cc_employee_ids=payload.cc_employee_ids,
+        leave_type=payload.leave_type,
     )
     return Status(201, created)
 
@@ -207,6 +212,11 @@ def get_leave_calendar(
     return calendar_service.get_calendar_feed(
         request.auth, from_day=from_day, to_day=to_day, team_id=team_id
     )
+
+
+@router.get("/leave/team-today", response=TeamTodayOut)
+def get_team_today(request, team_id: UUID | None = None):
+    return calendar_service.get_team_today(request.auth, team_id=team_id)
 
 
 @router.get("/holidays", response=list[HolidayOut])

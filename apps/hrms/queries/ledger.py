@@ -37,6 +37,7 @@ def get_employee_pending_days(employee_id: UUID) -> Decimal:
         FROM leave_requests
         WHERE employee_id = %s
           AND status = 'pending'
+          AND leave_type = 'leave'
         """,
         (employee_id,),
     )

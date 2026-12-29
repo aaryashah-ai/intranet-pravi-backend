@@ -24,9 +24,25 @@ def has_overlapping_request(employee_id: UUID, from_day: date, to_day: date) -> 
     return row is not None
 
 
+def get_birthday_request(employee_id: UUID, year: int) -> dict | None:
+    """Return the pending or approved birthday leave of one calendar year. The database allows one."""
+    return fetch_one(
+        """
+        SELECT id, status
+        FROM leave_requests
+        WHERE employee_id = %s
+          AND leave_type = 'birthday'
+          AND status IN ('pending', 'approved')
+          AND extract(year FROM from_day) = %s
+        """,
+        (employee_id, year),
+    )
+
+
 def insert_leave_request(
     *,
     employee_id: UUID,
+    leave_type: str,
     from_day: date,
     to_day: date,
     days: Decimal,
@@ -37,15 +53,15 @@ def insert_leave_request(
     row = fetch_one(
         """
         INSERT INTO leave_requests (
-            employee_id, from_day, to_day, days, reason, status, approver_id, escalated_at
+            employee_id, leave_type, from_day, to_day, days, reason, status, approver_id, escalated_at
         )
-        VALUES (%s, %s, %s, %s, %s, 'pending', %s, %s)
+        VALUES (%s, %s, %s, %s, %s, %s, 'pending', %s, %s)
         RETURNING
-            id, employee_id, from_day, to_day, days, reason, status,
+            id, employee_id, leave_type, from_day, to_day, days, reason, status,
             approver_id, escalated_at, decided_by, decision_note,
             requested_at, decided_at
         """,
-        (employee_id, from_day, to_day, days, reason, approver_id, escalated_at),
+        (employee_id, leave_type, from_day, to_day, days, reason, approver_id, escalated_at),
     )
     if row is None:
         raise RuntimeError("Failed to insert leave request")
@@ -70,6 +86,7 @@ def get_leave_request_for_update(request_id: UUID) -> dict | None:
         SELECT
             lr.id,
             lr.employee_id,
+            lr.leave_type,
             lr.from_day,
             lr.to_day,
             lr.days,
@@ -103,6 +120,7 @@ def get_leave_request_detail(request_id: UUID) -> dict | None:
             emp_user.name AS employee_name,
             emp.job_title AS employee_job_title,
             emp.team_id AS employee_team_id,
+            lr.leave_type,
             lr.from_day,
             lr.to_day,
             lr.days,
@@ -163,6 +181,7 @@ def list_leave_requests(
     *,
     employee_id: UUID | None = None,
     status: str | None = None,
+    leave_type: str | None = None,
     from_day: date | None = None,
     to_day: date | None = None,
     limit: int = 50,
@@ -177,6 +196,9 @@ def list_leave_requests(
     if status is not None:
         clauses.append("lr.status = %s")
         params.append(status)
+    if leave_type is not None:
+        clauses.append("lr.leave_type = %s")
+        params.append(leave_type)
     if from_day is not None:
         clauses.append("lr.to_day >= %s")
         params.append(from_day)
@@ -192,6 +214,7 @@ def list_leave_requests(
             lr.id,
             lr.employee_id,
             emp_user.name AS employee_name,
+            lr.leave_type,
             lr.from_day,
             lr.to_day,
             lr.days,
@@ -255,6 +278,7 @@ def list_approval_queue(
             lr.employee_id,
             emp_user.name AS employee_name,
             emp.job_title AS employee_job_title,
+            lr.leave_type,
             lr.from_day,
             lr.to_day,
             lr.days,
@@ -294,7 +318,7 @@ def mark_request_approved(
         WHERE id = %s
           AND status = 'pending'
         RETURNING
-            id, employee_id, from_day, to_day, days, reason, status,
+            id, employee_id, leave_type, from_day, to_day, days, reason, status,
             approver_id, escalated_at, decided_by, decision_note,
             requested_at, decided_at
         """,
@@ -321,7 +345,7 @@ def mark_request_rejected(
         WHERE id = %s
           AND status = 'pending'
         RETURNING
-            id, employee_id, from_day, to_day, days, reason, status,
+            id, employee_id, leave_type, from_day, to_day, days, reason, status,
             approver_id, escalated_at, decided_by, decision_note,
             requested_at, decided_at
         """,
@@ -340,7 +364,7 @@ def mark_request_cancelled(request_id: UUID) -> dict:
         WHERE id = %s
           AND status IN ('pending', 'approved')
         RETURNING
-            id, employee_id, from_day, to_day, days, reason, status,
+            id, employee_id, leave_type, from_day, to_day, days, reason, status,
             approver_id, escalated_at, decided_by, decision_note,
             requested_at, decided_at
         """,

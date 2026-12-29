@@ -158,6 +158,8 @@ They are encrypted in AWS Systems Manager > Parameter Store, never in Git:
 | `/pravi/staging/app-env` | Secret key, Google values, encryption keys, and any other value from [.env.example](../.env.example) |
 | `/pravi/staging/db-env` | `DOMAIN` and the database passwords |
 
+To send email from staging, follow [the messages guide](../docs/MESSAGES.md#email-on-staging).
+
 After editing one, re-run the last deploy from the GitHub Actions page. **Keep a separate copy of the encryption keys.**
 Encrypted data and its backups cannot be read without them. See [the data protection guide](../docs/DATA_PROTECTION.md). Do not change `DB_ADMIN_PASSWORD`; it is only used once.
 

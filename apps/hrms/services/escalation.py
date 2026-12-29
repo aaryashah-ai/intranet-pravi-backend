@@ -12,7 +12,7 @@ from apps.common.db.queries import fetch_all, fetch_one
 from apps.common.services.audit import audited_transaction, record_event
 from apps.hrms.queries import employees as employee_queries
 from apps.hrms.queries import holidays as holiday_queries
-from apps.hrms.queries import settings as settings_queries
+from apps.hrms.queries.settings import TEAM_LEAVE_JOINS, TEAM_LEAVE_NUMBERS
 from apps.hrms.services import notifications as notification_service
 from apps.hrms.services.reassignment import reassign_pending_requests
 from apps.hrms.services.leave_rules import (
@@ -38,7 +38,7 @@ def run_escalation_sweep(
     actor_user_id: UUID | None = None,
     now: datetime | None = None,
 ) -> EscalationResult:
-    """Escalate pending requests whose manager is away or past settings.escalate_after_days."""
+    """Escalate pending requests whose manager is away or past their team's escalate_after_days."""
     if actor is not None:
         require_permission(actor, LEAVE_MANAGE_PERMISSION)
         effective_actor_id = actor.id
@@ -52,19 +52,19 @@ def run_escalation_sweep(
         current_utc = current_utc.replace(tzinfo=UTC)
     current_ist_day = today_ist(current_utc)
 
-    policy = settings_queries.get_leave_settings()
-    escalate_after_days = int(policy["escalate_after_days"])
-
     # Also repairs requests left with an earlier manager before reassignment existed.
     reassign_pending_requests(actor_user_id=effective_actor_id)
     pending_rows = fetch_all(
-        """
+        f"""
         SELECT
             lr.id,
             lr.employee_id,
             lr.approver_id,
-            lr.requested_at
+            lr.requested_at,
+            {TEAM_LEAVE_NUMBERS}
         FROM leave_requests AS lr
+        JOIN employees AS e ON e.id = lr.employee_id
+        {TEAM_LEAVE_JOINS}
         WHERE lr.status = 'pending'
           AND lr.escalated_at IS NULL
         ORDER BY lr.requested_at ASC, lr.id ASC
@@ -84,7 +84,7 @@ def run_escalation_sweep(
         sla_breached = should_escalate(
             row["requested_at"],
             current_utc,
-            escalate_after_days,
+            row["escalate_after_days"],
             holiday_dates,
         )
         if not away and not sla_breached:

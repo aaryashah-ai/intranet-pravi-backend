@@ -109,6 +109,8 @@ SITE_URL = os.environ.get('SITE_URL', '').strip().rstrip('/')
 SMTP_HOST = os.environ.get('SMTP_HOST', '').strip()
 SMTP_SECURITY = os.environ.get('SMTP_SECURITY', '').strip().lower() or 'starttls'
 EMAIL_FROM = os.environ.get('EMAIL_FROM', '').strip()
+# Testers who receive every email instead of the real people. Only config/settings/staging.py may set it.
+EMAIL_REDIRECT_TO = ()
 SLACK_BOT_TOKEN = os.environ.get('SLACK_BOT_TOKEN', '').strip()
 MAILERS = {'default': {
     'BACKEND': 'django.core.mail.backends.smtp.EmailBackend',

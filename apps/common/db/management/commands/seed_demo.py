@@ -13,7 +13,7 @@ from apps.common.services.actors import current_actor
 from apps.common.services.audit import audited_transaction
 from apps.hrms.services import approvals, holidays, requests
 from apps.hrms.services.accrual import run_quarterly_credit
-from apps.people.services import organization
+from apps.people.services import organization, team_settings
 from apps.people.services.common import today
 from apps.people.services.users import create_person
 from apps.recruitment.api.interview_schemas import Configuration, Question, Round, Schedule
@@ -130,6 +130,9 @@ class Command(BaseCommand):
             organization.patch_department(self.owner, departments[name], {'head_id': self.employees[head]})
         for name, (_, manager) in TEAMS.items():
             organization.patch_team(self.owner, teams[name], {'manager_id': self.employees[manager]})
+        # Two teams differ from the company rule, so testers can compare what teammates see.
+        team_settings.patch_team(self.owner, teams['Backend'], {'member_leave_view': 'details'})
+        team_settings.patch_team(self.owner, teams['Data Research'], {'member_leave_view': 'none'})
         self.departments = departments
 
     def add_leave(self):
@@ -142,10 +145,10 @@ class Command(BaseCommand):
         for quarter in range(1, (self.today.month - 1) // 3 + 2):
             run_quarterly_credit(self.owner, period=f'{self.today.year}-Q{quarter}')
 
-        def ask(login, start, days, reason):
+        def ask(login, start, days, reason='', **options):
             end = start + timedelta(days=days - 1)
             return requests.submit_leave_request(self.actor(self.users[login]), from_day=start, to_day=end,
-                                                 reason=reason)['id']
+                                                 reason=reason, **options)['id']
 
         away = ask('employee5', self.today, 5, 'Family function')
         approvals.approve_leave_request(self.actor(self.users['employee1']), request_id=away, decision_note='Enjoy')
@@ -160,6 +163,10 @@ class Command(BaseCommand):
         ask('employee7', self.working_day(12), 1, 'Bank work')
         ask('employee1', self.working_day(20), 3, 'Vacation')
         ask('hr1', self.working_day(8), 2, 'Family visit')
+        # Later than every request above. add_people gives each month a birthday.
+        birthday = self.working_day(25)
+        login = next(row[0] for number, row in enumerate(PEOPLE, 1) if number % 12 + 1 == birthday.month)
+        ask(login, birthday, 1, leave_type='birthday')
 
     def add_recruitment(self):
         hr = self.actor(self.users['hr1'])
