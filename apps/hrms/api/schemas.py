@@ -2,9 +2,17 @@
 
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Annotated
 from uuid import UUID
 
 from ninja import Schema
+from pydantic import Field
+
+# Outside this range date arithmetic and SQL can fail. NUL cannot be stored in PostgreSQL text.
+Day = Annotated[date, Field(ge=date(2000, 1, 1), le=date(2100, 12, 31))]
+Year = Annotated[int, Field(ge=2000, le=2100)]
+NO_NUL = r"^[^\x00]*$"
+Text = Annotated[str, Field(max_length=1000, pattern=NO_NUL)]
 
 
 class LeaveSettingsOut(Schema):
@@ -34,8 +42,8 @@ class ExcludedDayOut(Schema):
 
 
 class WorkingDayPreviewIn(Schema):
-    from_day: date
-    to_day: date
+    from_day: Day
+    to_day: Day
 
 
 class WorkingDayPreviewOut(Schema):
@@ -50,8 +58,8 @@ class WorkingDayPreviewOut(Schema):
 
 
 class HolidayIn(Schema):
-    day: date
-    name: str
+    day: Day
+    name: Annotated[str, Field(max_length=120, pattern=NO_NUL)]
 
 
 class HolidayOut(Schema):
@@ -67,7 +75,7 @@ class CcEmployeeOut(Schema):
 
 class AuditEventOut(Schema):
     id: UUID
-    actor_id: UUID
+    actor_id: UUID | None
     action: str
     old_value: dict | None = None
     new_value: dict | None = None
@@ -75,10 +83,10 @@ class AuditEventOut(Schema):
 
 
 class LeaveRequestCreateIn(Schema):
-    from_day: date
-    to_day: date
-    reason: str
-    cc_employee_ids: list[UUID] = []
+    from_day: Day
+    to_day: Day
+    reason: Text
+    cc_employee_ids: Annotated[list[UUID], Field(max_length=10)] = []
 
 
 class LeaveRequestSummaryOut(Schema):
@@ -107,7 +115,7 @@ class LeaveRequestDetailOut(Schema):
     from_day: date
     to_day: date
     days: Decimal
-    reason: str
+    reason: str | None  # Hidden from people who are only copied.
     status: str
     approver_id: UUID
     approver_name: str
@@ -127,15 +135,15 @@ class LeaveApprovalDetailOut(LeaveRequestDetailOut):
 
 
 class LeaveCancelIn(Schema):
-    note: str | None = None
+    note: Text | None = None
 
 
 class LeaveApproveIn(Schema):
-    decision_note: str | None = None
+    decision_note: Text | None = None
 
 
 class LeaveRejectIn(Schema):
-    decision_note: str
+    decision_note: Text
 
 
 class LeaveLedgerEntryOut(Schema):
@@ -152,8 +160,8 @@ class LeaveLedgerEntryOut(Schema):
 
 class LeaveCorrectionIn(Schema):
     employee_id: UUID
-    days: Decimal
-    note: str
+    days: Annotated[Decimal, Field(ge=-60, le=60, decimal_places=2)]
+    note: Text
     request_id: UUID | None = None
 
 

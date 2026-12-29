@@ -292,7 +292,10 @@ def can_cancel_request(
 
     if request_status == "pending":
         return is_owner or is_manager
-    return (is_owner and request_from_day > today) or is_manager
+    if is_owner:
+        # Even a leave manager cannot take back their own leave once it has started.
+        return request_from_day > today
+    return is_manager
 
 
 def dates_overlap(start_a: date, end_a: date, start_b: date, end_b: date) -> bool:

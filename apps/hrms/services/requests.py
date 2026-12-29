@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 from uuid import UUID
 
@@ -17,10 +17,10 @@ from apps.hrms.queries import holidays as holiday_queries
 from apps.hrms.queries import ledger as ledger_queries
 from apps.hrms.queries import requests as request_queries
 from apps.hrms.services import notifications as notification_service
+from apps.hrms.services.approver import resolve_approver
 from apps.hrms.services.leave_rules import (
     ALLOWED_LEAVE_STATUSES,
     LEAVE_MANAGE_PERMISSION,
-    UTC,
     calculate_working_days,
     can_cancel_request,
     quantize_days,
@@ -28,33 +28,7 @@ from apps.hrms.services.leave_rules import (
 )
 
 MAX_BACKDATE_DAYS = 7
-
-
-def _resolve_approver_and_escalation(
-    employee: dict,
-    *,
-    today: date,
-) -> tuple[UUID, datetime | None]:
-    """Determine assigned approver and whether the request escalates immediately."""
-    employee_id: UUID = employee["id"]
-    manager_id: UUID | None = employee["manager_id"]
-
-    if manager_id is not None and manager_id != employee_id:
-        away = employee_queries.is_manager_away_on_date(manager_id, today)
-        escalated_at = datetime.now(tz=UTC) if away else None
-        return manager_id, escalated_at
-
-    dept_head = employee_queries.get_department_head_for_employee(employee_id)
-    if dept_head is not None:
-        away = employee_queries.is_manager_away_on_date(dept_head["id"], today)
-        escalated_at = datetime.now(tz=UTC) if away else None
-        return dept_head["id"], escalated_at
-
-    fallback = employee_queries.find_fallback_leave_manager(employee_id)
-    if fallback is not None:
-        return fallback["id"], datetime.now(tz=UTC)
-
-    raise HttpError(422, "No eligible approver is configured for your account")
+MAX_REQUEST_SPAN_DAYS = 366
 
 
 @audited_transaction
@@ -83,6 +57,9 @@ def submit_leave_request(
         raise HttpError(400, "Leave reason is required")
     if to_day < from_day:
         raise HttpError(400, "End date cannot be earlier than start date")
+
+    if (to_day - from_day).days > MAX_REQUEST_SPAN_DAYS:
+        raise HttpError(400, "Leave range cannot exceed 366 days")
 
     earliest_allowed = max(date(today.year, 1, 1), today - timedelta(days=MAX_BACKDATE_DAYS))
     if from_day < earliest_allowed:
@@ -118,7 +95,7 @@ def submit_leave_request(
         if len(active_cc) != len(deduped_cc):
             raise HttpError(400, "One or more CC recipients are invalid or inactive")
 
-    approver_id, escalated_at = _resolve_approver_and_escalation(employee, today=today)
+    approver_id, escalated_at = resolve_approver(employee, today=today)
     created = request_queries.insert_leave_request(
         employee_id=employee["id"],
         from_day=from_day,
@@ -210,6 +187,9 @@ def get_request_detail(actor: AuthenticatedUser, *, request_id: UUID) -> dict:
     if not (is_owner or is_approver or is_cc or is_admin):
         raise HttpError(403, "Permission denied")
 
+    if not (is_owner or is_approver or is_admin):
+        # Copied colleagues need the dates and status. Reasons can hold health or family details.
+        return {**detail, "reason": None, "decision_note": None, "history": []}
     detail["history"] = request_queries.list_request_audit_history(request_id)
     return detail
 
@@ -250,9 +230,11 @@ def cancel_leave_request(
     updated = request_queries.mark_request_cancelled(request_id)
 
     reversal_entry_id: UUID | None = None
-    if old_status == "approved" and not ledger_queries.has_cancellation_reversal(request_id):
+    if old_status == "approved":
         reversal_days = quantize_days(locked["days"])
+        # The row lock and the final 'cancelled' status allow this once; a unique index backs that up.
         reversal = ledger_queries.insert_correction_entry(
+            reversal_of=request_id,
             employee_id=locked["employee_id"],
             days=reversal_days,
             note="Cancellation reversal",

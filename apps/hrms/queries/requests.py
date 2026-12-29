@@ -1,5 +1,6 @@
 """Parameterized SQL queries for leave requests, CC recipients, and request audit history."""
 
+import json
 from datetime import date, datetime
 from decimal import Decimal
 from uuid import UUID
@@ -350,8 +351,30 @@ def mark_request_cancelled(request_id: UUID) -> dict:
     return row
 
 
+def lock_pending_requests() -> list[dict]:
+    """Lock every pending request, with the applicant fields needed to choose an approver."""
+    rows = fetch_all(
+        """
+        SELECT lr.id, lr.approver_id, lr.escalated_at, e.id AS employee_id, e.manager_id
+        FROM leave_requests AS lr
+        JOIN employees AS e ON e.id = lr.employee_id
+        WHERE lr.status = 'pending'
+        ORDER BY lr.id
+        FOR UPDATE OF lr
+        """
+    )
+    return [{**row, "employee": {"id": row["employee_id"], "manager_id": row["manager_id"]}} for row in rows]
+
+
+def set_approver(request_id: UUID, *, approver_id: UUID, escalated_at: datetime | None) -> None:
+    execute(
+        "UPDATE leave_requests SET approver_id = %s, escalated_at = %s WHERE id = %s AND status = 'pending'",
+        (approver_id, escalated_at, request_id),
+    )
+
+
 def list_request_audit_history(request_id: UUID) -> list[dict]:
-    return fetch_all(
+    rows = fetch_all(
         """
         SELECT id, actor_id, action, old_value, new_value, at
         FROM audit_events
@@ -361,3 +384,9 @@ def list_request_audit_history(request_id: UUID) -> list[dict]:
         """,
         (str(request_id),),
     )
+    # Django returns jsonb from raw cursors as text.
+    for row in rows:
+        for field in ("old_value", "new_value"):
+            if isinstance(row[field], str):
+                row[field] = json.loads(row[field])
+    return rows

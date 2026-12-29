@@ -1,9 +1,11 @@
 """Run real workflows as the restricted production roles. Superusers, as used by CI, ignore row-level security."""
+from dataclasses import replace
 from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 
 import pytest
+from django.core import mail
 from django.core.management import call_command
 from django.db import ProgrammingError, transaction
 
@@ -14,6 +16,7 @@ from apps.hrms.services import approvals, calendar, escalation, holidays, ledger
 from apps.hrms.services.leave_rules import today_ist
 from apps.hrms.tests.test_api import test_hrms_leave_api_end_to_end_workflow as leave_api_workflow
 from apps.hrms.tests.test_phase3_db import _make_employee, _make_user, _next_weekday
+from apps.people.services.employees import patch_employee
 
 pytestmark = pytest.mark.django_db
 SQL = Path(__file__).resolve().parents[3] / 'deployment' / 'sql'
@@ -127,6 +130,21 @@ def test_absent_manager_still_escalates_without_exposing_their_leave(become, peo
     assert visible(people['employee'], 'leave_requests') == 1
 
 
+def test_people_admin_without_leave_access_moves_only_pending_requests(become, people):
+    admin = _make_user(email='admin@example.test', name='Admin', role='super_admin')
+    admin = replace(admin, permissions=frozenset({'people.manage'}))
+    execute("""INSERT INTO user_permissions (user_id,permission_id,granted_by)
+        SELECT %s,id,%s FROM permissions WHERE key='people.manage'""", (admin.id, admin.id))
+    become('pravi_app')
+    created = submit(people['employee'])
+    fetch_one("SELECT set_config('app.current_user_id','',true)")  # The people pages set no leave context.
+    patch_employee(admin, people['ids']['employee'], {'manager_id': people['ids']['other']})
+    assert visible(admin, 'leave_requests') == 0  # The temporary access ended.
+    assert visible(people['manager'], 'leave_requests') == 0
+    with rls_context(people['other'].id):
+        assert approvals.approve_leave_request(people['other'], request_id=created['id'])['status'] == 'approved'
+
+
 def test_configuration_and_holiday_deletes_still_work(become, people):
     become('pravi_app')
     with rls_context(people['hr'].id):
@@ -144,7 +162,7 @@ def test_staff_alert_reaches_another_user_once(become, people):
     assert visible(people['other'], 'notifications') == 1
 
 
-def test_scheduled_jobs_work_as_the_jobs_role(become, people):
+def test_scheduled_jobs_work_as_the_jobs_role(become, people, settings):
     become('pravi_app')
     submit(people['employee'])
     become('pravi_jobs')
@@ -154,5 +172,8 @@ def test_scheduled_jobs_work_as_the_jobs_role(become, people):
     assert escalation.run_escalation_sweep(actor_user_id=people['hr'].id).escalated_count == 1
     assert fetch_one('SELECT COUNT(*) AS n FROM leave_entries')['n'] == 4
     for command in ('prune_recruitment_intake', 'redact_outbox', 'anonymize_candidates', 'verify_audit_chain',
-                    'encrypt_existing_pii', 'remind_overdue_reviews', 'remind_missing_feedback'):
+                    'encrypt_existing_pii', 'remind_overdue_reviews', 'remind_missing_feedback', 'remind_retention_review'):
         call_command(command)
+    settings.SMTP_HOST, settings.EMAIL_FROM = 'smtp.example.test', 'intranet@example.test'
+    call_command('send_messages')
+    assert mail.outbox and not fetch_all("SELECT id FROM email_outbox WHERE channel='email' AND status<>'sent'")

@@ -30,6 +30,22 @@ def redact_messages(sent_days, failed_days):
     return execute(f'UPDATE email_outbox SET {REDACTED},last_error=NULL WHERE {EXPIRED}', (sent_days, failed_days))
 
 
+def review_page(limit, offset):
+    total = fetch_one(f'SELECT COUNT(*) AS n FROM candidates c WHERE {ELIGIBLE}')['n']
+    items = fetch_all(f"""SELECT c.id AS candidate_id,c.full_name,c.delete_after,a.applications,a.last_applied_at
+        FROM candidates c CROSS JOIN LATERAL (SELECT COUNT(*) AS applications,MAX(applied_at) AS last_applied_at
+            FROM applications WHERE candidate_id=c.id) a
+        WHERE {ELIGIBLE} ORDER BY c.delete_after,c.id LIMIT %s OFFSET %s""", (limit, offset))
+    return dict(items=items, total=total, limit=limit, offset=offset)
+
+
+def reviewers():
+    return fetch_all("""SELECT u.id AS user_id,u.email FROM users u LEFT JOIN employees e ON e.user_id=u.id
+        WHERE u.is_active AND u.role='hr' AND (e.left_on IS NULL OR e.left_on >= current_date)
+        AND EXISTS (SELECT 1 FROM user_permissions up JOIN permissions p ON p.id=up.permission_id
+            WHERE up.user_id=u.id AND p.key='candidates.manage') ORDER BY u.id""")
+
+
 def eligible_candidates(limit):
     return [row['id'] for row in fetch_all(
         f'SELECT c.id FROM candidates c WHERE {ELIGIBLE} ORDER BY c.delete_after,c.id LIMIT %s', (limit,))]

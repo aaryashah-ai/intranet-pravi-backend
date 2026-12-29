@@ -14,6 +14,7 @@ from apps.hrms.queries import employees as employee_queries
 from apps.hrms.queries import holidays as holiday_queries
 from apps.hrms.queries import settings as settings_queries
 from apps.hrms.services import notifications as notification_service
+from apps.hrms.services.reassignment import reassign_pending_requests
 from apps.hrms.services.leave_rules import (
     LEAVE_MANAGE_PERMISSION,
     UTC,
@@ -54,6 +55,8 @@ def run_escalation_sweep(
     policy = settings_queries.get_leave_settings()
     escalate_after_days = int(policy["escalate_after_days"])
 
+    # Also repairs requests left with an earlier manager before reassignment existed.
+    reassign_pending_requests(actor_user_id=effective_actor_id)
     pending_rows = fetch_all(
         """
         SELECT

@@ -9,7 +9,7 @@ from apps.common.authorization import has_permission, require_permission
 from apps.common.queries import messaging
 from apps.common.services.actors import current_actor
 from apps.common.services.audit import record_event
-from apps.common.services.messaging import staff_alert
+from apps.common.services.messaging import staff_alert, web_address
 from apps.people.services.common import found, write_transaction
 from apps.recruitment.integrations import zoom
 from apps.recruitment.queries import interview_sync, interviews as q, workflow
@@ -69,14 +69,21 @@ def configuration(actor):
     return q.configuration()
 
 
+def settings_snapshot(configuration):
+    # Round names and question wording are company settings, never candidate data.
+    return {'rounds':configuration['rounds'],'reminder_time':configuration['reminder_time'].isoformat()}
+
+
 @write_transaction
 def configure(actor, payload):
     actor = current_actor(actor)
     super_admin(actor)
+    old = q.configuration()
     q.configure(payload, actor.id)
+    new = q.configuration()
     record_event(actor_id=actor.id,action='interviews.workflow_configured',entity='settings',
-                 entity_id='singleton',old_value={},new_value={'rounds':len(payload.rounds)})
-    return q.configuration()
+                 entity_id='singleton',old_value=settings_snapshot(old),new_value=settings_snapshot(new))
+    return new
 
 
 @write_transaction
@@ -90,7 +97,8 @@ def edit_questions(actor, position, payload):
     # Only the super admin may rename rounds; forms editors only change questions.
     q.update_questions(position,[question.model_dump(mode='json') for question in payload.questions],actor.id)
     record_event(actor_id=actor.id,action='interviews.questions_updated',entity='interview_rounds',
-                 entity_id=str(old['id']),old_value={},new_value={'round':position,'count':len(ids)})
+                 entity_id=str(old['id']),old_value={'round':position,'questions':old['questions']},
+                 new_value={'round':position,'questions':q.round_config(position)['questions']})
     return q.configuration()
 
 
@@ -452,7 +460,7 @@ def remind_missing():
     for (user_id,email), rows in grouped.items():
         result = messaging.enqueue(dedupe_key=f'feedback.digest:{now.date()}:{user_id}',application_id=None,
             created_by=None,channel='email',to_email=email,subject='Interview feedback pending',
-            body='Feedback is pending. Open each form:\n'+'\n'.join(f"/recruitment/interviews/{r['id']}/feedback" for r in rows),
+            body='Feedback is pending. Open each form:\n'+'\n'.join(web_address(f"/recruitment/interviews/{r['id']}/feedback") for r in rows),
             data={'kind':'feedback_digest','user_id':str(user_id),'interview_ids':[str(r['id']) for r in rows]})
         count += result is not None
     return count

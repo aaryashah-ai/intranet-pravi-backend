@@ -1,6 +1,7 @@
 from ninja.errors import HttpError
 
 from apps.common.authorization import require_permission
+from apps.hrms.services.reassignment import reassign_pending_requests
 from apps.people.queries import employees, organization
 from .common import audit_change, found, nonnull, today, write_transaction
 
@@ -37,6 +38,9 @@ def patch_department(actor, department_id, changes):
     new = {**old, **changes}
     organization.update_department(department_id, new)
     audit_change(actor, entity="departments", entity_id=department_id, old=old, new=new)
+    # A department head decides leave for people without a manager.
+    if (new["head_id"], new["is_active"]) != (old["head_id"], old["is_active"]):
+        reassign_pending_requests(actor_user_id=actor.id)
     return new
 
 
@@ -94,4 +98,6 @@ def patch_team(actor, team_id, changes):
             audit_change(actor, entity="teams", entity_id=child["id"], old=child, new=updated)
     organization.update_team(team_id, new)
     audit_change(actor, entity="teams", entity_id=team_id, old=old, new=new)
+    if department_changed or new["is_active"] != old["is_active"]:
+        reassign_pending_requests(actor_user_id=actor.id)
     return new

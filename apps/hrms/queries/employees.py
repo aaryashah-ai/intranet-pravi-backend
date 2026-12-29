@@ -135,6 +135,29 @@ def find_fallback_leave_manager(exclude_employee_id: UUID) -> dict | None:
     )
 
 
+def has_regular_approver(employee_id: UUID) -> bool:
+    """Whether a manager or department head decides this person's leave, rather than any leave manager."""
+    row = fetch_one("SELECT manager_id FROM employees WHERE id = %s", (employee_id,))
+    return row["manager_id"] is not None or get_department_head_for_employee(employee_id) is not None
+
+
+def is_active_leave_manager(employee_id: UUID) -> bool:
+    return fetch_one(
+        """
+        SELECT e.id
+        FROM employees AS e
+        JOIN users AS u ON u.id = e.user_id
+        JOIN user_permissions AS up ON up.user_id = u.id
+        JOIN permissions AS p ON p.id = up.permission_id
+        WHERE e.id = %s
+          AND p.key = 'leave.manage'
+          AND u.is_active = TRUE
+          AND e.left_on IS NULL
+        """,
+        (employee_id,),
+    ) is not None
+
+
 def is_manager_away_on_date(manager_employee_id: UUID, check_day: date) -> bool:
     """Return True if manager is inactive/departed or on approved leave on check_day."""
     row = fetch_one(

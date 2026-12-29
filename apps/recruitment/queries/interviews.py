@@ -160,12 +160,18 @@ def manager_on_application(application_id, manager_id):
         WHERE i.application_id=a.id AND i.status='scheduled' AND pe.manager_id=e.id))''', (application_id,manager_id,today(),today()))
 
 
-def pending_skips(limit, offset):
-    return fetch_all('''SELECT s.* FROM feedback_skips s JOIN interviews i ON i.id=s.interview_id
+PENDING_SKIPS = ''' FROM feedback_skips s JOIN interviews i ON i.id=s.interview_id
         WHERE s.status='pending' AND i.status='scheduled'
         AND NOT EXISTS(SELECT 1 FROM feedback f WHERE f.interview_id=i.id)
-        AND NOT EXISTS(SELECT 1 FROM feedback_skips done WHERE done.interview_id=i.id AND done.status IN ('approved','excused'))
-        ORDER BY s.requested_at,s.id LIMIT %s OFFSET %s''', (limit,offset))
+        AND NOT EXISTS(SELECT 1 FROM feedback_skips done WHERE done.interview_id=i.id AND done.status IN ('approved','excused'))'''
+
+
+def pending_skips(limit, offset):
+    return fetch_all('SELECT s.*' + PENDING_SKIPS + ' ORDER BY s.requested_at,s.id LIMIT %s OFFSET %s', (limit,offset))
+
+
+def count_pending_skips():
+    return fetch_one('SELECT COUNT(*) AS n' + PENDING_SKIPS)['n']
 
 
 def access_list(feedback_id):
@@ -209,7 +215,7 @@ def answer_extra(extra_id, value, employee_id):
             (json.dumps(value),employee_id,extra_id))
 
 
-def reminder_rows():
+def reminder_rows(user_id=None):
     return fetch_all('''SELECT i.id,i.application_id,e.user_id,u.email FROM interviews i
         JOIN applications a ON a.id=i.application_id JOIN interview_panel p ON p.interview_id=i.id
         JOIN employees e ON e.id=p.interviewer_id JOIN users u ON u.id=e.user_id
@@ -220,4 +226,5 @@ def reminder_rows():
         WHERE up.user_id=u.id AND pm.key='interviews.take')
         AND NOT EXISTS(SELECT 1 FROM feedback f WHERE f.interview_id=i.id)
         AND NOT EXISTS(SELECT 1 FROM feedback_skips s WHERE s.interview_id=i.id AND s.status IN ('approved','excused'))
-        ORDER BY e.user_id,i.starts_at,i.id''', (today(),today()))
+        AND (%s::uuid IS NULL OR e.user_id=%s)
+        ORDER BY e.user_id,i.starts_at,i.id''', (today(),today(),user_id,user_id))

@@ -1,13 +1,16 @@
 """Django Ninja router for HRMS Leave Management (mounted at /api/v1/hrms/)."""
 
-from datetime import date, timedelta
+from datetime import timedelta
+from typing import Annotated
 from uuid import UUID
 
 from ninja import Router, Status
+from pydantic import Field
 
 from apps.common.db.rls import with_rls
 from apps.hrms.api.schemas import (
     AccrualBatchOut,
+    Day,
     EscalationResultOut,
     HolidayIn,
     HolidayOut,
@@ -29,6 +32,7 @@ from apps.hrms.api.schemas import (
     NotificationOut,
     WorkingDayPreviewIn,
     WorkingDayPreviewOut,
+    Year,
     YearStartRolloverOut,
 )
 from apps.hrms.queries import settings as settings_queries
@@ -41,6 +45,8 @@ from apps.hrms.services import ledger as ledger_service
 from apps.hrms.services import notifications as notification_service
 from apps.hrms.services import requests as request_service
 from apps.hrms.services.leave_rules import today_ist
+
+Offset = Annotated[int, Field(ge=0, le=100_000)]
 
 router = Router(tags=["hrms-leave"])
 router.add_decorator(with_rls)
@@ -89,10 +95,10 @@ def list_leave_requests(
     request,
     scope: str = "mine",
     status: str | None = None,
-    from_day: date | None = None,
-    to_day: date | None = None,
+    from_day: Day | None = None,
+    to_day: Day | None = None,
     limit: int = 50,
-    offset: int = 0,
+    offset: Offset = 0,
 ):
     return request_service.list_requests(
         request.auth,
@@ -133,7 +139,7 @@ def list_leave_approvals(
     request,
     status: str | None = "pending",
     limit: int = 50,
-    offset: int = 0,
+    offset: Offset = 0,
 ):
     return approval_service.list_approval_queue(
         request.auth, status=status, limit=limit, offset=offset
@@ -164,10 +170,10 @@ def reject_leave_request(request, request_id: UUID, payload: LeaveRejectIn):
 def list_leave_ledger(
     request,
     employee_id: UUID | None = None,
-    year: int | None = None,
+    year: Year | None = None,
     kind: str | None = None,
     limit: int = 50,
-    offset: int = 0,
+    offset: Offset = 0,
 ):
     return ledger_service.list_ledger_entries(
         request.auth,
@@ -194,8 +200,8 @@ def create_leave_correction(request, payload: LeaveCorrectionIn):
 @router.get("/leave/calendar", response=LeaveCalendarOut)
 def get_leave_calendar(
     request,
-    from_day: date,
-    to_day: date,
+    from_day: Day,
+    to_day: Day,
     team_id: UUID | None = None,
 ):
     return calendar_service.get_calendar_feed(
@@ -206,9 +212,9 @@ def get_leave_calendar(
 @router.get("/holidays", response=list[HolidayOut])
 def list_holidays(
     request,
-    year: int | None = None,
-    from_day: date | None = None,
-    to_day: date | None = None,
+    year: Year | None = None,
+    from_day: Day | None = None,
+    to_day: Day | None = None,
 ):
     return holiday_service.list_holidays(year=year, from_day=from_day, to_day=to_day)
 
@@ -237,7 +243,7 @@ def list_notifications(
     request,
     unread_only: bool = False,
     limit: int = 50,
-    offset: int = 0,
+    offset: Offset = 0,
 ):
     return notification_service.list_my_notifications(
         request.auth, unread_only=unread_only, limit=limit, offset=offset

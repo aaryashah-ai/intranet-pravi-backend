@@ -106,6 +106,27 @@ def notify_leave_submitted(*, actor_user_id: UUID, request_id: UUID) -> None:
         )
 
 
+def notify_leave_reassigned(*, actor_user_id: UUID, request_id: UUID) -> None:
+    """Tell the new approver only. The applicant and copied colleagues have nothing to do."""
+    ctx = notification_queries.get_request_notification_context(request_id)
+    if ctx is None:
+        return
+    span = _date_span_label(ctx)
+    _enqueue_portal_and_channels(
+        request_id=request_id,
+        event="reassigned",
+        created_by=actor_user_id,
+        recipient_user_id=ctx["approver_user_id"],
+        recipient_email=ctx["approver_email"],
+        cc_emails=[],
+        title=f"{ctx['applicant_name']}'s leave request ({span}) now needs your approval",
+        link=f"/leave/approvals/{request_id}",
+        subject=f"Leave approval needed: {ctx['applicant_name']} ({span})",
+        body=f"{ctx['applicant_name']}'s leave request for {span} now needs your approval.",
+        metadata={"request_id": str(request_id), "event": "reassigned"},
+    )
+
+
 def notify_leave_decision(*, actor_user_id: UUID, request_id: UUID, decision: str) -> None:
     """Notify applicant + chosen CC recipients of approval, rejection, or cancellation."""
     ctx = notification_queries.get_request_notification_context(request_id)

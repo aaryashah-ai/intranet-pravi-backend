@@ -140,14 +140,15 @@ def insert_correction_entry(
     note: str,
     created_by: UUID,
     request_id: UUID | None = None,
+    reversal_of: UUID | None = None,
 ) -> dict:
     row = fetch_one(
         """
-        INSERT INTO leave_entries (employee_id, days, kind, period, request_id, note, created_by)
-        VALUES (%s, %s, 'correction', NULL, %s, %s, %s)
+        INSERT INTO leave_entries (employee_id, days, kind, period, request_id, note, created_by, reversal_of)
+        VALUES (%s, %s, 'correction', NULL, %s, %s, %s, %s)
         RETURNING id, employee_id, days, kind, period, request_id, note, created_by, created_at
         """,
-        (employee_id, days, request_id, note, created_by),
+        (employee_id, days, request_id, note, created_by, reversal_of),
     )
     if row is None:
         raise RuntimeError("Failed to insert leave correction entry")
@@ -172,18 +173,3 @@ def insert_leave_taken_if_absent(
         """,
         (employee_id, days, request_id, note, created_by),
     )
-
-
-def has_cancellation_reversal(request_id: UUID) -> bool:
-    row = fetch_one(
-        """
-        SELECT 1 AS exists
-        FROM leave_entries
-        WHERE request_id = %s
-          AND kind = 'correction'
-          AND days > 0
-        LIMIT 1
-        """,
-        (request_id,),
-    )
-    return row is not None

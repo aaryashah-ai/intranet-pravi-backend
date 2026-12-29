@@ -140,10 +140,10 @@ def test_quarterly_credit_and_year_end_rollover_idempotency():
 
     # Give Bob 20 days at end of 2026 (28 credited - 8 adjustment)
     for q in ("2026-Q1", "2026-Q2", "2026-Q3", "2026-Q4"):
-        res = accrual_service.run_quarterly_credit(hr, period=q)
+        res = accrual_service.run_quarterly_credit(hr, period=q, today=date(2026, 12, 31))
         assert res.created_entries == 1
     # Re-running 2026-Q1 is idempotent (0 created, 1 skipped)
-    rerun = accrual_service.run_quarterly_credit(hr, period="2026-Q1")
+    rerun = accrual_service.run_quarterly_credit(hr, period="2026-Q1", today=date(2026, 12, 31))
     assert rerun.created_entries == 0
     assert rerun.skipped_entries == 1
 
@@ -151,13 +151,13 @@ def test_quarterly_credit_and_year_end_rollover_idempotency():
     assert ledger_service.get_balance_summary(emp_user)["available_balance"] == Decimal("20.00")
 
     # Rollover 2026 -> 2027: 20 carried becomes 14 + 7 Q1 = 21
-    expiry_res, q1_res = accrual_service.run_year_start_rollover(hr, closing_year=2026)
+    expiry_res, q1_res = accrual_service.run_year_start_rollover(hr, closing_year=2026, today=date(2027, 1, 1))
     assert expiry_res.created_entries == 1
     assert q1_res.created_entries == 1
     assert ledger_service.get_balance_summary(emp_user)["available_balance"] == Decimal("21.00")
 
     # Re-running rollover is completely idempotent
-    expiry_rerun, q1_rerun = accrual_service.run_year_start_rollover(hr, closing_year=2026)
+    expiry_rerun, q1_rerun = accrual_service.run_year_start_rollover(hr, closing_year=2026, today=date(2027, 1, 1))
     assert expiry_rerun.created_entries == 0
     assert q1_rerun.created_entries == 0
     assert ledger_service.get_balance_summary(emp_user)["available_balance"] == Decimal("21.00")
