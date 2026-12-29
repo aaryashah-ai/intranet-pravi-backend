@@ -1,3 +1,4 @@
 # Shell scripts run on Linux.
 *.sh text eol=lf
 Caddyfile text eol=lf
+deployment/server/frontend-version text eol=lf

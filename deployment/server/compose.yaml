@@ -84,6 +84,24 @@ services:
       DB_USER: ${JOBS_DB_USER}
       DB_PASSWORD: ${JOBS_DB_PASSWORD}
 
+  frontend:
+    image: ${FRONTEND_IMAGE}
+    init: true
+    restart: unless-stopped
+    environment:
+      # Only the public careers pages call the backend from here. It refuses requests without the real host
+      # name and HTTPS, so they go through the proxy, which has that name inside this network too.
+      BACKEND_URL: https://${DOMAIN}
+      NODE_OPTIONS: --max-old-space-size=256
+    # A leak here must not take memory from the database.
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/login"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+
   proxy:
     image: caddy:2-alpine
     restart: unless-stopped
@@ -95,8 +113,14 @@ services:
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
+    networks:
+      default:
+        aliases:
+          - ${DOMAIN}
     depends_on:
       backend:
+        condition: service_healthy
+      frontend:
         condition: service_healthy
 
 volumes:
