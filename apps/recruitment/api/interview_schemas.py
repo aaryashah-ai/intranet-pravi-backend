@@ -154,6 +154,7 @@ class InterviewOut(Schema):
     feedback_required: bool
     revision: int
     integration_status: Literal['pending','synced','failed']
+    sync_error: str | None
     panel_ids: list[UUID]
     feedback_complete: bool
     history: list[ChangeOut]

@@ -88,6 +88,19 @@ GOOGLE_ALLOWED_DOMAINS = tuple(
     if domain.strip()
 )
 
+# Interview calendar: a dedicated organizer account authorized with authorize_interview_calendar.
+GOOGLE_CALENDAR_CLIENT_ID = os.environ.get('GOOGLE_CALENDAR_CLIENT_ID', '').strip()
+GOOGLE_CALENDAR_CLIENT_SECRET = os.environ.get('GOOGLE_CALENDAR_CLIENT_SECRET', '').strip()
+GOOGLE_CALENDAR_REFRESH_TOKEN = os.environ.get('GOOGLE_CALENDAR_REFRESH_TOKEN', '').strip()
+GOOGLE_CALENDAR_ORGANIZER_EMAIL = os.environ.get('GOOGLE_CALENDAR_ORGANIZER_EMAIL', '').strip().lower()
+GOOGLE_CALENDAR_ID = os.environ.get('GOOGLE_CALENDAR_ID', '').strip() or 'primary'
+# Zoom Server-to-Server OAuth app and one licensed host. Only needed for Zoom interviews.
+ZOOM_ACCOUNT_ID = os.environ.get('ZOOM_ACCOUNT_ID', '').strip()
+ZOOM_CLIENT_ID = os.environ.get('ZOOM_CLIENT_ID', '').strip()
+ZOOM_CLIENT_SECRET = os.environ.get('ZOOM_CLIENT_SECRET', '').strip()
+ZOOM_HOST_EMAIL = os.environ.get('ZOOM_HOST_EMAIL', '').strip()
+ZOOM_MAX_CONCURRENT_MEETINGS = int(os.environ.get('ZOOM_MAX_CONCURRENT_MEETINGS', '1'))
+
 # Public recruitment intake remains disabled until bot protection and approved notice exist.
 TURNSTILE_SECRET_KEY = os.environ.get('TURNSTILE_SECRET_KEY', '').strip()
 TURNSTILE_ALLOWED_HOSTNAMES = tuple(host.strip().lower() for host in

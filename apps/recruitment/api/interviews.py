@@ -5,7 +5,7 @@ from apps.recruitment.api.interview_schemas import (
     Reason, SkipDecision, AccessDecision, ExtraQuestion, ExtraAnswer, HiringDecision,
     ConfigurationOut, InterviewOut, FeedbackOut, SkipOut, AccessOut, AccessRecord, Identifier, ConfidentialOut, HiringOut,
 )
-from apps.recruitment.services import interviews as service
+from apps.recruitment.services import interview_sync, interviews as service
 
 router = Router(tags=['interviews and feedback'])
 
@@ -53,6 +53,11 @@ def reschedule(request, interview_id: UUID, payload: Reschedule):
 @router.post('/interviews/{interview_id}/cancel/', response=InterviewOut)
 def cancel(request, interview_id: UUID, payload: Cancel):
     return service.update_time(request.auth,interview_id,payload,cancel=True)
+
+
+@router.post('/interviews/{interview_id}/retry-sync/', response=InterviewOut)
+def retry_sync(request, interview_id: UUID):
+    return interview_sync.retry(request.auth,interview_id)
 
 
 @router.get('/interviews/{interview_id}/feedback/', response=FeedbackOut)

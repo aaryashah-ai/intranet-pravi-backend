@@ -2,6 +2,7 @@
 from collections import defaultdict
 from datetime import timedelta
 from zoneinfo import ZoneInfo
+from django.conf import settings
 from django.utils import timezone
 from ninja.errors import HttpError
 from apps.common.authorization import has_permission, require_permission
@@ -10,7 +11,8 @@ from apps.common.services.actors import current_actor
 from apps.common.services.audit import record_event
 from apps.common.services.messaging import staff_alert
 from apps.people.services.common import found, write_transaction
-from apps.recruitment.queries import interviews as q, workflow
+from apps.recruitment.integrations import zoom
+from apps.recruitment.queries import interview_sync, interviews as q, workflow
 from apps.recruitment.services.commands import once
 from apps.recruitment.services.workflow import audit, transition
 
@@ -43,6 +45,13 @@ def valid_times(starts_at, ends_at):
         raise HttpError(400, 'Include a timezone offset in interview times')
     if starts_at <= timezone.now() or not starts_at < ends_at <= starts_at + timedelta(hours=12):
         raise HttpError(400, 'Choose a future interview lasting at most 12 hours')
+
+
+def zoom_capacity(provider, starts_at, ends_at, exclude=None):
+    # One licensed host can only run a limited number of meetings at the same time.
+    if (provider == 'zoom' and zoom.configured()
+            and interview_sync.zoom_overlaps(starts_at, ends_at, exclude) >= settings.ZOOM_MAX_CONCURRENT_MEETINGS):
+        raise HttpError(409, 'The company Zoom host is already booked at this time')
 
 
 def done(interview):
@@ -87,8 +96,6 @@ def edit_questions(actor, position, payload):
 
 def queue_change(interview, actor, action):
     key = f"interview:{interview['id']}:{interview['revision']}"
-    # Integration intent uses the stable interview ID and a monotonic revision.
-    # Phase 6 processes the latest desired state against the same provider event.
     recipients = {p['user_id']: p for p in q.panel(interview['id'])}
     scheduler = q.scheduler(interview['scheduled_by'])
     if scheduler:
@@ -96,8 +103,8 @@ def queue_change(interview, actor, action):
     for recipient in recipients.values():
         staff_alert(key=f"{key}:{recipient['user_id']}", recipient=recipient,application_id=interview['application_id'],
                     title=f'Interview {action}',actor_id=actor.id)
-    # Candidate delivery is deferred until Calendar/Meet/Zoom provisioning succeeds.
-    # A queued integration intent has no meeting URL and is never represented as sent.
+    # The saved row is also the calendar work item: sync_interviews applies its latest revision
+    # to the same provider event, and Google then emails the candidate and staff.
 
 
 @write_transaction
@@ -123,6 +130,7 @@ def schedule(actor, application_id, payload):
                 raise HttpError(409, 'Complete or excuse every previous round first')
         if q.conflict(payload.panel_ids,payload.starts_at,payload.ends_at):
             raise HttpError(409, 'An interviewer already has an overlapping interview')
+        zoom_capacity(panel[0]['meeting_provider'],payload.starts_at,payload.ends_at)
         required = any(p['role']!='super_admin' for p in panel)
         interview = q.insert(application_id,payload,config[payload.round-1],required,panel[0]['meeting_provider'],actor.id)
         q.change(interview,actor.id,'scheduled')
@@ -156,7 +164,10 @@ def update_time(actor, interview_id, payload, cancel=False):
     interview = scoped(actor,interview_id)
     def run():
         active(interview)
-        eligible_application(found(workflow.lock_application(interview['application_id']), 'Application'))
+        application = found(workflow.lock_application(interview['application_id']), 'Application')
+        # A held, rejected or withdrawn candidate's appointment must still be removable from calendars.
+        if not cancel:
+            eligible_application(application)
         if payload.expected_revision != interview['revision']:
             raise HttpError(409,'Interview changed; refresh before saving')
         if q.feedback(interview_id):
@@ -173,6 +184,7 @@ def update_time(actor, interview_id, payload, cancel=False):
                 raise HttpError(409,'Interview overlaps an earlier round')
             if q.conflict([p['id'] for p in q.panel(interview_id)],payload.starts_at,payload.ends_at,interview_id):
                 raise HttpError(409,'An interviewer already has an overlapping interview')
+            zoom_capacity(interview['provider'],payload.starts_at,payload.ends_at,interview_id)
             q.reschedule(interview_id,payload)
         new = q.get(interview_id)
         action = 'cancelled' if cancel else 'rescheduled'

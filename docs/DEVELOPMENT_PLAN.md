@@ -72,10 +72,14 @@ modules, including real PostgreSQL races for booking, rescheduling and feedback 
 The regression suite also checks adjacent booking precision, permission changes, private
 feedback access, retries, transaction rollback, reminder suppression and immutable answers.
 Django checks, migration checks, OpenAPI response privacy and whitespace checks passed.
-Frontend is unchanged. Calendar/Meet/Zoom creation and external email/Slack delivery remain
-Phase 6. Passing local tests does not replace staging acceptance.
+Frontend is unchanged. External email/Slack delivery remains Phase 6. Passing local tests
+does not replace staging acceptance.
 
-Only Phase 6 remains in this backend delivery plan. Wait for user approval before starting it.
+Phase 6, interview calendar part, is implemented and tested against fake providers only:
+Google Calendar events, Meet and Zoom links (migration 0008, `INTERVIEW_CALENDAR.md`).
+Company credentials and the live acceptance test are still required.
+
+Only the rest of Phase 6 remains in this backend delivery plan. Wait for user approval before starting it.
 
 2. Shared people and organization APIs (implemented and locally verified): employee records needed by reviewers/interviewers
    and leave, departments and teams (A2, A6, A8). Reject hierarchy loops; enforce matching

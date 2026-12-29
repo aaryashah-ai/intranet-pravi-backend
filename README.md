@@ -83,7 +83,8 @@ configured. Private resume bytes are transactional PostgreSQL data and have no m
 Phase 5 adds interview scheduling/history, saved round forms, confidential feedback,
 super admin skip approvals, separate additional answers and daily reminder queues.
 Apply migration 0006 and see `docs/INTERVIEWS_AND_FEEDBACK_API.md`. Calendar/Meet/Zoom
-and external message delivery remain Phase 6 integration work.
+booking needs migration 0008, company credentials and `python manage.py sync_interviews` every
+minute; see `docs/INTERVIEW_CALENDAR.md`. External message delivery remains Phase 6 work.
 
 Phase 4 adds reviewer configuration/assignment, owned review decisions, job-move history,
 HR-only screening writes, pay-protected call reads, CSV/XLSX imports, rejection templates,

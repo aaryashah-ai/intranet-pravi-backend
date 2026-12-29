@@ -106,11 +106,12 @@ def history(interview_id):
 
 def reschedule(interview_id, payload):
     execute("""UPDATE interviews SET starts_at=%s,ends_at=%s,reschedule_reason=%s,revision=revision+1,
-        integration_status='pending' WHERE id=%s""", (payload.starts_at,payload.ends_at,payload.reason,interview_id))
+        integration_status='pending',sync_attempts=0,sync_error=NULL,next_sync_at=now() WHERE id=%s""", (payload.starts_at,payload.ends_at,payload.reason,interview_id))
 
 
 def cancel(interview_id):
-    execute("UPDATE interviews SET status='cancelled',revision=revision+1,integration_status='pending' WHERE id=%s", (interview_id,))
+    execute("""UPDATE interviews SET status='cancelled',revision=revision+1,integration_status='pending',
+        sync_attempts=0,sync_error=NULL,next_sync_at=now() WHERE id=%s""", (interview_id,))
 
 
 def conflict(panel_ids, starts_at, ends_at, exclude=None):

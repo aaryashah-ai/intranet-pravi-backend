@@ -65,13 +65,13 @@ event identifiers. All mutations use the shared people/account lock and a transa
 
 ### Integration boundary
 
-`integration_status=pending` and a null `meeting_link` mean the local booking is saved;
-they do not mean a provider meeting or calendar invitation exists. Phase 6 provisions
-Calendar/Meet/Zoom, updates the same event for each revision, and sends candidate invites
-after provisioning succeeds. Scheduled records and their revision are durable integration
-intent. Workers must reconcile the latest state, including cancellations, and serialize
-provider changes per interview. Staff alerts are queued transactionally. Actual delivery,
-provider retries and external acceptance are not implemented in Phase 5.
+`integration_status=pending` means the local booking is saved but its latest change has not
+reached the calendar yet; a null `meeting_link` means there is no link to show. After a move,
+the existing link stays visible while pending. `synced` means the Google event, invitations
+and any Meet/Zoom link match the current `revision`. `failed` means HR must act: `sync_error`
+holds a fixed code, and `POST /interviews/{id}/retry-sync/` (`interviews.schedule`, no body)
+queues it again. Cancelling is allowed at any application stage so that an existing invitation
+can be withdrawn. See [setup and operation](INTERVIEW_CALENDAR.md).
 
 ## Feedback and confidentiality
 

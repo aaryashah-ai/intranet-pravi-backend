@@ -24,7 +24,7 @@ def test_concurrent_bookings_feedback_and_rescheduling():
             cursor.execute(sql.SQL('CREATE SCHEMA {}').format(sql.Identifier(schema)))
             try:
                 cursor.execute(sql.SQL('SET search_path TO {},public').format(sql.Identifier(schema)))
-                for name in ('0001_initial','0002_departments_and_audit','0003_google_auth','0004_recruitment_intake','0005_review_and_screening','0006_interviews'):
+                for name in ('0001_initial','0002_departments_and_audit','0003_google_auth','0004_recruitment_intake','0005_review_and_screening','0006_interviews','0008_interview_sync'):
                     cursor.execute((scripts/(name+'.sql')).read_text(encoding='utf-8'))
                 cursor.execute("INSERT INTO users(email,name,role) VALUES ('interviewer@example.test','Synthetic','hr') RETURNING id")
                 user_id=cursor.fetchone()[0]
