@@ -48,6 +48,16 @@ class AssignmentBatch(Input):
     helper_application_ids: list[UUID] = Field(default_factory=list, max_length=500)
 
 
+class ReviewShare(Input):
+    reviewer_id: UUID
+    application_ids: list[UUID] = Field(max_length=500)
+
+
+class SelectedAssignment(Input):
+    request_id: UUID
+    shares: list[ReviewShare] = Field(min_length=1, max_length=50)
+
+
 class AssignmentResult(Schema):
     batch_id: UUID
     assigned: int

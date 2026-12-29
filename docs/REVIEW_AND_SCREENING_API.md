@@ -17,6 +17,7 @@ The OpenAPI schema describes exact fields and response types.
 | `GET /review-jobs/` | `reviews.do`; paginated open-job options without internal candidate counts |
 | `GET /reviews/pool/?job_id={id}` | `reviews.assign`; complete applied/in-review assignment snapshot, IDs and assignment metadata only |
 | `POST /reviews/assign/` | `reviews.assign`; atomically split the complete current job pool between configured main/helper |
+| `POST /reviews/assign-selected/` | `reviews.assign`; give up to 500 chosen applications to chosen reviewers: `request_id` and `shares`, each with `reviewer_id` and `application_ids`. 409 if one has moved past review |
 | `GET /reviews/mine/` | `reviews.do`; own queue, `status=pending` by default; supports pagination |
 | `POST /reviews/{id}/decision/` | `reviews.do` and own pending review; shortlist, decline or move job |
 | `POST /applications/{id}/stage/` | `candidates.manage`; hold, reject, withdraw or send back to applied through allowed transitions |

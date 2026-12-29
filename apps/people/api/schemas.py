@@ -9,6 +9,7 @@ Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max
 Email = Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=254)]
 ShortText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)]
 LongText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)]
+BloodGroup = Literal["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]
 Role = Literal["employee", "hr", "admin", "super_admin"]
 Provider = Literal["google_meet", "zoom", "in_person"]
 T = TypeVar("T")
@@ -57,6 +58,7 @@ class EmployeeFields(Input):
     address: LongText | None = None
     emergency_contact_name: ShortText | None = None
     emergency_contact_phone: ShortText | None = None
+    blood_group: BloodGroup | None = None
 
 
 class UserCreate(Input):
@@ -153,6 +155,7 @@ class EmployeeOut(WorkEmployee):
     address: str | None
     emergency_contact_name: str | None
     emergency_contact_phone: str | None
+    blood_group: BloodGroup | None
 
 
 class EmployeeCreate(EmployeeFields):
@@ -172,6 +175,29 @@ class EmployeePatch(Input):
     address: LongText | None = None
     emergency_contact_name: ShortText | None = None
     emergency_contact_phone: ShortText | None = None
+    blood_group: BloodGroup | None = None
+
+
+class OwnRecordPatch(Input):
+    phone: ShortText | None = None
+    personal_email: Email | None = None
+    date_of_birth: date | None = None
+    address: LongText | None = None
+    emergency_contact_name: ShortText | None = None
+    emergency_contact_phone: ShortText | None = None
+    blood_group: BloodGroup | None = None
+
+
+class ColleagueOut(Schema):
+    id: UUID
+    user_id: UUID
+    name: str
+    job_title: str
+    team_id: UUID | None
+    team_name: str | None
+    department_name: str | None
+    manager_id: UUID | None
+    group: Literal["hr", "admin", "manager", "employee"]
 
 
 class MeetingPreference(Input):
@@ -182,13 +208,16 @@ MemberLeaveView = Literal["none", "today", "dates", "details"]
 ManagerLeaveScope = Literal["reports", "team", "team_and_below"]
 
 
-class TeamSettingsPatch(Input):
-    """For a team, null returns to the company value. Company values cannot be null."""
-    member_leave_view: MemberLeaveView | None = None
-    manager_leave_scope: ManagerLeaveScope | None = None
+class LeaveNumbersPatch(Input):
     leave_days_per_quarter: Annotated[int, Field(strict=True, ge=0, le=30)] | None = None
     leave_carry_limit: Annotated[int, Field(strict=True, ge=0, le=120)] | None = None
     escalate_after_days: Annotated[int, Field(strict=True, ge=1, le=30)] | None = None
+
+
+class TeamSettingsPatch(LeaveNumbersPatch):
+    """For a team, null returns to the company value. Company values cannot be null."""
+    member_leave_view: MemberLeaveView | None = None
+    manager_leave_scope: ManagerLeaveScope | None = None
 
 
 class CompanySettingsOut(Schema):

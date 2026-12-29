@@ -10,6 +10,7 @@ from pydantic import Field
 from apps.common.db.rls import with_rls
 from apps.hrms.api.schemas import (
     AccrualBatchOut,
+    BirthdayCreditIn,
     Day,
     EscalationResultOut,
     HolidayIn,
@@ -47,6 +48,8 @@ from apps.hrms.services import ledger as ledger_service
 from apps.hrms.services import notifications as notification_service
 from apps.hrms.services import requests as request_service
 from apps.hrms.services.leave_rules import today_ist
+from apps.people.api.schemas import LeaveNumbersPatch
+from apps.people.services import team_settings
 
 Offset = Annotated[int, Field(ge=0, le=100_000)]
 
@@ -57,6 +60,12 @@ router.add_decorator(with_rls)
 @router.get("/leave/settings", response=LeaveSettingsOut)
 def get_leave_settings(request):
     return settings_queries.get_leave_settings()
+
+
+@router.patch("/leave/settings", response=LeaveSettingsOut)
+def update_leave_settings(request, payload: LeaveNumbersPatch):
+    """The company's leave numbers. The same values as in /people/team-settings/."""
+    return team_settings.patch_company(request.auth, payload.model_dump(exclude_unset=True))
 
 
 @router.get("/leave/dashboard", response=LeaveDashboardOut)
@@ -88,7 +97,7 @@ def get_leave_balance(request, employee_id: UUID | None = None):
 @router.post("/leave/calculate-days", response=WorkingDayPreviewOut)
 def calculate_leave_days(request, payload: WorkingDayPreviewIn):
     return calendar_service.preview_working_days(
-        from_day=payload.from_day, to_day=payload.to_day
+        request.auth, from_day=payload.from_day, to_day=payload.to_day
     )
 
 
@@ -123,7 +132,6 @@ def submit_leave_request(request, payload: LeaveRequestCreateIn):
         to_day=payload.to_day,
         reason=payload.reason,
         cc_employee_ids=payload.cc_employee_ids,
-        leave_type=payload.leave_type,
     )
     return Status(201, created)
 
@@ -137,6 +145,12 @@ def get_leave_request_detail(request, request_id: UUID):
 def cancel_leave_request(request, request_id: UUID, payload: LeaveCancelIn | None = None):
     note = payload.note if payload is not None else None
     return request_service.cancel_leave_request(request.auth, request_id=request_id, note=note)
+
+
+@router.post("/leave/birthdays", response={201: LeaveRequestSummaryOut})
+def credit_birthday_leave(request, payload: BirthdayCreditIn):
+    return Status(201, request_service.credit_birthday_leave(
+        request.auth, employee_id=payload.employee_id, year=payload.year))
 
 
 @router.get("/leave/approvals", response=list[LeaveRequestSummaryOut])

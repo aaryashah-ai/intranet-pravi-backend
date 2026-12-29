@@ -54,12 +54,12 @@ def rule(org, team=None, **values):
                     (org['teams'][team], value, org['users']['hr'].id))
 
 
-def leave(org, person='ana', start=0, end=0, status='approved', leave_type='leave'):
+def leave(org, person='ana', start=0, end=0, status='approved'):
     first, last = (org['today'] + timedelta(days=n) for n in (start, end))
     decided = (org['users']['hr'].id, datetime.now(UTC)) if status == 'approved' else (None, None)
-    return fetch_one("""INSERT INTO leave_requests (employee_id,leave_type,from_day,to_day,days,reason,status,approver_id,
-        decided_by,decided_at) VALUES (%s,%s,%s,%s,1,'Private medical reason',%s,%s,%s,%s) RETURNING id""",
-        (org['ids'][person], leave_type, first, last, status, org['ids']['hr'], *decided))['id']
+    return fetch_one("""INSERT INTO leave_requests (employee_id,from_day,to_day,days,reason,status,approver_id,
+        decided_by,decided_at) VALUES (%s,%s,%s,1,'Private medical reason',%s,%s,%s,%s) RETURNING id""",
+        (org['ids'][person], first, last, status, org['ids']['hr'], *decided))['id']
 
 
 def seen(org, viewer, start=-30, end=60, **options):
@@ -85,8 +85,8 @@ def test_manager_rule_decides_which_managers_see_a_person(org, scope, managers, 
 @pytest.mark.parametrize('view', ['none', 'today', 'dates', 'details'])
 @pytest.mark.parametrize('team', [None, 'team'])
 def test_teammates_see_exactly_what_the_rule_allows(org, view, team):
-    current = leave(org, start=-2, end=3, leave_type='leave')
-    birthday = leave(org, start=5, end=5, leave_type='birthday')
+    current = leave(org, start=-2, end=3)
+    later = leave(org, start=5, end=5)
     pending = leave(org, start=10, end=11, status='pending')
     leave(org, start=-20, end=-15)
     if team:
@@ -94,11 +94,13 @@ def test_teammates_see_exactly_what_the_rule_allows(org, view, team):
     rule(org, team, member_leave_view=view)
     rows = seen(org, 'ben')
     assert {row['id'] for row in rows} == {
-        'none': set(), 'today': {current}, 'dates': {current, birthday}, 'details': {current, birthday, pending}}[view]
+        'none': set(), 'today': {current}, 'dates': {current, later}, 'details': {current, later, pending}}[view]
     for row in rows:
         assert row['access'] == 'teammate' and not HIDDEN & set(row)
         assert (row['leave_type'] is None) == (view != 'details')
-        assert ({row['from_day'], row['to_day'], row['days']} == {None}) == (view == 'today')
+        assert (row['days'] is None) == (view == 'today')
+        if view == 'today':
+            assert row['from_day'] == row['to_day'] == org['today']
     assert len(seen(org, 'ana')) == len(seen(org, 'boss')) == len(seen(org, 'hr')) == 4
     for stranger in ('child', 'outsider', 'alone', 'head'):
         assert seen(org, stranger) == []
@@ -148,7 +150,7 @@ def test_calendar_api_hides_reasons_and_values(org):
     assert 'Private' not in response.content.decode() and not HIDDEN & set(row)
     rule(org, member_leave_view='today')
     row, = browser(org['users']['ben']).get(url).json()['leaves']
-    assert (row['from_day'], row['to_day'], row['days']) == (None, None, None)
+    assert (row['from_day'], row['to_day'], row['days']) == (str(org['today']), str(org['today']), None)
     assert browser(org['users']['hr']).get(url + f"&team_id={org['teams']['other']}").json()['leaves'] == []
 
 

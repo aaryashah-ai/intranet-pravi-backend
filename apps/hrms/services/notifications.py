@@ -22,30 +22,23 @@ def _date_span_label(ctx: dict) -> str:
 
 
 def _requested(ctx: dict) -> str:
-    """Describe the leave to the applicant and the people who decide it."""
     return "birthday leave" if ctx["leave_type"] == BIRTHDAY_LEAVE else f"{ctx['days']} working day(s) of leave"
-
-
-def _shared_copies(ctx: dict) -> list[str]:
-    """Birthday leave reveals a birth month, so copied people get their own email without the type."""
-    return [] if ctx["leave_type"] == BIRTHDAY_LEAVE else [row["email"] for row in ctx["cc_recipients"]]
 
 
 def _notify_copied(ctx: dict, *, created_by: UUID, event: str, exclude: UUID, title: str, subject: str, body: str,
                    metadata: dict) -> None:
+    """Portal and Slack only: copied people are already on the main email."""
     link = f"/leave/requests/{ctx['id']}"
-    channels = ("email", "slack") if ctx["leave_type"] == BIRTHDAY_LEAVE else ("slack",)
     for person in ctx["cc_recipients"]:
         if person["user_id"] == exclude:
             continue
         notification_queries.insert_notification(
             user_id=person["user_id"], kind=f"leave.{event}_cc", title=title, link=link)
-        for channel in channels:
-            notification_queries.insert_outbox_if_absent(
-                dedupe_key=f"leave:{ctx['id']}:{event}:{channel}:{person['user_id']}",
-                created_by=created_by, channel=channel, to_email=person["email"], cc_emails=[],
-                subject=subject, body=body, data={**metadata, "link": link, "role": "cc"},
-            )
+        notification_queries.insert_outbox_if_absent(
+            dedupe_key=f"leave:{ctx['id']}:{event}:slack:{person['user_id']}",
+            created_by=created_by, channel="slack", to_email=person["email"], cc_emails=[],
+            subject=subject, body=body, data={**metadata, "link": link, "role": "cc"},
+        )
 
 
 def _enqueue_portal_and_channels(
@@ -103,7 +96,7 @@ def notify_leave_submitted(*, actor_user_id: UUID, request_id: UUID) -> None:
         created_by=actor_user_id,
         recipient_user_id=ctx["approver_user_id"],
         recipient_email=ctx["approver_email"],
-        cc_emails=_shared_copies(ctx),
+        cc_emails=[row["email"] for row in ctx["cc_recipients"]],
         title=f"{ctx['applicant_name']} requested {_requested(ctx)} ({span})",
         link=f"/leave/approvals/{request_id}",
         subject=f"Leave approval needed: {ctx['applicant_name']} ({span})",
@@ -117,6 +110,26 @@ def notify_leave_submitted(*, actor_user_id: UUID, request_id: UUID) -> None:
         subject=f"CC: Leave request from {ctx['applicant_name']}",
         body=f"{ctx['applicant_name']} requested {days} working day(s) of leave for {span}.",
         metadata=metadata,
+    )
+
+
+def notify_birthday_credited(*, actor_user_id: UUID, request_id: UUID) -> None:
+    ctx = notification_queries.get_request_notification_context(request_id)
+    if ctx is None:
+        return
+    day = _date_span_label(ctx)
+    _enqueue_portal_and_channels(
+        request_id=request_id,
+        event="credited",
+        created_by=actor_user_id,
+        recipient_user_id=ctx["applicant_user_id"],
+        recipient_email=ctx["applicant_email"],
+        cc_emails=[],
+        title=f"Birthday leave credited for {day}",
+        link=f"/leave/requests/{request_id}",
+        subject=f"Birthday leave credited: {day}",
+        body=f"You have your birthday off on {day}. It does not use your leave balance.",
+        metadata={"request_id": str(request_id), "event": "credited"},
     )
 
 
@@ -163,7 +176,7 @@ def notify_leave_decision(*, actor_user_id: UUID, request_id: UUID, decision: st
         created_by=actor_user_id,
         recipient_user_id=ctx["applicant_user_id"],
         recipient_email=ctx["applicant_email"],
-        cc_emails=_shared_copies(ctx),
+        cc_emails=[row["email"] for row in ctx["cc_recipients"]],
         title=f"Your leave request ({span}) was {decision}",
         link=f"/leave/requests/{request_id}",
         subject=f"Leave request {decision}: {span}",

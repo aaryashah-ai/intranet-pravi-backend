@@ -7,7 +7,8 @@
 
 ## 0. Confirmed by PRD v2 (No Longer Ambiguous)
 - **Two leave types**, `leave` and `birthday`. This replaces the PRD's single category, decided on 29 December 2026.
-  Birthday leave is one working day a year in the birthday month, with normal approval and no effect on the balance.
+  Employees cannot request birthday leave. Someone with `leave.manage` credits it for the exact birthday, with no effect
+  on the balance. See [LEAVE_API.md](LEAVE_API.md#birthday-leave).
 - **Visibility:** teammates see each other's approved dates and managers see their team and direct reports. A super
   admin can change this for the company or a team. See [LEAVE_API.md](LEAVE_API.md#who-sees-whose-leave).
 - **Entitlement & carry-forward (H3, A4):** 28 days/year, 7 days/quarter, Jan 1 start, up to 14 days carry over, excess expires; configurable by Super Admin in `settings`, or per team in `team_settings`.

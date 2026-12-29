@@ -36,3 +36,11 @@ def list_visible_people(*, today: date, team_id: UUID | None = None) -> list[dic
         """,
         (today, today, team_id, team_id),
     )
+
+
+def list_birthdays(*, from_day: date, to_day: date) -> list[dict]:
+    """Credited birthdays, which all staff may see. Needs rls_context."""
+    return fetch_all(
+        "SELECT employee_id, employee_name, day FROM app_birthdays(%s, %s) ORDER BY day, employee_name, employee_id",
+        (from_day, to_day),
+    )

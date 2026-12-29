@@ -96,7 +96,7 @@ def test_main_page_opens_the_choice_of_demo_people_and_allows_switching(client, 
     call_command('bootstrap_super_admin', email='owner@example.test', name='Owner', stdout=StringIO())
     call_command('seed_demo', stdout=StringIO())
     roles = [row['role'] for row in fetch_all("SELECT role FROM users WHERE email LIKE 'demo.%%'", ())]
-    assert (roles.count('admin'), roles.count('hr'), roles.count('employee'), len(roles)) == (2, 1, 10, 13)
+    assert (roles.count('admin'), roles.count('hr'), roles.count('employee'), len(roles)) == (2, 1, 7, 10)
     stages = {row['stage'] for row in fetch_all('SELECT stage FROM applications')}
     assert stages == {'applied', 'in_review', 'shortlisted', 'screened', 'interviewing', 'rejected'}
     assert {row['status'] for row in fetch_all('SELECT status FROM leave_requests')} == {
@@ -107,13 +107,22 @@ def test_main_page_opens_the_choice_of_demo_people_and_allows_switching(client, 
     assert 'owner@example.test' not in page.content.decode()
     client.post(URL, {'email': 'demo.hr1@example.test', 'code': CODE})
     assert client.get('/api/v1/me/').json()['role'] == 'hr'
-    client.post(URL, {'email': 'demo.employee4@example.test'})
+    client.post(URL, {'email': 'demo.employee1@example.test'})
     assert client.get('/api/v1/me/').json()['name'] == 'Ananya Das'
     assert client.get('/api/v1/hrms/leave/balance').status_code == 200
 
     again = StringIO()
     call_command('seed_demo', stdout=again)
     assert 'already there' in again.getvalue()
+
+
+def test_demo_super_admin_is_listed_and_leads_the_company(client, account, settings):
+    call_command('bootstrap_super_admin', email='demo.owner@example.test', name='Aditi Sharma', stdout=StringIO())
+    call_command('seed_demo', stdout=StringIO())
+    reports = fetch_all("""SELECT u.name FROM employees e JOIN users u ON u.id = e.user_id
+        JOIN employees m ON m.id = e.manager_id JOIN users b ON b.id = m.user_id WHERE b.name = 'Aditi Sharma'""", ())
+    assert {row['name'] for row in reports} == {'Rohan Mehta', 'Neha Kapoor'}
+    assert 'demo.owner@example.test' in client.get('/', follow=True).content.decode()
 
 
 def test_demo_data_is_refused_outside_staging(settings):

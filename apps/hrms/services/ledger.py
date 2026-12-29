@@ -18,7 +18,7 @@ from apps.hrms.queries import settings as settings_queries
 from apps.hrms.services.leave_rules import (
     ALLOWED_LEDGER_KINDS,
     LEAVE_MANAGE_PERMISSION,
-    birthday_month_is_open,
+    birthday_in,
     quantize_days,
     summarize_ledger,
     today_ist,
@@ -65,18 +65,16 @@ def _get_employee_summary_row(employee_id: UUID) -> dict | None:
     )
 
 
-def get_birthday_leave(employee_id: UUID, *, today: date | None = None) -> dict:
-    """This year's birthday leave. The month is shown, never the date of birth."""
-    today = today or today_ist()
-    birthday = people_queries.get_record(employee_id)["date_of_birth"]
-    if birthday is None:
-        return {"available": False, "status": "no_date_of_birth", "month": None}
-    request = request_queries.get_birthday_request(employee_id, today.year)
-    return {
-        "available": request is None and birthday_month_is_open(birthday.month, today),
-        "status": request["status"] if request else "not_used",
-        "month": birthday.month,
-    }
+def get_birthday_leave(employee_id: UUID) -> dict:
+    """This year's birthday leave, for the employee and leave managers. The year of birth is never shown."""
+    date_of_birth = people_queries.get_record(employee_id)["date_of_birth"]
+    if date_of_birth is None:
+        return {"status": "no_date_of_birth", "day": None}
+    year = today_ist().year
+    credited = request_queries.list_credited_birthdays(employee_id, date(year, 1, 1), date(year, 12, 31))
+    if credited:
+        return {"status": "credited", "day": credited[0]}
+    return {"status": "not_credited", "day": birthday_in(year, date_of_birth)}
 
 
 def get_balance_summary(actor: AuthenticatedUser, *, employee_id: UUID | None = None) -> dict:

@@ -5,7 +5,7 @@ from apps.people.api.schemas import Page
 from apps.recruitment.api.workflow_schemas import (
     AssignmentBatch, AssignmentPool, AssignmentResult, ReviewDecision, ReviewOut,
     ReviewSettingsOut, ReviewSettingsPatch, ReviewStatus, StageChange, StageResult,
-    HistoryOut, ReviewJob,
+    HistoryOut, ReviewJob, SelectedAssignment,
 )
 from apps.recruitment.queries import workflow as queries
 from apps.recruitment.services import workflow
@@ -38,6 +38,11 @@ def assignment_pool(request, job_id: UUID):
 @router.post('/reviews/assign/', response=AssignmentResult)
 def assign_reviews(request, payload: AssignmentBatch):
     return workflow.assign_batch(request.auth, payload)
+
+
+@router.post('/reviews/assign-selected/', response=AssignmentResult)
+def assign_selected_reviews(request, payload: SelectedAssignment):
+    return workflow.assign_selected(request.auth, payload)
 
 
 @router.get('/reviews/mine/', response=Page[ReviewOut])

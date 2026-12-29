@@ -87,7 +87,7 @@ def list_ledger_entries(
 def list_all_ledger_entries_for_summary(employee_id: UUID) -> list[dict]:
     return fetch_all(
         """
-        SELECT kind, days
+        SELECT kind, days, reversal_of IS NOT NULL AS is_refund
         FROM leave_entries
         WHERE employee_id = %s
         ORDER BY created_at ASC, id ASC

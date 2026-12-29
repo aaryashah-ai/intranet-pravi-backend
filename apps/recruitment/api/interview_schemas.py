@@ -59,6 +59,8 @@ class Schedule(TimedCommand):
 
 
 class Reschedule(TimedCommand):
+    # Left out, the same people interview.
+    panel_ids: list[UUID] | None = Field(None, min_length=1, max_length=2)
     reason: Text
     expected_revision: int = Field(ge=1)
 

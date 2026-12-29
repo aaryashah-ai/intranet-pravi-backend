@@ -24,9 +24,19 @@ class LeaveSettingsOut(Schema):
 
 
 class BirthdayLeaveOut(Schema):
-    available: bool
-    status: Literal["not_used", "pending", "approved", "no_date_of_birth"]
-    month: int | None
+    status: Literal["credited", "not_credited", "no_date_of_birth"]
+    day: date | None  # This year's birthday. Never the year of birth.
+
+
+class BirthdayCreditIn(Schema):
+    employee_id: UUID
+    year: Year | None = None  # This year unless given.
+
+
+class BirthdayOut(Schema):
+    employee_id: UUID
+    employee_name: str
+    day: date
 
 
 class LeaveBalanceOut(Schema):
@@ -92,10 +102,10 @@ class AuditEventOut(Schema):
 
 
 class LeaveRequestCreateIn(Schema):
-    leave_type: LeaveType = "leave"
+    leave_type: Literal["leave"] = "leave"  # Birthday leave is credited, never requested.
     from_day: Day
     to_day: Day
-    reason: Text = ""  # Required for normal leave; the service checks it.
+    reason: Text
     cc_employee_ids: Annotated[list[UUID], Field(max_length=10)] = []
 
 
@@ -123,7 +133,7 @@ class LeaveRequestDetailOut(Schema):
     employee_name: str
     employee_job_title: str
     employee_team_id: UUID | None = None
-    leave_type: LeaveType | None  # Hidden from people who are only copied.
+    leave_type: LeaveType
     from_day: date
     to_day: date
     days: Decimal
@@ -185,9 +195,10 @@ class CalendarLeaveItemOut(Schema):
     team_id: UUID | None = None
     # Null when the viewer's team rule hides the value.
     leave_type: LeaveType | None
-    from_day: date | None
-    to_day: date | None
     days: Decimal | None
+    # Both are today when the viewer may only know who is away today. `days` is then null.
+    from_day: date
+    to_day: date
     status: str
     access: LeaveAccess
 
@@ -213,6 +224,7 @@ class LeaveCalendarOut(Schema):
     from_day: date
     to_day: date
     holidays: list[HolidayOut]
+    birthdays: list[BirthdayOut]
     leaves: list[CalendarLeaveItemOut]
 
 

@@ -14,6 +14,7 @@ def has_overlapping_request(employee_id: UUID, from_day: date, to_day: date) -> 
         SELECT 1 AS exists
         FROM leave_requests
         WHERE employee_id = %s
+          AND leave_type = 'leave'
           AND status IN ('pending', 'approved')
           AND from_day <= %s
           AND to_day >= %s
@@ -24,25 +25,40 @@ def has_overlapping_request(employee_id: UUID, from_day: date, to_day: date) -> 
     return row is not None
 
 
-def get_birthday_request(employee_id: UUID, year: int) -> dict | None:
-    """Return the pending or approved birthday leave of one calendar year. The database allows one."""
-    return fetch_one(
+def list_credited_birthdays(employee_id: UUID, from_day: date, to_day: date) -> list[date]:
+    rows = fetch_all(
         """
-        SELECT id, status
+        SELECT from_day
         FROM leave_requests
         WHERE employee_id = %s
           AND leave_type = 'birthday'
-          AND status IN ('pending', 'approved')
-          AND extract(year FROM from_day) = %s
+          AND status = 'approved'
+          AND from_day BETWEEN %s AND %s
         """,
-        (employee_id, year),
+        (employee_id, from_day, to_day),
+    )
+    return [row["from_day"] for row in rows]
+
+
+def insert_birthday_leave(*, employee_id: UUID, day: date, approver_id: UUID, credited_by: UUID) -> dict:
+    return fetch_one(
+        """
+        INSERT INTO leave_requests (
+            employee_id, leave_type, from_day, to_day, days, reason, status, approver_id, decided_by, decided_at
+        )
+        VALUES (%s, 'birthday', %s, %s, 1, 'Birthday leave', 'approved', %s, %s, now())
+        RETURNING
+            id, employee_id, leave_type, from_day, to_day, days, reason, status,
+            approver_id, escalated_at, decided_by, decision_note,
+            requested_at, decided_at
+        """,
+        (employee_id, day, day, approver_id, credited_by),
     )
 
 
 def insert_leave_request(
     *,
     employee_id: UUID,
-    leave_type: str,
     from_day: date,
     to_day: date,
     days: Decimal,
@@ -53,15 +69,15 @@ def insert_leave_request(
     row = fetch_one(
         """
         INSERT INTO leave_requests (
-            employee_id, leave_type, from_day, to_day, days, reason, status, approver_id, escalated_at
+            employee_id, from_day, to_day, days, reason, status, approver_id, escalated_at
         )
-        VALUES (%s, %s, %s, %s, %s, %s, 'pending', %s, %s)
+        VALUES (%s, %s, %s, %s, %s, 'pending', %s, %s)
         RETURNING
             id, employee_id, leave_type, from_day, to_day, days, reason, status,
             approver_id, escalated_at, decided_by, decision_note,
             requested_at, decided_at
         """,
-        (employee_id, leave_type, from_day, to_day, days, reason, approver_id, escalated_at),
+        (employee_id, from_day, to_day, days, reason, approver_id, escalated_at),
     )
     if row is None:
         raise RuntimeError("Failed to insert leave request")
@@ -187,6 +203,7 @@ def list_leave_requests(
     limit: int = 50,
     offset: int = 0,
 ) -> list[dict]:
+    """Requests, newest first. Credited birthdays are left out unless leave_type asks for them."""
     clauses: list[str] = []
     params: list[object] = []
 
@@ -199,6 +216,9 @@ def list_leave_requests(
     if leave_type is not None:
         clauses.append("lr.leave_type = %s")
         params.append(leave_type)
+    else:
+        # A credited birthday is not a request. The calendar and the balance show it.
+        clauses.append("lr.leave_type <> 'birthday'")
     if from_day is not None:
         clauses.append("lr.to_day >= %s")
         params.append(from_day)
@@ -262,7 +282,8 @@ def list_approval_queue(
     if not scope_clauses:
         return []
 
-    clauses = [f"({' OR '.join(scope_clauses)})"]
+    # Credited birthdays never waited for a decision.
+    clauses = [f"({' OR '.join(scope_clauses)})", "lr.leave_type = 'leave'"]
     if exclude_employee_id is not None:
         clauses.append("lr.employee_id <> %s")
         params.append(exclude_employee_id)

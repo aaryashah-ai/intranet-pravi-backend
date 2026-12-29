@@ -13,8 +13,8 @@ from apps.people.services import team_settings as team_settings_services
 from apps.people.services import users as user_services
 from apps.people.services.common import found, today
 from .schemas import (
-    CompanySettingsOut, DepartmentCreate, DepartmentOut, DepartmentPatch, EmployeeCreate, EmployeeOut,
-    EmployeePatch, MeetingPreference, Page, PermissionChanges, PermissionOut,
+    ColleagueOut, CompanySettingsOut, DepartmentCreate, DepartmentOut, DepartmentPatch, EmployeeCreate, EmployeeOut,
+    EmployeePatch, MeetingPreference, OwnRecordPatch, Page, PermissionChanges, PermissionOut,
     TeamCreate, TeamListOut, TeamOut, TeamPatch, TeamSettingsOut, TeamSettingsPatch, UserCreate, UserDetail, UserPatch,
     UserSummary, WorkEmployee,
 )
@@ -140,6 +140,11 @@ def directory(request, permission: Literal["reviews.do", "interviews.take"] | No
     return employee_services.directory(request.auth, permission=permission, limit=limit, offset=offset)
 
 
+@router.get("/colleagues/", response=list[ColleagueOut])
+def colleagues(request):
+    return employees.colleagues(today())
+
+
 @router.get("/direct-reports/", response=list[WorkEmployee])
 def direct_reports(request):
     return employees.direct_reports(request.auth.id, today())
@@ -157,9 +162,14 @@ def own_profile(request):
     return employee_services.profile(request.auth, own=True)
 
 
+@router.patch("/employees/me/", response=EmployeeOut)
+def update_own_profile(request, payload: OwnRecordPatch):
+    return employee_services.patch_own_record(request.auth, payload.model_dump(exclude_unset=True))
+
+
 @router.patch("/employees/me/meeting-preference/", response=EmployeeOut)
 def own_meeting_preference(request, payload: MeetingPreference):
-    return employee_services.set_own_meeting_provider(request.auth, payload.meeting_provider)
+    return employee_services.patch_own_record(request.auth, payload.model_dump())
 
 
 @router.get("/employees/", response=Page[EmployeeOut])

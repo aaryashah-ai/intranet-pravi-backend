@@ -62,7 +62,7 @@ def test_account_creation_grants_role_defaults():
     assert created["email"] == "new.hr@example.test"
     assert created["name"] == "New HR"
     assert {"jobs.manage", "calls.log", "pay.view", "leave.manage"} <= set(created["permissions"])
-    assert "people.manage" not in created["permissions"]
+    assert {"people.manage", "departments.manage"} <= set(created["permissions"])
 
 
 @pytest.mark.django_db

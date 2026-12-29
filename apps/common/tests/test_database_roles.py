@@ -198,3 +198,23 @@ def test_teammates_see_leave_only_through_the_team_rules(become, people):
     assert calendar.get_calendar_feed(people['other'], **span)['leaves'] == []
     fetch_one("SELECT set_config('app.current_user_id','',true)")
     assert fetch_all('SELECT * FROM app_visible_leave(%s,%s)', (span['from_day'], span['to_day'])) == []
+
+
+def test_birthday_leave_is_credited_but_not_requested_as_the_application_role(become, people):
+    owner = _make_user(email='owner@example.test', name='Owner', role='super_admin')
+    owner = replace(owner, permissions=frozenset({'people.manage'}))
+    execute("""INSERT INTO user_permissions (user_id,permission_id,granted_by)
+        SELECT %s,id,%s FROM permissions WHERE key='people.manage'""", (owner.id, owner.id))
+    day = _next_weekday(date(today_ist().year + 1, 6, 9))
+    become('pravi_app')
+    patch_employee(owner, people['ids']['employee'], {'date_of_birth': day.replace(year=1995)})
+    with rls_context(people['employee'].id):
+        denied(f"INSERT INTO leave_requests (employee_id,leave_type,approver_id,from_day,to_day,days,reason,status,decided_by,decided_at)"
+               f" VALUES ('{people['ids']['employee']}','birthday','{people['ids']['manager']}','{day}','{day}',1,'x',"
+               f"'approved','{people['employee'].id}',now())")
+    with rls_context(people['hr'].id):
+        requests.credit_birthday_leave(people['hr'], employee_id=people['ids']['employee'], year=day.year)
+    feed = calendar.get_calendar_feed(people['other'], from_day=day, to_day=day)
+    assert [row['employee_name'] for row in feed['birthdays']] == ['employee'] and feed['leaves'] == []
+    fetch_one("SELECT set_config('app.current_user_id','',true)")
+    assert fetch_all('SELECT * FROM app_birthdays(%s,%s)', (day, day)) == []
