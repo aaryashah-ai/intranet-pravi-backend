@@ -2,17 +2,16 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from uuid import UUID
 
 from ninja.errors import HttpError
 
 from apps.common.authentication import AuthenticatedUser
-from apps.common.authorization import has_permission
-from apps.common.db.queries import fetch_all
-from apps.hrms.queries import employees as employee_queries
+from apps.common.db.rls import rls_context
+from apps.hrms.queries import calendar as calendar_queries
 from apps.hrms.queries import holidays as holiday_queries
-from apps.hrms.services.leave_rules import LEAVE_MANAGE_PERMISSION, calculate_working_days
+from apps.hrms.services.leave_rules import calculate_working_days, first_day_back, today_ist
 
 MAX_CALENDAR_SPAN_DAYS = 366
 
@@ -50,66 +49,44 @@ def get_calendar_feed(
     to_day: date,
     team_id: UUID | None = None,
 ) -> dict:
-    """Return holidays and role-scoped leave blocks without personal fields or private reasons."""
+    """Return holidays and the leave this person may see under the team rules, never reasons."""
     if to_day < from_day:
         raise HttpError(400, "End date cannot be earlier than start date")
     if (to_day - from_day).days > MAX_CALENDAR_SPAN_DAYS:
         raise HttpError(400, "Calendar range cannot exceed 366 days")
 
-    holidays = holiday_queries.list_holidays(from_day=from_day, to_day=to_day)
-    is_hr_admin = has_permission(actor, LEAVE_MANAGE_PERMISSION)
-    actor_emp = employee_queries.get_employee_by_user_id(actor.id)
-
-    if not is_hr_admin and actor_emp is None:
-        return {"from_day": from_day, "to_day": to_day, "holidays": holidays, "leaves": []}
-
-    clauses = [
-        "lr.status IN ('approved', 'pending')",
-        "lr.from_day <= %s",
-        "lr.to_day >= %s",
-    ]
-    params: list[object] = [to_day, from_day]
-
-    if is_hr_admin:
-        if team_id is not None:
-            clauses.append("e.team_id = %s")
-            params.append(team_id)
-    else:
-        actor_emp_id = actor_emp["id"]
-        if team_id is not None:
-            clauses.append("e.team_id = %s")
-            params.append(team_id)
-        # Non-HR users see only their own requests plus direct reports / managed team members.
-        clauses.append(
-            "(lr.employee_id = %s OR e.manager_id = %s OR t.manager_id = %s)"
-        )
-        params.extend((actor_emp_id, actor_emp_id, actor_emp_id))
-
-    leaves = fetch_all(
-        f"""
-        SELECT
-            lr.id,
-            lr.employee_id,
-            u.name AS employee_name,
-            e.job_title,
-            e.team_id,
-            lr.from_day,
-            lr.to_day,
-            lr.days,
-            lr.status
-        FROM leave_requests AS lr
-        JOIN employees AS e ON e.id = lr.employee_id
-        JOIN users AS u ON u.id = e.user_id
-        LEFT JOIN teams AS t ON t.id = e.team_id
-        WHERE {' AND '.join(clauses)}
-        ORDER BY lr.from_day ASC, u.name ASC
-        """,
-        params,
-    )
-
+    with rls_context(actor.id):
+        leaves = calendar_queries.list_visible_leave(from_day=from_day, to_day=to_day, team_id=team_id)
     return {
         "from_day": from_day,
         "to_day": to_day,
-        "holidays": holidays,
+        "holidays": holiday_queries.list_holidays(from_day=from_day, to_day=to_day),
         "leaves": leaves,
     }
+
+
+def get_team_today(actor: AuthenticatedUser, *, team_id: UUID | None = None) -> dict:
+    """Who in the viewer's team is away today. People whose leave they may not see are left out."""
+    today = today_ist()
+    until = today + timedelta(days=MAX_CALENDAR_SPAN_DAYS)
+    with rls_context(actor.id):
+        people = calendar_queries.list_visible_people(today=today, team_id=team_id)
+        leaves = calendar_queries.list_visible_leave(from_day=today, to_day=until, team_id=team_id)
+    holidays = {row["day"] for row in holiday_queries.list_holidays(from_day=today, to_day=until)}
+
+    approved: dict[UUID, list[dict]] = {}
+    for leave in leaves:
+        if leave["status"] == "approved":
+            approved.setdefault(leave["employee_id"], []).append(leave)
+
+    for person in people:
+        own = approved.get(person["employee_id"], [])
+        # A missing start day means the viewer may only know that the person is away today.
+        current = next((row for row in own if row["from_day"] is None or row["from_day"] <= today), None)
+        person["away"] = current is not None
+        person["leave_type"] = current["leave_type"] if current else None
+        person["returns_on"] = (
+            first_day_back(today, [(row["from_day"], row["to_day"]) for row in own], holidays)
+            if current and current["from_day"] else None
+        )
+    return {"day": today, "people": people}

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 from uuid import UUID
 
@@ -17,9 +18,12 @@ from apps.hrms.queries import settings as settings_queries
 from apps.hrms.services.leave_rules import (
     ALLOWED_LEDGER_KINDS,
     LEAVE_MANAGE_PERMISSION,
+    birthday_month_is_open,
     quantize_days,
     summarize_ledger,
+    today_ist,
 )
+from apps.people.queries import employees as people_queries
 
 
 def resolve_target_employee(actor: AuthenticatedUser, *, employee_id: UUID | None = None) -> dict:
@@ -61,9 +65,23 @@ def _get_employee_summary_row(employee_id: UUID) -> dict | None:
     )
 
 
+def get_birthday_leave(employee_id: UUID, *, today: date | None = None) -> dict:
+    """This year's birthday leave. The month is shown, never the date of birth."""
+    today = today or today_ist()
+    birthday = people_queries.get_record(employee_id)["date_of_birth"]
+    if birthday is None:
+        return {"available": False, "status": "no_date_of_birth", "month": None}
+    request = request_queries.get_birthday_request(employee_id, today.year)
+    return {
+        "available": request is None and birthday_month_is_open(birthday.month, today),
+        "status": request["status"] if request else "not_used",
+        "month": birthday.month,
+    }
+
+
 def get_balance_summary(actor: AuthenticatedUser, *, employee_id: UUID | None = None) -> dict:
     target = resolve_target_employee(actor, employee_id=employee_id)
-    policy = settings_queries.get_leave_settings()
+    policy = settings_queries.get_employee_leave_settings(target["id"])
     entries = ledger_queries.list_all_ledger_entries_for_summary(target["id"])
     pending_days = ledger_queries.get_employee_pending_days(target["id"])
     summary = summarize_ledger(entries, pending_days=pending_days)
@@ -81,6 +99,7 @@ def get_balance_summary(actor: AuthenticatedUser, *, employee_id: UUID | None = 
         "total_corrections": summary.total_corrections,
         "pending_days": summary.pending_days,
         "remaining_after_pending": summary.remaining_after_pending,
+        "birthday_leave": get_birthday_leave(target["id"]),
     }
 
 

@@ -97,6 +97,31 @@ value, while `is_active` preserves the team's own retirement flag.
 Existing retired records remain readable. They cannot be selected for new teams or new
 employee assignments. No hard-delete endpoint is exposed, preserving jobs and history.
 
+## Leave rules and numbers
+
+| Method and path | Behavior |
+|---|---|
+| `GET /team-settings/` | Company values. Any signed-in user |
+| `PATCH /team-settings/` | Change company values. Super admin only |
+| `GET /teams/{id}/settings/` | One team's values. Its members and manager, `leave.manage`, `departments.manage` or super admin |
+| `PATCH /teams/{id}/settings/` | Change one team's values. Super admin only |
+
+| Setting | Allowed values |
+|---|---|
+| `member_leave_view` | `none`, `today`, `dates`, `details` |
+| `manager_leave_scope` | `reports`, `team`, `team_and_below` |
+| `leave_days_per_quarter` | 0 to 30 |
+| `leave_carry_limit` | 0 to 120 |
+| `escalate_after_days` | 1 to 30 working days |
+
+Send only the settings to change. For a team, `null` returns to the company value, while `0` means zero:
+`{"member_leave_view": "details", "leave_carry_limit": null}`. Company values cannot be `null`. A team response
+gives each setting's `value`, `source` (`team` or `company`) and `company_value`.
+
+Changes are audited with old and new values. Visibility changes apply to the next request. Number changes apply from
+the next credit, expiry or escalation run, using each person's team at that time; past ledger entries stay.
+Child teams do not inherit from their parent. [What the two visibility rules mean](LEAVE_API.md#who-sees-whose-leave).
+
 ## Employees, directory and reporting
 
 | Method and path | Access and behavior |

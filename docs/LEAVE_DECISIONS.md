@@ -6,8 +6,11 @@
 ---
 
 ## 0. Confirmed by PRD v2 (No Longer Ambiguous)
-- **Single leave category** (no leave types).
-- **Entitlement & carry-forward (H3, A4):** 28 days/year, 7 days/quarter, Jan 1 start, up to 14 days carry over, excess expires; configurable by Super Admin in `settings`.
+- **Two leave types**, `leave` and `birthday`. This replaces the PRD's single category, decided on 29 December 2026.
+  Birthday leave is one working day a year in the birthday month, with normal approval and no effect on the balance.
+- **Visibility:** teammates see each other's approved dates and managers see their team and direct reports. A super
+  admin can change this for the company or a team. See [LEAVE_API.md](LEAVE_API.md#who-sees-whose-leave).
+- **Entitlement & carry-forward (H3, A4):** 28 days/year, 7 days/quarter, Jan 1 start, up to 14 days carry over, excess expires; configurable by Super Admin in `settings`, or per team in `team_settings`.
 - **Holidays & corrections (H6):** 10 holidays/year managed by `leave.manage` (HR / Super Admin); balance corrections show who made them and why.
 - **Approval & escalation (H4):** Manager approves; escalates to HR (`leave.manage`) if manager is on leave or misses the `settings.escalate_after_days` (default 2 working days) deadline. Self-approval is always forbidden. *(Note: PRD v2 flags MJ confirmation for H4 HR approval.)*
 - **Notifications (H7, H8):** Apply notifies manager; decision notifies applicant; chosen CC people get both; HR is not auto-copied. Portal + Email + Slack DM; alerts never carry private notes or PII.

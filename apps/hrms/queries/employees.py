@@ -4,6 +4,7 @@ from datetime import date
 from uuid import UUID
 
 from apps.common.db.queries import fetch_all, fetch_one
+from apps.hrms.queries.settings import TEAM_LEAVE_JOINS, TEAM_LEAVE_NUMBERS
 
 
 def get_employee_by_user_id(user_id: UUID) -> dict | None:
@@ -49,16 +50,18 @@ def get_employee_for_update(employee_id: UUID) -> dict | None:
 
 
 def list_eligible_employees_for_period(period_start: date, period_end: date) -> list[dict]:
-    """Return active employees eligible during [period_start, period_end] ordered deterministically."""
+    """Return active employees eligible during [period_start, period_end] with their team's leave numbers, in a fixed order."""
     return fetch_all(
-        """
+        f"""
         SELECT
             e.id,
             e.user_id,
             e.joined_on,
-            e.left_on
+            e.left_on,
+            {TEAM_LEAVE_NUMBERS}
         FROM employees AS e
         JOIN users AS u ON u.id = e.user_id
+        {TEAM_LEAVE_JOINS}
         WHERE u.is_active = TRUE
           AND e.joined_on <= %s
           AND (e.left_on IS NULL OR e.left_on >= %s)

@@ -100,6 +100,7 @@ def get_request_notification_context(request_id: UUID) -> dict | None:
         """
         SELECT
             lr.id,
+            lr.leave_type,
             lr.from_day,
             lr.to_day,
             lr.days,

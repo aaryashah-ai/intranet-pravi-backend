@@ -6,14 +6,16 @@ from ninja.errors import HttpError
 
 from apps.common.authorization import has_permission, require_permission
 from apps.people.queries import employees, organization, users
+from apps.people.queries import team_settings as team_settings_queries
 from apps.people.services import employees as employee_services
 from apps.people.services import organization as organization_services
+from apps.people.services import team_settings as team_settings_services
 from apps.people.services import users as user_services
 from apps.people.services.common import found, today
 from .schemas import (
-    DepartmentCreate, DepartmentOut, DepartmentPatch, EmployeeCreate, EmployeeOut,
+    CompanySettingsOut, DepartmentCreate, DepartmentOut, DepartmentPatch, EmployeeCreate, EmployeeOut,
     EmployeePatch, MeetingPreference, Page, PermissionChanges, PermissionOut,
-    TeamCreate, TeamListOut, TeamOut, TeamPatch, UserCreate, UserDetail, UserPatch,
+    TeamCreate, TeamListOut, TeamOut, TeamPatch, TeamSettingsOut, TeamSettingsPatch, UserCreate, UserDetail, UserPatch,
     UserSummary, WorkEmployee,
 )
 
@@ -110,6 +112,26 @@ def team_detail(request, team_id: UUID):
 @router.patch("/teams/{team_id}/", response=TeamOut)
 def update_team(request, team_id: UUID, payload: TeamPatch):
     return organization_services.patch_team(request.auth, team_id, payload.model_dump(exclude_unset=True))
+
+
+@router.get("/team-settings/", response=CompanySettingsOut)
+def company_settings(request):
+    return team_settings_queries.get_company()
+
+
+@router.patch("/team-settings/", response=CompanySettingsOut)
+def update_company_settings(request, payload: TeamSettingsPatch):
+    return team_settings_services.patch_company(request.auth, payload.model_dump(exclude_unset=True))
+
+
+@router.get("/teams/{team_id}/settings/", response=TeamSettingsOut)
+def team_settings(request, team_id: UUID):
+    return team_settings_services.for_team(request.auth, team_id)
+
+
+@router.patch("/teams/{team_id}/settings/", response=TeamSettingsOut)
+def update_team_settings(request, team_id: UUID, payload: TeamSettingsPatch):
+    return team_settings_services.patch_team(request.auth, team_id, payload.model_dump(exclude_unset=True))
 
 
 @router.get("/directory/", response=Page[WorkEmployee])

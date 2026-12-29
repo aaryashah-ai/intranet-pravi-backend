@@ -16,6 +16,7 @@ from apps.hrms.services import approvals, calendar, escalation, holidays, ledger
 from apps.hrms.services.leave_rules import today_ist
 from apps.hrms.tests.test_api import test_hrms_leave_api_end_to_end_workflow as leave_api_workflow
 from apps.hrms.tests.test_phase3_db import _make_employee, _make_user, _next_weekday
+from apps.people.services import team_settings
 from apps.people.services.employees import patch_employee
 
 pytestmark = pytest.mark.django_db
@@ -177,3 +178,23 @@ def test_scheduled_jobs_work_as_the_jobs_role(become, people, settings):
     settings.SMTP_HOST, settings.EMAIL_FROM = 'smtp.example.test', 'intranet@example.test'
     call_command('send_messages')
     assert mail.outbox and not fetch_all("SELECT id FROM email_outbox WHERE channel='email' AND status<>'sent'")
+
+
+def test_teammates_see_leave_only_through_the_team_rules(become, people):
+    owner = _make_user(email='owner@example.test', name='Owner', role='super_admin')
+    department = fetch_one("INSERT INTO departments (name) VALUES ('Roles') RETURNING id")['id']
+    team = fetch_one("INSERT INTO teams (name,department_id) VALUES ('Roles',%s) RETURNING id", (department,))['id']
+    execute('UPDATE employees SET team_id=%s WHERE id=ANY(%s)', (team, [people['ids']['employee'], people['ids']['other']]))
+    become('pravi_app')
+    created = submit(people['employee'])
+    with rls_context(people['manager'].id):
+        approvals.approve_leave_request(people['manager'], request_id=created['id'])
+    span = {'from_day': today_ist(), 'to_day': today_ist() + timedelta(days=60)}
+    row, = calendar.get_calendar_feed(people['other'], **span)['leaves']
+    assert (row['id'], row['leave_type'], row['access']) == (created['id'], None, 'teammate')
+    assert visible(people['other'], 'leave_requests') == 0  # The table itself stays closed.
+    assert {person['employee_name'] for person in calendar.get_team_today(people['other'])['people']} == {'employee', 'other'}
+    team_settings.patch_team(owner, team, {'member_leave_view': 'none'})
+    assert calendar.get_calendar_feed(people['other'], **span)['leaves'] == []
+    fetch_one("SELECT set_config('app.current_user_id','',true)")
+    assert fetch_all('SELECT * FROM app_visible_leave(%s,%s)', (span['from_day'], span['to_day'])) == []

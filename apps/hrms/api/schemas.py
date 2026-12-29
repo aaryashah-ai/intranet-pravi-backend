@@ -2,7 +2,7 @@
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from ninja import Schema
@@ -11,6 +11,8 @@ from pydantic import Field
 # Outside this range date arithmetic and SQL can fail. NUL cannot be stored in PostgreSQL text.
 Day = Annotated[date, Field(ge=date(2000, 1, 1), le=date(2100, 12, 31))]
 Year = Annotated[int, Field(ge=2000, le=2100)]
+LeaveType = Literal["leave", "birthday"]
+LeaveAccess = Literal["own", "teammate", "manager", "hr"]
 NO_NUL = r"^[^\x00]*$"
 Text = Annotated[str, Field(max_length=1000, pattern=NO_NUL)]
 
@@ -19,6 +21,12 @@ class LeaveSettingsOut(Schema):
     leave_days_per_quarter: int
     leave_carry_limit: int
     escalate_after_days: int
+
+
+class BirthdayLeaveOut(Schema):
+    available: bool
+    status: Literal["not_used", "pending", "approved", "no_date_of_birth"]
+    month: int | None
 
 
 class LeaveBalanceOut(Schema):
@@ -33,6 +41,7 @@ class LeaveBalanceOut(Schema):
     total_corrections: Decimal
     pending_days: Decimal
     remaining_after_pending: Decimal
+    birthday_leave: BirthdayLeaveOut
 
 
 class ExcludedDayOut(Schema):
@@ -83,9 +92,10 @@ class AuditEventOut(Schema):
 
 
 class LeaveRequestCreateIn(Schema):
+    leave_type: LeaveType = "leave"
     from_day: Day
     to_day: Day
-    reason: Text
+    reason: Text = ""  # Required for normal leave; the service checks it.
     cc_employee_ids: Annotated[list[UUID], Field(max_length=10)] = []
 
 
@@ -94,6 +104,7 @@ class LeaveRequestSummaryOut(Schema):
     employee_id: UUID
     employee_name: str | None = None
     employee_job_title: str | None = None
+    leave_type: LeaveType
     from_day: date
     to_day: date
     days: Decimal
@@ -112,6 +123,7 @@ class LeaveRequestDetailOut(Schema):
     employee_name: str
     employee_job_title: str
     employee_team_id: UUID | None = None
+    leave_type: LeaveType | None  # Hidden from people who are only copied.
     from_day: date
     to_day: date
     days: Decimal
@@ -171,10 +183,30 @@ class CalendarLeaveItemOut(Schema):
     employee_name: str
     job_title: str
     team_id: UUID | None = None
-    from_day: date
-    to_day: date
-    days: Decimal
+    # Null when the viewer's team rule hides the value.
+    leave_type: LeaveType | None
+    from_day: date | None
+    to_day: date | None
+    days: Decimal | None
     status: str
+    access: LeaveAccess
+
+
+class TeamMemberTodayOut(Schema):
+    employee_id: UUID
+    employee_name: str
+    job_title: str
+    team_id: UUID | None
+    team_name: str | None
+    access: LeaveAccess
+    away: bool
+    leave_type: LeaveType | None
+    returns_on: date | None
+
+
+class TeamTodayOut(Schema):
+    day: date
+    people: list[TeamMemberTodayOut]
 
 
 class LeaveCalendarOut(Schema):

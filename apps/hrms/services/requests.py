@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import date, timedelta
+from datetime import date
 from decimal import Decimal
 from uuid import UUID
 
@@ -20,15 +20,41 @@ from apps.hrms.services import notifications as notification_service
 from apps.hrms.services.approver import resolve_approver
 from apps.hrms.services.leave_rules import (
     ALLOWED_LEAVE_STATUSES,
+    ANNUAL_LEAVE,
+    BIRTHDAY_LEAVE,
     LEAVE_MANAGE_PERMISSION,
     calculate_working_days,
     can_cancel_request,
+    earliest_leave_start,
     quantize_days,
     today_ist,
 )
+from apps.people.queries import employees as people_queries
 
-MAX_BACKDATE_DAYS = 7
 MAX_REQUEST_SPAN_DAYS = 366
+
+
+def _check_balance(employee_id: UUID, working_days: Decimal) -> None:
+    available = ledger_queries.get_employee_balance(employee_id)
+    pending = ledger_queries.get_employee_pending_days(employee_id)
+    usable = quantize_days(available - pending)
+    if working_days > usable:
+        raise HttpError(
+            422,
+            f"Insufficient leave balance: requested {working_days} days, available {usable} days",
+        )
+
+
+def _check_birthday(employee_id: UUID, from_day: date, to_day: date) -> None:
+    if from_day != to_day:
+        raise HttpError(400, "Birthday leave is one day")
+    birthday = people_queries.get_record(employee_id)["date_of_birth"]
+    if birthday is None:
+        raise HttpError(422, "Your date of birth is not on record. Ask HR to add it")
+    if from_day.month != birthday.month:
+        raise HttpError(422, "Birthday leave must be in the month of your birthday")
+    if request_queries.get_birthday_request(employee_id, from_day.year):
+        raise HttpError(409, "You already have birthday leave for this year")
 
 
 @audited_transaction
@@ -37,8 +63,9 @@ def submit_leave_request(
     *,
     from_day: date,
     to_day: date,
-    reason: str,
+    reason: str = "",
     cc_employee_ids: Sequence[UUID] = (),
+    leave_type: str = ANNUAL_LEAVE,
 ) -> dict:
     """Validate and submit a leave request atomically with per-employee locking."""
     emp_summary = employee_queries.get_employee_by_user_id(actor.id)
@@ -53,6 +80,8 @@ def submit_leave_request(
         raise HttpError(403, "Active employee profile required")
 
     cleaned_reason = reason.strip()
+    if leave_type == BIRTHDAY_LEAVE:
+        cleaned_reason = cleaned_reason or "Birthday leave"
     if not cleaned_reason:
         raise HttpError(400, "Leave reason is required")
     if to_day < from_day:
@@ -61,8 +90,7 @@ def submit_leave_request(
     if (to_day - from_day).days > MAX_REQUEST_SPAN_DAYS:
         raise HttpError(400, "Leave range cannot exceed 366 days")
 
-    earliest_allowed = max(date(today.year, 1, 1), today - timedelta(days=MAX_BACKDATE_DAYS))
-    if from_day < earliest_allowed:
+    if from_day < earliest_leave_start(today):
         raise HttpError(400, "Leave start date is outside the allowed backdate window")
 
     holiday_rows = holiday_queries.list_holidays(from_day=from_day, to_day=to_day)
@@ -74,14 +102,10 @@ def submit_leave_request(
     if request_queries.has_overlapping_request(employee["id"], from_day, to_day):
         raise HttpError(409, "Leave request overlaps an existing pending or approved request")
 
-    available = ledger_queries.get_employee_balance(employee["id"])
-    pending = ledger_queries.get_employee_pending_days(employee["id"])
-    usable = quantize_days(available - pending)
-    if breakdown.working_days > usable:
-        raise HttpError(
-            422,
-            f"Insufficient leave balance: requested {breakdown.working_days} days, available {usable} days",
-        )
+    if leave_type == BIRTHDAY_LEAVE:
+        _check_birthday(employee["id"], from_day, to_day)
+    else:
+        _check_balance(employee["id"], breakdown.working_days)
 
     deduped_cc: list[UUID] = []
     seen_cc: set[UUID] = {employee["id"]}
@@ -98,6 +122,7 @@ def submit_leave_request(
     approver_id, escalated_at = resolve_approver(employee, today=today)
     created = request_queries.insert_leave_request(
         employee_id=employee["id"],
+        leave_type=leave_type,
         from_day=from_day,
         to_day=to_day,
         days=breakdown.working_days,
@@ -117,6 +142,7 @@ def submit_leave_request(
         new_value={
             "employee_id": str(employee["id"]),
             "approver_id": str(approver_id),
+            "leave_type": leave_type,
             "from_day": from_day.isoformat(),
             "to_day": to_day.isoformat(),
             "days": str(breakdown.working_days),
@@ -136,6 +162,7 @@ def list_requests(
     *,
     scope: str = "mine",
     status: str | None = None,
+    leave_type: str | None = None,
     from_day: date | None = None,
     to_day: date | None = None,
     limit: int = 50,
@@ -152,7 +179,7 @@ def list_requests(
         if not has_permission(actor, LEAVE_MANAGE_PERMISSION):
             raise HttpError(403, "Permission denied")
         return request_queries.list_leave_requests(
-            status=status, from_day=from_day, to_day=to_day, limit=limit, offset=offset
+            status=status, leave_type=leave_type, from_day=from_day, to_day=to_day, limit=limit, offset=offset
         )
 
     if scope != "mine":
@@ -165,6 +192,7 @@ def list_requests(
     return request_queries.list_leave_requests(
         employee_id=emp["id"],
         status=status,
+        leave_type=leave_type,
         from_day=from_day,
         to_day=to_day,
         limit=limit,
@@ -188,8 +216,9 @@ def get_request_detail(actor: AuthenticatedUser, *, request_id: UUID) -> dict:
         raise HttpError(403, "Permission denied")
 
     if not (is_owner or is_approver or is_admin):
-        # Copied colleagues need the dates and status. Reasons can hold health or family details.
-        return {**detail, "reason": None, "decision_note": None, "history": []}
+        # Copied colleagues need the dates and status. Reasons can hold health or family details,
+        # and birthday leave reveals the month someone was born.
+        return {**detail, "leave_type": None, "reason": None, "decision_note": None, "history": []}
     detail["history"] = request_queries.list_request_audit_history(request_id)
     return detail
 
@@ -224,13 +253,14 @@ def cancel_leave_request(
     ):
         raise HttpError(403, "You are not allowed to cancel this leave request")
 
-    if old_status == "approved":
+    refund = old_status == "approved" and locked["leave_type"] == ANNUAL_LEAVE
+    if refund:
         employee_queries.get_employee_for_update(locked["employee_id"])
 
     updated = request_queries.mark_request_cancelled(request_id)
 
     reversal_entry_id: UUID | None = None
-    if old_status == "approved":
+    if refund:
         reversal_days = quantize_days(locked["days"])
         # The row lock and the final 'cancelled' status allow this once; a unique index backs that up.
         reversal = ledger_queries.insert_correction_entry(

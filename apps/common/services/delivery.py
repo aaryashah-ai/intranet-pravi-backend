@@ -26,10 +26,15 @@ def text(message):
 
 
 def send_email(message):
+    to, cc, subject, content = [message['to_email']], message['cc_emails'], message['subject'], text(message)
+    if settings.EMAIL_REDIRECT_TO:
+        subject = f"[For {message['to_email']}] {subject}"
+        if cc:
+            content += f"\n\nCopied: {', '.join(cc)}"
+        to, cc = list(settings.EMAIL_REDIRECT_TO), []
     email = EmailMessage(
         # Names in a subject may contain line breaks, which mail headers do not allow.
-        subject=' '.join(message['subject'].split()), body=text(message), from_email=settings.EMAIL_FROM,
-        to=[message['to_email']], cc=message['cc_emails'],
+        subject=' '.join(subject.split()), body=content, from_email=settings.EMAIL_FROM, to=to, cc=cc,
         # The same ID on a repeated attempt lets mail programs recognise a duplicate.
         headers={'Message-ID': f"<{message['id']}@{settings.EMAIL_FROM.rpartition('@')[2].rstrip('>')}>"},
     )

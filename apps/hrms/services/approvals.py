@@ -16,6 +16,7 @@ from apps.hrms.queries import requests as request_queries
 from apps.hrms.services import notifications as notification_service
 from apps.hrms.services.leave_rules import (
     ALLOWED_LEAVE_STATUSES,
+    ANNUAL_LEAVE,
     LEAVE_MANAGE_PERMISSION,
     can_decide_request,
     quantize_days,
@@ -107,15 +108,17 @@ def approve_leave_request(
     ):
         raise HttpError(403, "You are not authorized to approve this leave request")
 
-    # Lock the applicant employee row so concurrent approvals serialize on balance check + debit.
-    employee_queries.get_employee_for_update(locked["employee_id"])
-    available_balance = ledger_queries.get_employee_balance(locked["employee_id"])
     requested_days = quantize_days(locked["days"])
-    if available_balance < requested_days:
-        raise HttpError(
-            422,
-            f"Insufficient leave balance at approval: available {available_balance}, required {requested_days}",
-        )
+    uses_balance = locked["leave_type"] == ANNUAL_LEAVE
+    if uses_balance:
+        # Lock the applicant employee row so concurrent approvals serialize on balance check + debit.
+        employee_queries.get_employee_for_update(locked["employee_id"])
+        available_balance = ledger_queries.get_employee_balance(locked["employee_id"])
+        if available_balance < requested_days:
+            raise HttpError(
+                422,
+                f"Insufficient leave balance at approval: available {available_balance}, required {requested_days}",
+            )
 
     cleaned_note = decision_note.strip() if decision_note else None
     updated = request_queries.mark_request_approved(
@@ -124,14 +127,16 @@ def approve_leave_request(
         decision_note=cleaned_note,
     )
 
-    debit_days = quantize_days(-requested_days)
-    ledger_entry = ledger_queries.insert_leave_taken_if_absent(
-        employee_id=locked["employee_id"],
-        days=debit_days,
-        request_id=request_id,
-        note=f"Approved leave ({locked['from_day'].isoformat()} to {locked['to_day'].isoformat()})",
-        created_by=actor.id,
-    )
+    ledger_entry = None
+    if uses_balance:
+        debit_days = quantize_days(-requested_days)
+        ledger_entry = ledger_queries.insert_leave_taken_if_absent(
+            employee_id=locked["employee_id"],
+            days=debit_days,
+            request_id=request_id,
+            note=f"Approved leave ({locked['from_day'].isoformat()} to {locked['to_day'].isoformat()})",
+            created_by=actor.id,
+        )
 
     record_event(
         actor_id=actor.id,

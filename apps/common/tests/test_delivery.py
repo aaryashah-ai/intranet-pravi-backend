@@ -1,10 +1,13 @@
 """Email and Slack delivery with stand-ins for the mail server and Slack."""
 import json
+import os
+import subprocess
+import sys
 from smtplib import SMTPAuthenticationError, SMTPRecipientsRefused
 
 import pytest
 from django.core import mail
-from django.core.management import call_command
+from django.core.management import CommandError, call_command
 
 from apps.common.configuration import validate_delivery
 from apps.common.db.queries import execute, fetch_all, fetch_one
@@ -187,3 +190,52 @@ def test_every_alert_type_has_a_link():
     assert send_pending()['sent'] == 1
     assert 'https://intranet.example.test/recruitment/applications/' in mail.outbox[0].body
     assert len(fetch_all('SELECT id FROM email_outbox')) == 1
+
+
+# Staging sends every email to testers
+
+def test_redirected_email_reaches_only_the_testers(settings):
+    settings.EMAIL_REDIRECT_TO = ('tester@example.test', 'second@example.test')
+    queue('approver')
+    execute("UPDATE email_outbox SET cc_emails=%s::jsonb", (json.dumps(['copy@example.test']),))
+    call_command('send_messages')
+    message, = mail.outbox
+    assert message.recipients() == ['tester@example.test', 'second@example.test'] and message.cc == []
+    assert message.subject == '[For approver@example.test] Subject approver'
+    assert message.body == 'Body\n\nhttps://intranet.example.test/leave/1\n\nCopied: copy@example.test'
+    assert fetch_one('SELECT to_email FROM email_outbox')['to_email'] == 'approver@example.test'
+
+
+def test_test_email_command(settings, monkeypatch, capsys):
+    with pytest.raises(CommandError, match='--to'):
+        call_command('send_test_email')
+    call_command('send_test_email', to='me@example.test')
+    settings.EMAIL_REDIRECT_TO = ('tester@example.test',)
+    call_command('send_test_email')
+    assert [message.to for message in mail.outbox] == [['me@example.test'], ['tester@example.test']]
+    break_mail(monkeypatch, SMTPAuthenticationError(535, b'secret server text'))
+    with pytest.raises(CommandError, match='^email_unavailable: SMTPAuthenticationError 535$'):
+        call_command('send_test_email')
+    settings.SMTP_HOST = ''
+    with pytest.raises(CommandError, match='SMTP_HOST'):
+        call_command('send_test_email')
+
+
+@pytest.mark.parametrize('module,change,error', [
+    ('staging', {'SMTP_HOST': 'smtp.example.test'}, 'EMAIL_REDIRECT_TO must name'),
+    ('staging', {'SMTP_HOST': 'smtp.example.test', 'EMAIL_REDIRECT_TO': 'a@example.test, b@example.test'}, None),
+    ('staging', {'EMAIL_REDIRECT_TO': 'not an address'}, 'separated by commas'),
+    ('staging', {}, None),
+    ('production', {'EMAIL_REDIRECT_TO': 'a@example.test'}, 'must not be set in production'),
+    ('production', {'SMTP_HOST': 'smtp.example.test'}, None),
+])
+def test_startup_refuses_an_unsafe_redirect(module, change, error):
+    from apps.common.security.tests.test_crypto import PRODUCTION
+    environment = {**os.environ, **PRODUCTION, 'EMAIL_FROM': 'x@example.test', 'SITE_URL': 'https://intranet.example.test',
+                   'SMTP_HOST': '', 'EMAIL_REDIRECT_TO': '', **change, 'DJANGO_SETTINGS_MODULE': f'config.settings.{module}'}
+    result = subprocess.run([sys.executable, '-c', 'from django.conf import settings as s; print(len(s.EMAIL_REDIRECT_TO))'],
+                            env=environment, capture_output=True, text=True, timeout=60)
+    if error:
+        assert result.returncode and error in result.stderr
+    else:
+        assert result.stdout.strip() == str(len([a for a in change.get('EMAIL_REDIRECT_TO', '').split(',') if a])), result.stderr
