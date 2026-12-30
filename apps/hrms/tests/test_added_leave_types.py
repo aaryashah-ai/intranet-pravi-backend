@@ -120,6 +120,23 @@ def test_each_type_has_its_own_balance_and_unpaid_days(people, boss):  # noqa: F
     assert left(people, sick['id']) == 4 and ledger.get_balance_summary(people['employee'])['available_balance'] == 10
 
 
+def test_only_a_super_admin_changes_their_own_balance(people, boss, become):  # noqa: F811
+    own = fetch_one("INSERT INTO employees (user_id,job_title,joined_on,phone,personal_email,address) VALUES (%s,'x','2020-01-01','x','x','x') RETURNING id", (boss.id,))['id']
+    sick = add(boss)
+    become('pravi_app')
+    with rls_context(boss.id):
+        ledger.create_correction(boss, employee_id=own, days=Decimal(3), note='x')
+        ledger.create_correction(boss, employee_id=own, days=Decimal(-1), note='x')
+        ledger.create_correction(boss, employee_id=own, days=Decimal(-2), note='x', leave_type_id=sick['id'])
+        summary = ledger.get_balance_summary(boss)
+    execute('RESET ROLE')
+    assert (summary['available_balance'], summary['types'][0]['available_balance']) == (2, 4)
+    assert fetch_all("SELECT id FROM notifications WHERE user_id=%s", (boss.id,)) == []  # They know it already.
+    assert len(fetch_all("SELECT id FROM audit_events WHERE action='leave_entry.correction_created' AND actor_id=%s", (boss.id,))) == 3
+    execute("UPDATE users SET role='hr' WHERE id=%s", (boss.id,))  # A role that was taken away counts at once.
+    refused(403, ledger.create_correction, boss, employee_id=own, days=Decimal(1), note='x')
+
+
 def test_messages_and_copied_people_do_not_get_the_type(people, boss):  # noqa: F811
     request_id = ask(people, leave_type_id=add(boss)['id'], cc_employee_ids=[people['ids']['other']])
     approvals.approve_leave_request(people['manager'], request_id=request_id)

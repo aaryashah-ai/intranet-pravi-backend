@@ -266,7 +266,7 @@ Emails that ask for a decision have two buttons, for requests, withdrawals, and 
   `leave_taken`, `year_end_expiry` or `correction`.
 - **Corrections** return 201. The body needs `employee_id`, a non-zero `days` and a `note`; `request_id`
   is optional and must belong to the same employee. `leave_type_id` changes the balance of an added type. `days` is from -60 to 60. Nobody corrects their own
-  balance; someone else with `leave.manage` must do it. The employee is told. Entries cannot be edited or deleted, so fix a mistake with another correction.
+  balance, except super admins; for others someone else with `leave.manage` must do it. The employee is told, unless they did it themselves. Entries cannot be edited or deleted, so fix a mistake with another correction.
 
 ## Calendar and holidays
 
