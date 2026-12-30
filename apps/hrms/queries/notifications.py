@@ -105,7 +105,7 @@ def get_employee_recipient(employee_id: UUID) -> dict | None:
 def get_request_notification_context(request_id: UUID, withdrawal_id: UUID | None = None) -> dict | None:
     """Return non-sensitive routing metadata for leave notifications (no private reasons).
 
-    With a withdrawal, the approver is the one who decides that.
+    With a withdrawal, the approver is the one who decides that. Leave of a super admin has no approver.
     """
     row = fetch_one(
         """
@@ -131,8 +131,8 @@ def get_request_notification_context(request_id: UUID, withdrawal_id: UUID | Non
         JOIN employees AS emp ON emp.id = lr.employee_id
         JOIN users AS emp_user ON emp_user.id = emp.user_id
         LEFT JOIN leave_withdrawals AS w ON w.id = %s
-        JOIN employees AS app ON app.id = COALESCE(w.approver_id, lr.approver_id)
-        JOIN users AS app_user ON app_user.id = app.user_id
+        LEFT JOIN employees AS app ON app.id = COALESCE(w.approver_id, lr.approver_id)
+        LEFT JOIN users AS app_user ON app_user.id = app.user_id
         WHERE lr.id = %s
         """,
         (withdrawal_id, request_id),

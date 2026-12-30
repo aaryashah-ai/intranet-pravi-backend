@@ -46,7 +46,16 @@ Slack is not redirected.
 Emails waiting from the last 7 days are sent to the testers when this is first turned on. Brevo's free plan has a
 daily limit, so check it on their pricing page. Links open only where the frontend is served at `SITE_URL`.
 
+## How emails look
+
+Every email has the Pravi logo and the colours and fonts of the intranet, and a plain text version. The layout is
+[email_html.py](../apps/common/services/email_html.py). The logo is part of the email, so it shows without loading anything. Gmail and Outlook
+do not load fonts, so they show Georgia for headings and Segoe UI or Arial for text; Apple Mail loads the real ones from Google Fonts.
+Emails to staff have a button to the intranet. Letters to candidates do not mention it.
+
 ## Leave emails
+
+Leave of a super admin needs no approval, so it sends nothing.
 
 Leave emails have an HTML version with the name, dates and number of days, and a plain text version. They never contain the
 reason for the leave, the type of leave or the reason for a decision. If days are unpaid or only part was approved, the applicant and whoever

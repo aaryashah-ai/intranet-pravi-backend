@@ -13,7 +13,7 @@ from apps.common.db.rls import rls_context
 from apps.hrms.queries import calendar as calendar_queries
 from apps.hrms.queries import employees as employee_queries
 from apps.hrms.queries import holidays as holiday_queries
-from apps.hrms.services.leave_rules import FULL_DAY, calculate_working_days, first_day_back, today_ist, unpaid_part
+from apps.hrms.services.leave_rules import FULL_DAY, calculate_working_days, first_day_back, needs_no_approval, today_ist, unpaid_part
 from apps.hrms.services.approver import resolve_approver
 from apps.hrms.services.leave_types import requestable
 from apps.hrms.services.requests import attach_details, days_left, days_off
@@ -22,10 +22,12 @@ MAX_CALENDAR_SPAN_DAYS = 366
 
 
 def describe_approver(actor: AuthenticatedUser) -> dict:
-    """Who will decide this person's next request."""
+    """Who will decide this person's next request. Nobody has to when employee_id is None."""
     employee = employee_queries.get_employee_by_user_id(actor.id)
     if employee is None:
         raise HttpError(403, "Employee profile required")
+    if needs_no_approval(actor.role):
+        return {"employee_id": None, "name": None, "with_hr": False}
     approver_id, moved_at = resolve_approver(employee, today=today_ist())
     return {"employee_id": approver_id, "name": employee_queries.get_employee_summary_by_id(approver_id)["name"],
             "with_hr": moved_at is not None}

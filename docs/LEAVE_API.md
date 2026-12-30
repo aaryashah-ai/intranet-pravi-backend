@@ -134,8 +134,12 @@ Managers need none of them: they see and decide the leave of their own people. T
   away for half a day still counts as available. Birthday leave is always a full day.
 - **Submit errors:** 409 if the dates overlap another request; 422 if more days would be unpaid than `accept_unpaid` says.
 - **Who decides:** `GET /leave/approver` returns `employee_id`, `name` and `with_hr` for the next request of the signed-in employee, or
-  422 when nobody can. It is the manager, then the head of the department, then HR. For a super admin without a manager it is another
-  super admin, and HR if there is none. Nobody ever decides their own leave.
+  422 when nobody can. It is the manager, then the head of the department, then HR. Nobody else ever
+  decides their own leave.
+- **Leave of a super admin needs no approval.** It is saved as `approved` with `approver_id` null, and the days come off the balance in
+  the same step. Nobody gets an email, Slack message or notification, so `cc` returns 400. Days without balance still need
+  `accept_unpaid`. They take it back at once with the cancel endpoint before it starts; after that only HR can. A request they sent
+  before this rule and that still waits is decided by someone else. The database allows this for super admins only.
 - **Birthday and anniversary leave** cannot be requested. See [below](#birthday-leave).
 - **Limits:** `reason` and notes up to 1,000 characters, 10 CC recipients, 366 days.
 - **Detail for CC recipients** has `reason` and `decision_note` as `null`, and empty `documents` and `history`.
