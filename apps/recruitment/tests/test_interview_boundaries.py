@@ -39,7 +39,7 @@ def test_scheduling_rolls_back_interview_stage_history_and_notifications(setup_i
     assert fetch_one('SELECT COUNT(*) AS n FROM recruitment_commands')['n']==0
 
 
-@pytest.mark.parametrize('value,kind,expected',[(True,'yes_no',201),(False,'yes_no',201),('Clarified, yes','yes_no',201),('Detailed explanation','written',201),
+@pytest.mark.parametrize('value,kind,expected',[(True,'yes_no',201),(False,'yes_no',201),('Clarified, yes','yes_no',400),('Detailed explanation','written',201),
     (1,'yes_no',400),('Yes','yes_no',400),('Clarified, yes','rating',400),('Clarified, yes','agreement',400),(False,'written',400),('', 'written',422)])
 def test_question_types_and_notes(setup_interviews,admin,value,kind,expected):
     data=setup_interviews

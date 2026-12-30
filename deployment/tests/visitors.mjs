@@ -2,10 +2,12 @@
 //   node visitors.mjs <domain> <stop file>
 // It speaks HTTP/2 like every browser: the proxy then asks them to open a new connection, and finishes what is under way.
 import { existsSync } from "node:fs";
-import { connect } from "node:http2";
+import { connect, constants } from "node:http2";
 
 const PAGES = ["/api/v1/health/", "/login", "/pravi-logo.png"];
 const [domain, stop] = process.argv.slice(2);
+// The server promises that it did nothing with this request, so browsers send it again by themselves (RFC 9113, 8.7).
+const REFUSED = "refused";
 const problems = [];
 let requests = 0;
 
@@ -21,7 +23,7 @@ const get = (session, path) =>
     const stream = session.request({ ":path": path, ":authority": domain });
     stream.setTimeout(30_000, () => stream.destroy(new Error("no answer in 30 seconds")));
     stream.on("response", (headers) => (status = headers[":status"]));
-    stream.on("error", (error) => resolve(String(error)));
+    stream.on("error", (error) => resolve(stream.rstCode === constants.NGHTTP2_REFUSED_STREAM ? REFUSED : String(error)));
     stream.on("end", () => resolve(status === 200 ? "" : `answered ${status}`));
     stream.on("close", () => resolve("closed without an answer"));
     stream.resume();
@@ -36,7 +38,12 @@ async function visit(number) {
       session = open();
     }
     const path = PAGES[requests++ % PAGES.length];
-    const problem = await get(session, path);
+    let problem = await get(session, path);
+    if (problem === REFUSED) {
+      session.close();
+      session = open();
+      problem = await get(session, path);
+    }
     if (problem) problems.push(`${new Date().toISOString().slice(11, 23)} ${path}: ${problem}`);
     await new Promise((resolve) => setTimeout(resolve, 50));
   }

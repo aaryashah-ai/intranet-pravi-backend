@@ -25,7 +25,7 @@ A panel made up entirely of super admins has optional feedback. The legacy globa
 - `PUT /interview-rounds/{position}/questions/`: `forms.edit`. Body:
   `{"questions": [...]}`; does not rename a round or change the number of rounds.
 - Each question has a UUID `id`, `label`, and `kind`: `agreement`, `rating`, `yes_no`, or `written`.
-  A `yes_no` answer is `true`, `false` or the text `Clarified, yes`.
+  A `yes_no` answer is `true` or `false`. The `result` of feedback is `cleared`, `rejected` or `clarified` (not sure).
   Up to 50 questions per round; IDs are unique within that round. Ratings use 1–5.
 
 No guessed production feedback form is seeded. Configure the approved questions.
@@ -36,12 +36,12 @@ previous answers. All saved questions require an answer when feedback is submitt
 ## Schedule, read, move and cancel
 
 - `POST /applications/{id}/interviews/` (`interviews.schedule`, 201):
-  `request_id`, `round`, `panel_ids` (one or two employee IDs), `starts_at`, `ends_at`.
+  `request_id`, `round`, `panel_ids` (one or two employee IDs), `starts_at`, `ends_at`. Optional `feedback_needed` (default true): with false nobody is asked for feedback on this round.
 - `GET /applications/{id}/interviews/`: schedulers see the application's interview
   history; interviewers see their own assigned panels only.
 - `GET /interviews/{id}/`: scheduler or assigned panel member with `interviews.take`.
 - `POST /interviews/{id}/reschedule/`: scheduler, or HR with `candidates.manage`; `request_id`, `expected_revision`,
-  new `starts_at`/`ends_at`, nonblank `reason`. Optional `panel_ids` replaces the interviewers; left out, they stay.
+  new `starts_at`/`ends_at`, nonblank `reason`. Optional `panel_ids` replaces the interviewers; left out, they stay. Optional `feedback_needed` changes whether feedback is asked for.
   People taken off are notified, and the meeting provider does not change.
 - `POST /interviews/{id}/cancel/`: scheduler; `request_id`, `expected_revision`, `reason`. The candidate waits to be scheduled again.
 - `POST /interviews/{id}/confirm/`: panel or scheduler, after the end time; `request_id`, `took_place`, `reason` when it did not.
