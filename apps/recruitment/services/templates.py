@@ -10,6 +10,11 @@ from apps.recruitment.services.commands import once
 
 TOKEN = re.compile(r'{{\s*([a-z_]+)\s*}}')
 ALLOWED = {'candidate_name', 'job_title'}
+# Emails about a step: the step, the kind of template, and the answer at any other step.
+KINDS = {
+    'rejection': ('rejected', 'candidate_rejection', 'Only rejected applications can receive a rejection email'),
+    'on_hold': ('on_hold', 'candidate_on_hold', 'Only applications on hold can receive an on-hold email'),
+}
 
 
 def validate_text(subject, body):
@@ -58,35 +63,55 @@ def patch(actor, template_id, changes):
     return queries.get(template_id)
 
 
+def active_template(template_id, kind):
+    template = found(queries.get(template_id), 'Template')
+    if not template['is_active'] or not template['key'].startswith(kind):
+        raise HttpError(400, 'Choose an active template of the right kind')
+    return template
+
+
+def send(actor, application, key, subject, body, template_id=None):
+    """Fill in the placeholders and queue one email to a candidate."""
+    validate_text(subject, body)
+    values = {'candidate_name': application['full_name'], 'job_title': application['job_title']}
+    subject = TOKEN.sub(lambda match: values[match.group(1)], subject)
+    body = TOKEN.sub(lambda match: values[match.group(1)], body)
+    if '\n' in subject or '\r' in subject:
+        raise HttpError(400, 'Rendered email subject contains a newline')
+    return enqueue(dedupe_key=key, application_id=application['id'], created_by=actor.id, channel='email',
+                   to_email=application['email'], subject=subject, body=body, template_id=template_id, data=values)
+
+
 @write_transaction
 def queue_rejection(actor, application_id, payload):
+    return _queue('rejection', actor, application_id, payload)
+
+
+@write_transaction
+def queue_on_hold(actor, application_id, payload):
+    return _queue('on_hold', actor, application_id, payload)
+
+
+def _queue(kind, actor, application_id, payload):
+    step, template_kind, only_for = KINDS[kind]
     actor = current_actor(actor)
     require_permission(actor, 'candidates.manage')
     application = found(applications.get(actor, application_id), 'Application')
     locked = workflow.lock_application(application_id)
     def run():
-        if locked['stage'] != 'rejected':
-            raise HttpError(409, 'Only rejected applications can receive a rejection email')
-        episode = found(queries.rejection_episode(application_id), 'Rejection history')
-        key = f"rejection:{application_id}:{episode['id']}"
+        if locked['step'] != step:
+            raise HttpError(409, only_for)
+        episode = found(queries.step_episode(application_id, step), 'Step history')
+        key = f"{kind}:{application_id}:{episode['id']}"
         existing = queries.outbox_by_key(key)
         if existing:
             return {'message_id': str(existing['id'])}
         if application['email'] is None:
             raise HttpError(409, 'This candidate has been anonymized')
-        template = found(queries.get(payload.template_id), 'Template')
-        if not template['is_active']:
-            raise HttpError(400, 'Choose an active rejection template')
-        validate_text(template['subject'], template['body'])
-        values = {'candidate_name': application['full_name'], 'job_title': application['job_title']}
-        subject = TOKEN.sub(lambda match: values[match.group(1)], template['subject'])
-        body = TOKEN.sub(lambda match: values[match.group(1)], template['body'])
-        if '\n' in subject or '\r' in subject:
-            raise HttpError(400, 'Rendered email subject contains a newline')
-        result = enqueue(dedupe_key=key, application_id=application_id, created_by=actor.id, channel='email',
-                         to_email=application['email'], subject=subject, body=body, template_id=template['id'], data=values)
-        record_event(actor_id=actor.id, action='rejection_email.queued', entity='applications', entity_id=application_id,
+        template = active_template(payload.template_id, template_kind)
+        result = send(actor, application, key, template['subject'], template['body'], template['id'])
+        record_event(actor_id=actor.id, action=f'{kind}_email.queued', entity='applications', entity_id=application_id,
                      old_value={}, new_value={'outbox_id': str(result['id']), 'template_id': str(template['id'])})
         return {'message_id': str(result['id'])}
-    result = once(actor, f'rejection:{application_id}', payload.request_id, payload.model_dump(), run, application_id)
+    result = once(actor, f'{kind}:{application_id}', payload.request_id, payload.model_dump(), run, application_id)
     return queries.message(result['message_id'], application_id)

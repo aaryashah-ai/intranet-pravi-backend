@@ -11,7 +11,7 @@ from django.db import connection, connections
 from django.utils import timezone
 from ninja.errors import HttpError
 from apps.common.authentication import AuthenticatedUser
-from apps.recruitment.api.interview_schemas import Schedule, Submission, Reschedule
+from apps.recruitment.api.interview_schemas import Confirmation, Schedule, Submission, Reschedule
 from apps.recruitment.services import interviews as service
 
 
@@ -24,7 +24,7 @@ def test_concurrent_bookings_feedback_and_rescheduling():
             cursor.execute(sql.SQL('CREATE SCHEMA {}').format(sql.Identifier(schema)))
             try:
                 cursor.execute(sql.SQL('SET search_path TO {},public').format(sql.Identifier(schema)))
-                for name in ('0001_initial','0002_departments_and_audit','0003_google_auth','0004_recruitment_intake','0005_review_and_screening','0006_interviews','0008_interview_sync','0009_data_protection'):
+                for name in ('0001_initial','0002_departments_and_audit','0003_google_auth','0004_recruitment_intake','0005_review_and_screening','0006_interviews','0008_interview_sync','0009_data_protection','0027_ats_steps','0028_interview_approval','0029_pay_split','0030_shortlisted_and_hr_scheduling'):
                     cursor.execute((scripts/(name+'.sql')).read_text(encoding='utf-8'))
                 cursor.execute("INSERT INTO users(email,name,role) VALUES ('interviewer@example.test','Synthetic','hr') RETURNING id")
                 user_id=cursor.fetchone()[0]
@@ -38,7 +38,7 @@ def test_concurrent_bookings_feedback_and_rescheduling():
                 job_id=cursor.fetchone()[0]
                 cursor.execute("INSERT INTO candidates(full_name,email,delete_after) VALUES ('Synthetic','candidate@example.test','2029-01-01') RETURNING id")
                 candidate_id=cursor.fetchone()[0]
-                cursor.execute("INSERT INTO applications(candidate_id,job_id,channel,stage) VALUES (%s,%s,'career_page','screened') RETURNING id",(candidate_id,job_id))
+                cursor.execute("INSERT INTO applications(candidate_id,job_id,channel,step,round) VALUES (%s,%s,'career_page','schedule_pending',1) RETURNING id",(candidate_id,job_id))
                 application_id=cursor.fetchone()[0]
                 cursor.execute("INSERT INTO interview_rounds(position,name) VALUES (1,'Technical')")
                 actor=AuthenticatedUser(user_id,'interviewer@example.test','Synthetic','hr',frozenset(powers))
@@ -75,6 +75,9 @@ def test_concurrent_bookings_feedback_and_rescheduling():
                 cursor.execute('SELECT revision FROM interviews')
                 assert cursor.fetchone()[0]==2
                 cursor.execute("UPDATE interviews SET starts_at=now()-interval '2 hours',ends_at=now()-interval '1 hour'")
+                def confirmation():
+                    return Confirmation(request_id=uuid4(),took_place=True)
+                assert race(lambda:service.confirm(actor,interview_id,confirmation()),lambda:service.confirm(actor,interview_id,confirmation()))==[200,409]
                 def feedback():
                     return Submission(request_id=uuid4(),answers=[],note='Synthetic confidential feedback',result='cleared')
                 assert race(lambda:service.submit(actor,interview_id,feedback()),lambda:service.submit(actor,interview_id,feedback()))==[200,409]

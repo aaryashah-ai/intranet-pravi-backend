@@ -121,6 +121,10 @@ def cancel(interview_id):
         sync_attempts=0,sync_error=NULL,next_sync_at=now() WHERE id=%s""", (interview_id,))
 
 
+def confirm(interview_id, took_place, actor_id):
+    execute('UPDATE interviews SET took_place=%s,confirmed_by=%s,confirmed_at=now() WHERE id=%s', (took_place,actor_id,interview_id))
+
+
 def conflict(panel_ids, starts_at, ends_at, exclude=None):
     return fetch_one("""SELECT i.id FROM interviews i JOIN interview_panel p ON p.interview_id=i.id
         WHERE p.interviewer_id=ANY(%s::uuid[]) AND i.status='scheduled' AND i.starts_at<%s AND i.ends_at>%s
@@ -226,7 +230,7 @@ def reminder_rows(user_id=None):
     return fetch_all('''SELECT i.id,i.application_id,e.user_id,u.email FROM interviews i
         JOIN applications a ON a.id=i.application_id JOIN interview_panel p ON p.interview_id=i.id
         JOIN employees e ON e.id=p.interviewer_id JOIN users u ON u.id=e.user_id
-        WHERE i.status='scheduled' AND i.ends_at<=now() AND i.feedback_required AND a.stage='interviewing'
+        WHERE i.status='scheduled' AND i.ends_at<=now() AND i.feedback_required AND a.step IN ('scheduled','feedback_pending') AND a.round=i.round
         AND u.is_active AND u.role<>'super_admin' AND e.joined_on<=%s
         AND (e.left_on IS NULL OR e.left_on>%s)
         AND EXISTS(SELECT 1 FROM user_permissions up JOIN permissions pm ON pm.id=up.permission_id

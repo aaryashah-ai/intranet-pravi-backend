@@ -4,8 +4,8 @@ from apps.common.db.queries import execute, fetch_all, fetch_one
 from apps.common.security.fields import SCREENING_CALLS
 from apps.recruitment.queries.applications import application_scope
 
-FIELDS = ('outcome', 'callback_at', 'experience_years', 'current_pay', 'expected_pay', 'notice_period_days',
-          'can_join_from', 'city', 'willing_to_relocate', 'work_mode', 'other_offers', 'reason_for_moving',
+FIELDS = ('outcome', 'callback_at', 'experience_years', 'current_pay', 'current_pay_variable',
+          'expected_pay', 'expected_pay_variable', 'notice_period_days', 'can_join_from', 'city', 'willing_to_relocate', 'work_mode', 'other_offers', 'reason_for_moving',
           'recommendation', 'notes')
 
 
@@ -34,15 +34,15 @@ def count_to_call(actor):
     scope, params = application_scope(actor)
     return fetch_one("""SELECT COUNT(*) AS n FROM applications a LEFT JOIN LATERAL (
         SELECT sc.outcome FROM screening_calls sc WHERE sc.application_id=a.id ORDER BY called_at DESC,id DESC LIMIT 1
-        ) latest ON TRUE WHERE a.stage='shortlisted' AND latest.outcome IS DISTINCT FROM 'call_back'
-        AND (SELECT screening_call FROM settings WHERE singleton) AND (""" + scope + ')', params)['n']
+        ) latest ON TRUE WHERE a.step='screening_pending' AND latest.outcome IS DISTINCT FROM 'call_back'
+        AND (""" + scope + ')', params)['n']
 
 
 def callbacks(actor, through, limit, offset):
     scope, params = application_scope(actor)
     query = """SELECT latest.* FROM applications a JOIN LATERAL (
         SELECT sc.* FROM screening_calls sc WHERE sc.application_id=a.id ORDER BY called_at DESC,id DESC LIMIT 1
-        ) latest ON TRUE WHERE a.stage='shortlisted' AND latest.outcome='call_back'
+        ) latest ON TRUE WHERE a.step='screening_pending' AND latest.outcome='call_back'
         AND latest.callback_at<=%s AND (""" + scope + ')'
     params = (through, *params)
     total = fetch_one('SELECT COUNT(*) AS n FROM (' + query + ') matching', params)['n']

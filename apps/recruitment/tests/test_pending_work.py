@@ -8,7 +8,7 @@ from django.core.management import call_command
 from apps.common.db.queries import execute, fetch_all, fetch_one
 from apps.recruitment.api import routes
 from .test_interviews import finish, post, schedule, send_feedback, setup_interviews  # noqa: F401
-from .test_reviews import reviewers  # noqa: F401
+from .test_reviews import pending, reviewers  # noqa: F401
 from .test_screening_workflow import hr, shortlisted  # noqa: F401
 
 pytestmark = pytest.mark.django_db
@@ -38,30 +38,27 @@ def test_home_needs_sign_in_and_hides_work_a_person_cannot_do(client, staff):
     assert home(staff(role='hr', permissions={'calls.log'})[1])['calls'] is None
 
 
-def test_review_count_is_personal(reviewers, submit):  # noqa: F811
-    submit()
+def test_review_count_is_personal(reviewers, pending):  # noqa: F811
     main, helper = reviewers
     assert home(main[1])['reviews'] == main[1].get(BASE + 'reviews/mine/').json()['total'] == 1
     assert home(helper[1])['reviews'] == 0
 
 
 def test_call_and_callback_counts(shortlisted, hr):  # noqa: F811
-    def pending():
+    def waiting():
         counts = home(hr[1])
         return counts['calls'], counts['callbacks']
     path = f"applications/{shortlisted['id']}/calls/"
-    assert pending() == (1, 0)
+    assert waiting() == (1, 0)
     assert post(hr[1], path, {'outcome': 'no_answer'}).status_code == 200
-    assert pending() == (1, 0)
+    assert waiting() == (1, 0)
     assert post(hr[1], path, {'outcome': 'call_back', 'callback_at': '2099-01-01T10:00:00+05:30'}).status_code == 200
-    assert pending() == (0, 0)  # Agreed for a later day.
+    assert waiting() == (0, 0)  # Agreed for a later day.
     execute("UPDATE screening_calls SET callback_at=now() WHERE outcome='call_back'")
-    assert pending() == (0, 1)
+    assert waiting() == (0, 1)
     assert hr[1].get(BASE + 'screening-callbacks/').json()['total'] == 1
     assert post(hr[1], path, {'outcome': 'no_answer'}).status_code == 200
-    assert pending() == (1, 0)
-    execute('UPDATE settings SET screening_call=false')
-    assert pending() == (0, 0)
+    assert waiting() == (1, 0)
 
 
 def test_feedback_and_skip_counts(setup_interviews, admin):  # noqa: F811

@@ -113,7 +113,9 @@ def patch_own_record(actor, changes):
 def directory(actor, *, permission, limit, offset):
     full_access = any(has_permission(actor, key) for key in (
         "people.manage", "departments.manage", "leave.manage", "leave.requests", "leave.view"))
-    if not full_access:
+    # HR picks approvers and may change who takes a booked interview.
+    picks_for_candidates = permission is not None and has_permission(actor, "candidates.manage")
+    if not (full_access or picks_for_candidates):
         if permission == "reviews.do":
             require_permission(actor, "reviews.assign")
         elif permission == "interviews.take":

@@ -24,7 +24,9 @@ from apps.people.services.common import today
 from apps.people.services.employees import create_employee, patch_employee
 from apps.people.services.users import create_person
 from apps.recruitment.api.interview_schemas import Configuration, Question, Round, Schedule
-from apps.recruitment.api.workflow_schemas import CallInput, ImportRow, ReviewDecision, StageChange
+from apps.recruitment.api.workflow_schemas import (
+    ApprovalDecision, ApprovalRequest, CallInput, ImportRow, ReviewDecision, ReviewShare, SelectedAssignment,
+)
 from apps.recruitment.services import imports, interviews, jobs, screening, workflow
 
 DEPARTMENTS = {'Delivery': 'admin2', 'Strategy': 'admin2', 'Operations': 'admin1'}
@@ -112,17 +114,35 @@ JOBS = [  # Address, title, department, hiring manager, status, description
      'Experience: 2–4 years. Design reports, presentations and campaign material that make research easy to '
      'understand. A portfolio of print and digital work is needed.'),
 ]
-CANDIDATES = [  # Name, city, years, degree, job, stage to reach
+CANDIDATES = [  # Name, city, years, degree, job, step to reach
     ('Tara Pillai', 'Surat', 4, 'MBA', 0, 'applied'),
-    ('Nikhil Jain', 'Jaipur', 5, 'Master of Public Policy', 0, 'in_review'),
-    ('Ritu Saxena', 'Vadodara', 6, 'MA Political Science', 0, 'shortlisted'),
-    ('Farhan Ali', 'Hyderabad', 6, 'MBA Marketing', 1, 'screened'),
-    ('Sneha Patil', 'Mumbai', 5, 'MA Mass Communication', 1, 'interviewing'),
+    ('Nikhil Jain', 'Jaipur', 5, 'Master of Public Policy', 0, 'shortlist_pending'),
+    ('Zoya Siddiqui', 'Lucknow', 4, 'MA Public Administration', 0, 'screening_pending'),
+    ('Ritu Saxena', 'Vadodara', 6, 'MA Political Science', 0, 'screening_pending'),
+    ('Arnav Desai', 'Surat', 5, 'MBA', 0, 'screened'),
+    ('Farhan Ali', 'Hyderabad', 6, 'MBA Marketing', 1, 'schedule_pending'),
+    ('Sneha Patil', 'Mumbai', 5, 'MA Mass Communication', 1, 'scheduled'),
     ('Manav Gupta', 'Delhi', 1, 'BA Economics', 0, 'rejected'),
     ('Lakshmi Krishnan', 'Chennai', 3, 'B.Des Communication Design', 2, 'applied'),
-    ('Dev Malhotra', 'Ahmedabad', 2, 'BFA Applied Arts', 2, 'in_review'),
+    ('Dev Malhotra', 'Ahmedabad', 2, 'BFA Applied Arts', 2, 'shortlist_pending'),
 ]
-REASON = 'Demo data'
+# The interview feedback form Pravi uses. Overall, the verdict and the confidential choice are part of every form.
+FEEDBACK_FORM = [
+    *((label, 'agreement') for label in (
+        'The candidate was able to communicate his/her thoughts clearly',
+        'The candidate was able to structure his/her thoughts',
+        'The candidate demonstrated the ability to break down complex problems into manageable components',
+        'The candidate demonstrated good awareness of current affairs',
+        'The candidate carries himself/herself in a professional manner',
+        'The candidate demonstrated confidence and composure during the interaction',
+        'The candidate maintained clarity and brevity in communication',
+        'The candidate is a cultural fit in terms of the organisation’s work environment and expectations',
+        'The candidate can potentially build a long-term career at Pravi')),
+    ('Background', 'written'),
+    ('Observations', 'written'),
+]
+# In the order candidates reach them. Each candidate walks through every step up to theirs.
+PATH = ('applied', 'shortlist_pending', 'screening_pending', 'screened', 'approval_pending', 'schedule_pending', 'scheduled')
 
 
 def demo_letter(text):
@@ -335,41 +355,38 @@ class Command(BaseCommand):
                 WHERE a.job_id = ANY(%s)""", (created,)):
             applications[row['full_name']] = row['id']
 
-        def reopen(name):
-            workflow.manual_stage(hr, applications[name], StageChange(request_id=uuid4(), stage='applied', reason=REASON))
+        if not interviews.configuration(self.owner)['rounds']:
+            interviews.configure(self.owner, Configuration(reminder_time=time(10), rounds=[
+                Round(name=f'Round {number}', questions=[Question(id=uuid4(), label=label, kind=kind) for label, kind in FEEDBACK_FORM])
+                for number in (1, 2, 3)]))
 
-        # New applications wait in "applied" until a main reviewer is set; later ones go straight to review.
-        for name, *_, stage in CANDIDATES:
-            if stage == 'applied':
-                reopen(name)
-        workflow.patch_settings(self.owner, {'main_reviewer_id': self.employees['manager1'],
-                                             'helper_reviewer_id': self.employees['manager2'], 'screening_call': True})
-        reviewer = self.actor(self.users['manager1'])
-        for name, *_, stage in CANDIDATES:
-            if stage == 'applied':
-                continue
-            reopen(name)
-            if stage == 'in_review':
-                continue
-            review = fetch_one("SELECT id FROM reviews WHERE application_id = %s AND status = 'pending'",
-                               (applications[name],))
-            workflow.decide(reviewer, review['id'], ReviewDecision(
-                request_id=uuid4(), decision='not_shortlist' if stage == 'rejected' else 'shortlist',
-                reason='Not enough experience for this role' if stage == 'rejected' else 'Good match for the role'))
-            if stage in ('screened', 'interviewing'):
+        def walk(name, manager, target):
+            """Take one candidate through the normal actions until they reach their step."""
+            reached = PATH.index('shortlist_pending' if target == 'rejected' else target)
+            if reached >= 1:
+                workflow.assign_selected(hr, SelectedAssignment(request_id=uuid4(), shares=[
+                    ReviewShare(reviewer_id=self.employees[manager], application_ids=[applications[name]])]))
+            if reached >= 2 or target == 'rejected':
+                review = fetch_one("SELECT id FROM reviews WHERE application_id = %s AND status = 'pending'",
+                                   (applications[name],))
+                workflow.decide(self.actor(self.users[manager]), review['id'], ReviewDecision(
+                    request_id=uuid4(), decision='not_shortlist' if target == 'rejected' else 'shortlist',
+                    reason='Not enough experience for this role' if target == 'rejected' else 'Good match for the role'))
+            if reached >= 3:
                 screening.log_call(hr, applications[name], CallInput(
                     request_id=uuid4(), outcome='connected', current_pay=900000, expected_pay=1200000,
                     notice_period_days=30, work_mode='Hybrid', recommendation='proceed', notes='Clear communication'))
-
-        if not interviews.configuration(self.owner)['rounds']:
-            interviews.configure(self.owner, Configuration(reminder_time=time(10), rounds=[
-                Round(name=name, questions=[
-                    Question(id=uuid4(), label=label, kind='rating'),
-                    Question(id=uuid4(), label='What stood out?', kind='written'),
-                ]) for name, label in (('Case discussion', 'Problem solving'), ('Team fit', 'Communication'))]))
-        starts = datetime.combine(self.working_day(2), time(11), tzinfo=interviews.LOCAL)
-        for name, *_, stage in CANDIDATES:
-            if stage == 'interviewing':
-                interviews.schedule(hr, applications[name], Schedule(
+            if reached >= 4:
+                workflow.request_approval(hr, ApprovalRequest(
+                    request_id=uuid4(), application_ids=[applications[name]], approver_id=self.employees[manager]))
+            if reached >= 5:
+                workflow.decide_approval(self.actor(self.users[manager]), applications[name],
+                                         ApprovalDecision(request_id=uuid4(), decision='approved'))
+            if reached >= 6:
+                starts = datetime.combine(self.working_day(2), time(11), tzinfo=interviews.LOCAL)
+                interviews.schedule(self.owner, applications[name], Schedule(
                     request_id=uuid4(), round=1, panel_ids=[self.employees['manager1'], self.employees['manager2']],
                     starts_at=starts, ends_at=starts + timedelta(hours=1)))
+
+        for name, *_, job, step in CANDIDATES:
+            walk(name, JOBS[job][3], step)

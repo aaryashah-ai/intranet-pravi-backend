@@ -7,7 +7,7 @@ from apps.recruitment.api.workflow_schemas import EmailOut, RejectionRequest, Te
 from apps.recruitment.queries import applications, templates as queries
 from apps.recruitment.services import templates
 
-router = Router(tags=['rejection templates and messages'])
+router = Router(tags=['candidate email templates and messages'])
 
 
 @router.get('/email-templates/', response=list[TemplateOut])
@@ -30,8 +30,13 @@ def request_rejection_email(request, application_id: UUID, payload: RejectionReq
     return Status(202, templates.queue_rejection(request.auth, application_id, payload))
 
 
+@router.post('/applications/{application_id}/on-hold-email/', response={202: EmailOut})
+def request_on_hold_email(request, application_id: UUID, payload: RejectionRequest):
+    return Status(202, templates.queue_on_hold(request.auth, application_id, payload))
+
+
 @router.get('/applications/{application_id}/emails/', response=Page[EmailOut])
-def rejection_history(request, application_id: UUID, limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
+def email_history(request, application_id: UUID, limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
     require_permission(request.auth, 'candidates.manage')
     found(applications.get(request.auth, application_id), 'Application')
     return queries.messages(application_id, limit, offset)

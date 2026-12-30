@@ -43,12 +43,21 @@ def department():
 
 
 @pytest.fixture
-def make_job(admin, department):
-    def make(status='open', live=True):
+def manager(staff):
+    """The hiring manager of every test job."""
+    actor, client = staff(role='employee', permissions={'reviews.do'})
+    employee_id = fetch_one("INSERT INTO employees (user_id,job_title,joined_on) VALUES (%s,'Manager','2020-01-01') RETURNING id", (actor.id,))['id']
+    return actor, client, employee_id
+
+
+@pytest.fixture
+def make_job(admin, department, manager):
+    def make(status='open', live=True, **values):
         client = admin[1]
         response = client.post('/api/v1/recruitment/jobs/', data={
             'slug': 'engineer-' + uuid4().hex[:10], 'title': 'Engineer', 'department_id': str(department),
             'location': 'Ahmedabad', 'description': 'Build software', 'status': status,
+            'hiring_manager_id': str(manager[2]), **values,
         }, content_type='application/json')
         assert response.status_code == 201, response.content
         job = response.json()

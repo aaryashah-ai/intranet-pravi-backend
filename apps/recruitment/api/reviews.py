@@ -3,9 +3,9 @@ from ninja import Query, Router
 from apps.common.authorization import require_permission
 from apps.people.api.schemas import Page
 from apps.recruitment.api.workflow_schemas import (
-    AssignmentBatch, AssignmentPool, AssignmentResult, ReviewDecision, ReviewOut,
-    ReviewSettingsOut, ReviewSettingsPatch, ReviewStatus, StageChange, StageResult,
-    HistoryOut, ReviewJob, SelectedAssignment,
+    ApprovalDecision, ApprovalRequest, AssignmentResult, Move, MoveResult, ReviewDecision, ReviewOut,
+    ReviewSettingsOut, ReviewSettingsPatch, ReviewStatus,
+    HistoryOut, ReviewJob, SelectedAssignment, StepOut,
 )
 from apps.recruitment.queries import workflow as queries
 from apps.recruitment.services import workflow
@@ -29,17 +29,6 @@ def update_recruitment_settings(request, payload: ReviewSettingsPatch):
     return workflow.patch_settings(request.auth, payload.model_dump(exclude_unset=True))
 
 
-@router.get('/reviews/pool/', response=list[AssignmentPool])
-def assignment_pool(request, job_id: UUID):
-    require_permission(request.auth, 'reviews.assign')
-    return queries.pool(job_id)
-
-
-@router.post('/reviews/assign/', response=AssignmentResult)
-def assign_reviews(request, payload: AssignmentBatch):
-    return workflow.assign_batch(request.auth, payload)
-
-
 @router.post('/reviews/assign-selected/', response=AssignmentResult)
 def assign_selected_reviews(request, payload: SelectedAssignment):
     return workflow.assign_selected(request.auth, payload)
@@ -56,9 +45,19 @@ def decide_review(request, review_id: UUID, payload: ReviewDecision):
     return workflow.decide(request.auth, review_id, payload)
 
 
-@router.post('/applications/{application_id}/stage/', response=StageResult)
-def change_stage(request, application_id: UUID, payload: StageChange):
-    return workflow.manual_stage(request.auth, application_id, payload)
+@router.post('/moves/', response=MoveResult)
+def move(request, payload: Move):
+    return workflow.move(request.auth, payload)
+
+
+@router.post('/approvals/request/', response=MoveResult)
+def request_approval(request, payload: ApprovalRequest):
+    return workflow.request_approval(request.auth, payload)
+
+
+@router.post('/applications/{application_id}/approval/', response=StepOut)
+def decide_approval(request, application_id: UUID, payload: ApprovalDecision):
+    return workflow.decide_approval(request.auth, application_id, payload)
 
 
 @router.get('/applications/{application_id}/history/', response=HistoryOut)

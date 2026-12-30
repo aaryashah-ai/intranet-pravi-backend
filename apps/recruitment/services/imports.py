@@ -144,7 +144,7 @@ def persist(actor, job_id, request_id, dry_run, rows, digest):
                 continue
             application_id = queries.insert_application(candidate['id'], job_id, actor.id)
             record_event(actor_id=actor.id, action='applications.imported', entity='applications', entity_id=application_id,
-                         old_value={}, new_value={'job_id': str(job_id), 'stage': 'on_hold', 'channel': 'import'})
+                         old_value={}, new_value={'job_id': str(job_id), 'step': 'applied', 'channel': 'import'})
             imported += 1
             report.append(dict(row=number, status='imported'))
         return dict(dry_run=dry_run, imported=imported, rows=report)

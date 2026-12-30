@@ -6,32 +6,20 @@ from uuid import UUID
 from ninja import Schema
 from pydantic import AwareDatetime, Field, StrictBool, StringConstraints
 from apps.people.api.schemas import Input, Name, ShortText
+from apps.recruitment.steps import Step
 
 Note = Annotated[str, StringConstraints(strip_whitespace=True, max_length=4000)]
+Subject = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+Body = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=10000)]
 ReviewStatus = Literal['pending', 'done', 'withdrawn']
 
 
 class ReviewSettingsPatch(Input):
-    main_reviewer_id: UUID | None = None
-    helper_reviewer_id: UUID | None = None
     review_hours: int | None = Field(None, ge=1, le=720)
-    screening_call: StrictBool | None = None
 
 
 class ReviewSettingsOut(Schema):
-    main_reviewer_id: UUID | None
-    helper_reviewer_id: UUID | None
     review_hours: int
-    screening_call: bool
-
-
-class AssignmentPool(Schema):
-    id: UUID
-    job_id: UUID
-    stage: str
-    review_id: UUID | None
-    reviewer_id: UUID | None
-    due_at: datetime | None
 
 
 class ReviewJob(Schema):
@@ -39,13 +27,6 @@ class ReviewJob(Schema):
     title: str
     department_id: UUID
     location: str
-
-
-class AssignmentBatch(Input):
-    request_id: UUID
-    job_id: UUID
-    main_application_ids: list[UUID] = Field(max_length=500)
-    helper_application_ids: list[UUID] = Field(default_factory=list, max_length=500)
 
 
 class ReviewShare(Input):
@@ -87,21 +68,74 @@ class ReviewDecision(Input):
     reason: Note | None = None
 
 
-class StageChange(Input):
+class Move(Input):
     request_id: UUID
-    stage: Literal['applied', 'on_hold', 'rejected', 'withdrawn']
-    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
+    application_ids: list[UUID] = Field(min_length=1, max_length=500)
+    # Where the page showed them. The move is refused if somebody else was faster.
+    from_step: Step
+    round: int | None = Field(None, ge=1, le=6)
+    to: Literal['screening_pending', 'schedule_pending', 'call_pending', 'on_hold', 'rejected', 'withdrawn', 'back']
+    reason: Note | None = None
 
 
-class StageResult(Schema):
-    application_id: UUID
-    stage: str
+class ApprovalRequest(Input):
+    request_id: UUID
+    application_ids: list[UUID] = Field(min_length=1, max_length=500)
+    approver_id: UUID
+
+
+class ApprovalDecision(Input):
+    request_id: UUID
+    decision: Literal['approved', 'declined']
+    reason: Note | None = None
+
+
+class MoveResult(Schema):
+    moved: int
+
+
+class StepOut(Schema):
+    step: Step
+
+
+class OfferCall(Input):
+    request_id: UUID
+    outcome: Literal['communicated', 'no_answer', 'declined']
+    reason: Note | None = None
+
+
+class OfferCallOut(Schema):
+    called_by: UUID
+    called_at: datetime
+    outcome: str
+
+
+class OfferEmail(Input):
+    request_id: UUID
+    template_id: UUID | None = None
+    subject: Subject
+    body: Body
+
+
+class OfferAnswer(Input):
+    request_id: UUID
+    answer: Literal['accepted', 'rejected']
+    joining_on: date | None = None
+    reason: Note | None = None
+
+
+class Joining(Input):
+    request_id: UUID
+    result: Literal['joined', 'did_not_join', 'date']
+    joining_on: date | None = None
+    reason: Note | None = None
 
 
 class StageHistory(Schema):
     id: int
     from_stage: str | None
     to_stage: str
+    round: int | None
     changed_by: UUID | None
     reason: str | None
     changed_at: datetime
@@ -127,7 +161,9 @@ class CallInput(Input):
     callback_at: AwareDatetime | None = None
     experience_years: Decimal | None = Field(None, ge=0, le=100, max_digits=5, decimal_places=2)
     current_pay: int | None = Field(None, ge=0, le=2147483647)
+    current_pay_variable: int | None = Field(None, ge=0, le=2147483647)  # Part of current_pay. The rest is fixed.
     expected_pay: int | None = Field(None, ge=0, le=2147483647)
+    expected_pay_variable: int | None = Field(None, ge=0, le=2147483647)
     notice_period_days: int | None = Field(None, ge=0, le=1095)
     can_join_from: date | None = None
     city: ShortText | None = None
@@ -135,7 +171,8 @@ class CallInput(Input):
     work_mode: ShortText | None = None
     other_offers: Note | None = None
     reason_for_moving: Note | None = None
-    recommendation: Literal['proceed', 'hold', 'reject'] | None = None
+    recommendation: Literal['proceed', 'reject'] | None = None
+    approver_id: UUID | None = None  # Sends them straight to this person for approval.
     notes: Note | None = None
 
 
@@ -148,7 +185,9 @@ class CallOut(Schema):
     callback_at: datetime | None
     experience_years: Decimal | None
     current_pay: int | None
+    current_pay_variable: int | None
     expected_pay: int | None
+    expected_pay_variable: int | None
     notice_period_days: int | None
     can_join_from: date | None
     city: str | None
@@ -161,16 +200,16 @@ class CallOut(Schema):
 
 
 class TemplateCreate(Input):
-    key: Annotated[str, StringConstraints(pattern=r'^candidate_rejection(?:_[a-z0-9]+)*$', max_length=100)]
+    key: Annotated[str, StringConstraints(pattern=r'^(?:candidate_rejection|candidate_on_hold|offer)(?:_[a-z0-9]+)*$', max_length=100)]
     name: Name
-    subject: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
-    body: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=10000)]
+    subject: Subject
+    body: Body
 
 
 class TemplatePatch(Input):
     name: Name | None = None
-    subject: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)] | None = None
-    body: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=10000)] | None = None
+    subject: Subject | None = None
+    body: Body | None = None
     is_active: StrictBool | None = None
 
 
@@ -181,7 +220,7 @@ class TemplateOut(Schema):
     subject: str
     body: str
     is_active: bool
-    updated_by: UUID
+    updated_by: UUID | None  # None for wording that comes with the system and was never edited.
     updated_at: datetime
 
 
@@ -192,6 +231,7 @@ class RejectionRequest(Input):
 
 class EmailOut(Schema):
     id: UUID
+    kind: Literal['rejection', 'on_hold', 'offer']
     created_by: UUID | None
     template_id: UUID | None
     to_email: str

@@ -52,6 +52,4 @@ def persist(slug, payload, file_name, mime_type, content):
     # Public requests cannot overwrite an existing candidate's profile or previous consent.
     queries.save_material(application_id, now, payload.consent_version, file_name, mime_type, content)
     record_event(actor_id=None, action='applications.received', entity='applications', entity_id=application_id,
-                 old_value={}, new_value={'source': 'public', 'job_id': str(job['id']), 'channel': channel['platform'], 'stage': 'applied'})
-    from apps.recruitment.services.workflow import auto_assign
-    auto_assign(application_id)
+                 old_value={}, new_value={'source': 'public', 'job_id': str(job['id']), 'channel': channel['platform'], 'step': 'applied'})

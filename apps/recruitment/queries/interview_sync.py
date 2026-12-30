@@ -4,13 +4,13 @@ from apps.common.security.fields import CANDIDATES
 
 
 def claim():
-    """Lease the next due interview. Candidates off the interviewing stage are never newly invited."""
+    """Lease the next due interview. Only candidates still booked are newly invited."""
     return fetch_one("""UPDATE interviews SET sync_attempts=sync_attempts+1,
         sync_lease_until=clock_timestamp()+interval '5 minutes' WHERE id=(
         SELECT i.id FROM interviews i JOIN applications a ON a.id=i.application_id
         WHERE i.integration_status='pending' AND i.next_sync_at<=clock_timestamp()
         AND (i.sync_lease_until IS NULL OR i.sync_lease_until<=clock_timestamp())
-        AND (i.status='cancelled' OR (i.ends_at>clock_timestamp() AND a.stage='interviewing'))
+        AND (i.status='cancelled' OR (i.ends_at>clock_timestamp() AND a.step='scheduled'))
         ORDER BY i.starts_at,i.id LIMIT 1 FOR UPDATE OF i SKIP LOCKED) RETURNING *""")
 
 
