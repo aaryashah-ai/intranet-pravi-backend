@@ -285,15 +285,15 @@ class ImportRow(Input):
     masters: ShortText | None = None
 
 
-class ReferredPerson(ImportRow):
+class ZipPerson(ImportRow):
     file: Annotated[str, StringConstraints(min_length=1, max_length=1000)]
     referred_by: UUID | None = None
 
 
-ReferredPeople = Annotated[list[ReferredPerson], Field(min_length=1, max_length=50)]
+ZipPeople = Annotated[list[ZipPerson], Field(min_length=1, max_length=50)]
 
 
-class ReferredResult(Schema):
+class ZipResult(Schema):
     added: int
     already_applied: list[str]  # Names of the people who already applied for this job.
 

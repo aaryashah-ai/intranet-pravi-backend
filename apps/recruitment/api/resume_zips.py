@@ -1,3 +1,4 @@
+from typing import Literal
 from uuid import UUID
 
 from ninja import File, Form, Router
@@ -5,11 +6,11 @@ from ninja.errors import HttpError
 from ninja.files import UploadedFile
 from pydantic import TypeAdapter, ValidationError
 
-from apps.recruitment.api.workflow_schemas import ReferredPeople, ReferredResult, ZipResumes
+from apps.recruitment.api.workflow_schemas import ZipPeople, ZipResult, ZipResumes
 from apps.recruitment.services import resume_zips
 
-router = Router(tags=['referred candidates'])
-PEOPLE = TypeAdapter(ReferredPeople)
+router = Router(tags=['candidates from a ZIP'])
+PEOPLE = TypeAdapter(ZipPeople)
 
 
 def only(request, *fields):
@@ -25,14 +26,15 @@ def read_resume_zip(request, job_id: Form[UUID], file: File[UploadedFile]):
     return resume_zips.read_zip(request.auth, job_id, file)
 
 
-@router.post('/resume-zips/', response=ReferredResult)
-def add_referred_candidates(request, job_id: Form[UUID], request_id: Form[UUID], people: Form[str], file: File[UploadedFile]):
+@router.post('/resume-zips/', response=ZipResult)
+def add_from_resume_zip(request, job_id: Form[UUID], request_id: Form[UUID], channel: Form[Literal['referral', 'import']],
+                        people: Form[str], file: File[UploadedFile]):
     """The same ZIP again, with the list HR has checked as JSON in people."""
-    only(request, 'job_id', 'request_id', 'people')
+    only(request, 'job_id', 'request_id', 'channel', 'people')
     try:
         checked = PEOPLE.validate_json(people)
     except ValidationError as exc:
         where = exc.errors()[0]['loc']
         raise HttpError(422, f"Check the {str(where[-1]).replace('_', ' ')} of person {int(where[0]) + 1}" if len(where) > 1
                         else 'Send between 1 and 50 people') from exc
-    return resume_zips.add_referred(request.auth, job_id, request_id, checked, file)
+    return resume_zips.add_people(request.auth, job_id, request_id, channel, checked, file)

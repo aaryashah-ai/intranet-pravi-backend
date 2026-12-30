@@ -64,8 +64,9 @@ def read(client, job, content):
     return client.post(f'{URL}read/', {'job_id': job['id'], 'file': as_file(content)})
 
 
-def add(client, job, content, people, request_id=None):
-    return client.post(URL, {'job_id': job['id'], 'request_id': request_id or str(uuid4()), 'people': json.dumps(people),
+def add(client, job, content, people, request_id=None, channel='referral'):
+    return client.post(URL, {'job_id': job['id'], 'request_id': request_id or str(uuid4()), 'channel': channel,
+                             'people': json.dumps(people),
                              'file': as_file(content)})
 
 
@@ -120,6 +121,18 @@ def test_checked_people_are_added_with_resume_referrer_and_no_consent(admin, mak
     assert 'mail.test' not in kept and 'Asha' not in kept
     changed = add(admin[1], job, content, people[:1], request_id)
     assert changed.status_code == 409
+
+
+def test_a_normal_import_has_no_referrer(admin, make_job, manager):
+    job, content, request_id = make_job(), two_resumes(), str(uuid4())
+    refused = add(admin[1], job, content, [person(referred_by=str(manager[2]))], channel='import')
+    assert refused.status_code == 400 and count('candidates') == 0
+    assert add(admin[1], job, content, [person()], channel='email').status_code == 422
+    assert add(admin[1], job, content, [person()], request_id, 'import').json() == {'added': 1, 'already_applied': []}
+    row = admin[1].get('/api/v1/recruitment/applications/').json()['items'][0]
+    assert (row['channel'], row['step'], row['referred_by']) == ('import', 'applied', None)
+    assert count('resumes') == 1 and fetch_one("SELECT COUNT(*) AS n FROM audit_events WHERE action='applications.imported'")['n'] == 1
+    assert add(admin[1], job, content, [person()], request_id, 'referral').status_code == 409
 
 
 def test_only_the_listed_files_are_added(admin, make_job):
