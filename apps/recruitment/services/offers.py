@@ -52,7 +52,7 @@ def send_email(actor, application_id, payload):
             raise HttpError(409, 'This candidate has no email address')
         template_id = active_template(payload.template_id, 'offer')['id'] if payload.template_id else None
         key = f'offer:{application_id}:{queries.count_emails(application_id) + 1}'
-        message = send(actor, person, key, payload.subject, payload.body, template_id)
+        message = send(actor, person, key, payload.subject, payload.body, template_id, payload.values)
         audit(actor.id, 'offers.emailed', application_id, outbox_id=message['id'], template_id=template_id)
         if application['step'] == 'called':
             transition(application, 'offer_sent', actor.id)

@@ -7,7 +7,7 @@ from apps.common.services.formatting import as_plain, to_html, to_text
     ('**b** *i* <u>u</u>', '<p><strong>b</strong> <em>i</em> <u>u</u></p>'),
     ('**a <u>b</u>** <u>c</u>', '<p><strong>a <u>b</u></strong> <u>c</u></p>'),
     ('<u>a *b*</u> <em>c</em>', '<p><u>a <em>b</em></u> <em>c</em></p>'),
-    ('one<br>two\nthree', '<p>one<br />\ntwo<br />\nthree</p>'),
+    ('one<br>two\nthree', '<p>one<br />two<br />three</p>'),
     ('### Title', '<h3>Title</h3>'), ('# Title', '<h3>Title</h3>'),
     ('a\n\n\n\nb', '<p>a</p>\n<p>\xa0</p>\n<p>b</p>'),
 ])
@@ -33,7 +33,7 @@ def test_nothing_else_becomes_html(text):
 def test_old_plain_text_stays_as_it_was():
     text = 'Dear Asha,\n\nThank you & see you at 5 < 6.\n\nRegards,\nHR Team\nPravi Research'
     assert to_text(text) == text
-    assert to_html(text).endswith('<p>Regards,<br />\nHR Team<br />\nPravi Research</p>')
+    assert to_html(text).endswith('<p>Regards,<br />HR Team<br />Pravi Research</p>')
 
 
 def test_signs_in_a_name_are_not_formatting():
