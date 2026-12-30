@@ -8,6 +8,7 @@ from ninja.files import UploadedFile
 
 from apps.common.authorization import has_permission, require_permission
 from apps.common.services.files import check_unchanged, file_response
+from apps.common.services.formatting import to_html, to_text
 from apps.people.services.common import found
 from apps.recruitment.queries import applications, jobs, retention
 from apps.recruitment.services import intake, protection, todo
@@ -130,14 +131,19 @@ def consent_notice(request):
     return {'version': settings.RECRUITMENT_CONSENT_VERSION, 'text': settings.RECRUITMENT_CONSENT_TEXT}
 
 
+def for_visitors(job):
+    return {**job, 'description': to_text(job['description']), 'description_html': to_html(job['description'])}
+
+
 @public_router.get('/jobs/', response=Page[PublicJob])
 def public_jobs(request, limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
-    return jobs.public_page(limit, offset)
+    page = jobs.public_page(limit, offset)
+    return {**page, 'items': [for_visitors(job) for job in page['items']]}
 
 
 @public_router.get('/jobs/{slug}/', response=PublicJob)
 def public_job(request, slug: str, tracking_code: str | None = Query(None, max_length=128)):
-    return found(jobs.public_get(slug, tracking_code), 'Job')
+    return for_visitors(found(jobs.public_get(slug, tracking_code), 'Job'))
 
 
 @public_router.post('/jobs/{slug}/apply/', response={202: IntakeAccepted})

@@ -4,6 +4,7 @@ from apps.common.authorization import has_permission, require_permission
 from apps.common.queries.messaging import enqueue
 from apps.common.services.audit import record_event
 from apps.common.services.actors import current_actor
+from apps.common.services.formatting import as_plain
 from apps.people.services.common import found, nonnull, write_transaction
 from apps.recruitment.queries import applications, templates as queries, workflow
 from apps.recruitment.services.commands import once
@@ -71,15 +72,15 @@ def active_template(template_id, kind):
 
 
 def send(actor, application, key, subject, body, template_id=None):
-    """Fill in the placeholders and queue one email to a candidate."""
+    """Fill in the placeholders and queue one email to a candidate. The body has formatting, the subject does not."""
     validate_text(subject, body)
     values = {'candidate_name': application['full_name'], 'job_title': application['job_title']}
     subject = TOKEN.sub(lambda match: values[match.group(1)], subject)
-    body = TOKEN.sub(lambda match: values[match.group(1)], body)
+    body = TOKEN.sub(lambda match: as_plain(values[match.group(1)]), body)
     if '\n' in subject or '\r' in subject:
         raise HttpError(400, 'Rendered email subject contains a newline')
     return enqueue(dedupe_key=key, application_id=application['id'], created_by=actor.id, channel='email',
-                   to_email=application['email'], subject=subject, body=body, template_id=template_id, data=values)
+                   to_email=application['email'], subject=subject, body=body, template_id=template_id, data={**values, 'formatted': True})
 
 
 @write_transaction

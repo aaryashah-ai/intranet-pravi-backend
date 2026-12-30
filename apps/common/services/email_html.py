@@ -1,9 +1,20 @@
 """One layout for emails with buttons. Tables and inline styles, because mail programs ignore most other CSS."""
 from django.utils.html import format_html, format_html_join
+from django.utils.safestring import mark_safe
+
+from apps.common.services.formatting import to_html
 
 FONT = "font-family:Arial,Helvetica,sans-serif"
 MAIN = "background:#1a4fbd;color:#ffffff;border:1px solid #1a4fbd"
 STYLES = {"Reject": "background:#ffffff;color:#b3261e;border:1px solid #b3261e"}
+
+
+def letter(body):
+    """An email to a candidate: the text as it was written, without a frame. to_html escapes everything but the formatting."""
+    return format_html(
+        '<!DOCTYPE html><html lang="en"><body style="margin:0;padding:20px;background:#ffffff">'
+        '<div style="max-width:640px;color:#0b1430;' + FONT + ';font-size:15px;line-height:23px">{}</div></body></html>',
+        mark_safe(to_html(body)))
 
 
 def render(*, title, body, details=(), buttons=(), note=""):

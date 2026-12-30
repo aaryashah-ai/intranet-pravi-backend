@@ -7,7 +7,8 @@ from django.conf import settings
 from django.core.mail import EmailMultiAlternatives
 
 from apps.common.queries import messaging as queries
-from apps.common.services.email_html import render
+from apps.common.services.email_html import letter, render
+from apps.common.services.formatting import to_text
 from apps.common.services.messaging import web_address
 from apps.hrms.services.email_answers import answer_links
 from apps.recruitment.integrations.http import ProviderError, body, call
@@ -21,10 +22,19 @@ SLACK_RECIPIENT_ERRORS = {'users_not_found', 'user_not_found', 'user_disabled', 
 
 
 def text(message):
+    if message['data'].get('formatted'):
+        return to_text(message['body'])
     link = message['data'].get('link')
     if link and settings.SITE_URL:
         return f"{message['body']}\n\n{web_address(link)}"
     return message['body']
+
+
+def html_page(message):
+    """The HTML version and what it adds to the text: a letter to a candidate, or a leave email."""
+    if message['data'].get('formatted'):
+        return letter(message['body']), ''
+    return leave_page(message)
 
 
 def leave_page(message):
@@ -41,7 +51,7 @@ def leave_page(message):
 
 def send_email(message):
     to, cc, subject, content = [message['to_email']], message['cc_emails'], message['subject'], text(message)
-    page, answers = leave_page(message)
+    page, answers = html_page(message)
     content += answers
     if settings.EMAIL_REDIRECT_TO:
         subject = f"[For {message['to_email']}] {subject}"

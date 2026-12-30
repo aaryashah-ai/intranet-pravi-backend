@@ -239,3 +239,14 @@ def test_startup_refuses_an_unsafe_redirect(module, change, error):
         assert result.returncode and error in result.stderr
     else:
         assert result.stdout.strip() == str(len([a for a in change.get('EMAIL_REDIRECT_TO', '').split(',') if a])), result.stderr
+
+
+def test_a_letter_to_a_candidate_keeps_its_formatting():
+    queue(body='Dear **Asha**,\n\n- <u>One</u>\n- <b>Two</b>', data={'formatted': True})
+    queue('two', body='**Not** a letter')
+    call_command('send_messages')
+    letter, other = mail.outbox
+    assert letter.body == 'Dear Asha,\n\n• One\n• <b>Two</b>'
+    (page, kind), = letter.alternatives
+    assert kind == 'text/html' and '<strong>Asha</strong>' in page and '<li><u>One</u></li>' in page and '&lt;b&gt;Two' in page
+    assert other.body.startswith('**Not** a letter') and not other.alternatives
