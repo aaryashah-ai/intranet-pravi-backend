@@ -33,12 +33,14 @@ def _make_user(*, email: str, name: str, role: str, grant_leave_manage: bool = F
     user_id = row["id"]
     perms: set[str] = set()
     if grant_leave_manage:
-        perm = fetch_one("SELECT id FROM permissions WHERE key = 'leave.manage'")
+        perms |= {"leave.manage", "leave.requests", "leave.approve", "holidays.manage"}
         execute(
-            "INSERT INTO user_permissions (user_id, permission_id, granted_by) VALUES (%s, %s, %s)",
-            (user_id, perm["id"], user_id),
+            """
+            INSERT INTO user_permissions (user_id, permission_id, granted_by)
+            SELECT %s, id, %s FROM permissions WHERE key = ANY(%s)
+            """,
+            (user_id, user_id, list(perms)),
         )
-        perms.add("leave.manage")
     return AuthenticatedUser(
         id=user_id,
         email=row["email"],
@@ -134,8 +136,11 @@ def test_submit_approve_and_cancel_approved_leave_with_audit_privacy():
     assert repeat_exc.value.status_code == 409
     assert ledger_service.get_balance_summary(emp_user)["available_balance"] == Decimal("8.00")
 
-    # Employee cancels future approved leave -> balance restored to 10.00
-    cancelled = request_service.cancel_leave_request(emp_user, request_id=created["id"], note="Plans changed")
+    # The employee cannot cancel approved leave alone. HR takes it back -> balance restored to 10.00
+    with pytest.raises(HttpError) as alone:
+        request_service.cancel_leave_request(emp_user, request_id=created["id"])
+    assert alone.value.status_code == 403
+    cancelled = request_service.cancel_leave_request(hr, request_id=created["id"], note="Plans changed")
     assert cancelled["status"] == "cancelled"
     assert ledger_service.get_balance_summary(emp_user)["available_balance"] == Decimal("10.00")
 
@@ -191,6 +196,7 @@ def test_manager_away_triggers_immediate_hr_escalation_and_reject_requires_reaso
 
 @pytest.mark.django_db(transaction=True)
 def test_concurrent_approvals_cannot_overspend_balance():
+    """What the balance does not cover is unpaid, whichever is approved first."""
     hr = _make_user(email=f"hr-{uuid4()}@pravi.test", name="HR", role="hr", grant_leave_manage=True)
     mgr_user = _make_user(email=f"mgr-{uuid4()}@pravi.test", name="Mgr", role="employee")
     emp_user = _make_user(email=f"emp-{uuid4()}@pravi.test", name="Emp", role="employee")
@@ -230,5 +236,6 @@ def test_concurrent_approvals_cannot_overspend_balance():
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = sorted(pool.map(_approve, [r1["id"], r2["id"]]))
 
-    assert results == ["err:422", "ok"]
-    assert ledger_service.get_balance_summary(emp_user)["available_balance"] == Decimal("2.00")
+    assert results == ["ok", "ok"]
+    summary = ledger_service.get_balance_summary(emp_user)
+    assert (summary["available_balance"], summary["total_taken"], summary["unpaid_days"]) == (0, 5, 1)

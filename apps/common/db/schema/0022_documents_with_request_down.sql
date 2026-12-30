@@ -1,0 +1,5 @@
+ALTER POLICY leave_documents_add ON leave_documents WITH CHECK (
+    uploaded_by = (SELECT app_user_id()) AND EXISTS (
+        SELECT 1 FROM leave_requests AS r WHERE r.id = leave_documents.request_id
+            AND r.employee_id = (SELECT app_employee_id()) AND r.leave_type = 'leave' AND r.status IN ('pending', 'approved'))
+);

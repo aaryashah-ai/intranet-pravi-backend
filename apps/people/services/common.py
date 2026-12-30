@@ -48,7 +48,7 @@ def audit_change(actor, *, entity, entity_id, old, new):
     changed = sorted(field for field in new if old.get(field) != new[field])
     if not changed and old:
         return
-    safe_fields = {"role", "is_active", "head_id", "manager_id", "department_id", "team_id",
+    safe_fields = {"role", "custom_role_id", "is_active", "head_id", "manager_id", "department_id", "team_id",
                    "parent_team_id", "meeting_provider"}
 
     def safe(values):

@@ -39,6 +39,8 @@ class UserSummary(Schema):
     name: str
     role: Role
     is_active: bool
+    custom_role_id: UUID | None  # A role a super admin created. The role is employee then.
+    custom_role_name: str | None
 
 
 class UserDetail(UserSummary):
@@ -59,12 +61,14 @@ class EmployeeFields(Input):
     emergency_contact_name: ShortText | None = None
     emergency_contact_phone: ShortText | None = None
     blood_group: BloodGroup | None = None
+    wedding_date: date | None = None
 
 
 class UserCreate(Input):
     email: Email
     name: Name
     role: Role
+    custom_role_id: UUID | None = None
     permissions: dict[str, StrictBool] = Field(default_factory=dict, max_length=100)
     employee: EmployeeFields | None = None
 
@@ -72,6 +76,7 @@ class UserCreate(Input):
 class UserPatch(Input):
     name: Name | None = None
     role: Role | None = None
+    custom_role_id: UUID | None = None
     permissions: dict[str, StrictBool] | None = Field(default=None, max_length=100)
 
 
@@ -83,6 +88,36 @@ class PermissionOut(Schema):
     key: str
     name: str
     description: str
+    default_roles: list[Role]
+
+
+class RoleCreate(Input):
+    name: Annotated[Name, Field(max_length=60)]
+    description: ShortText = ""
+    permissions: list[str] = Field(max_length=100)
+
+
+class RolePatch(Input):
+    name: Annotated[Name, Field(max_length=60)] | None = None
+    description: ShortText | None = None
+    permissions: list[str] | None = Field(default=None, max_length=100)
+
+
+class BuiltInRole(Input):
+    permissions: list[str] = Field(max_length=100)
+
+
+class BuiltInRoleOut(Schema):
+    role: Role
+    permissions: list[str]
+
+
+class RoleOut(Schema):
+    id: UUID
+    name: str
+    description: str
+    permissions: list[str]
+    people: int  # How many accounts have it.
 
 
 class DepartmentCreate(Input):
@@ -131,6 +166,23 @@ class TeamListOut(TeamOut):
     selectable: bool
 
 
+class TreePerson(Schema):
+    id: UUID
+    user_id: UUID
+    name: str
+    job_title: str
+    under_id: UUID | None
+    in_team: bool
+    level: Literal["super_admin", "manager", "member"]
+    reports_to: str | None
+
+
+class TeamTreeOut(Schema):
+    team_id: UUID
+    has_manager: bool
+    people: list[TreePerson]
+
+
 class WorkEmployee(Schema):
     id: UUID
     user_id: UUID
@@ -156,6 +208,7 @@ class EmployeeOut(WorkEmployee):
     emergency_contact_name: str | None
     emergency_contact_phone: str | None
     blood_group: BloodGroup | None
+    wedding_date: date | None
 
 
 class EmployeeCreate(EmployeeFields):
@@ -176,6 +229,7 @@ class EmployeePatch(Input):
     emergency_contact_name: ShortText | None = None
     emergency_contact_phone: ShortText | None = None
     blood_group: BloodGroup | None = None
+    wedding_date: date | None = None
 
 
 class OwnRecordPatch(Input):
@@ -186,6 +240,7 @@ class OwnRecordPatch(Input):
     emergency_contact_name: ShortText | None = None
     emergency_contact_phone: ShortText | None = None
     blood_group: BloodGroup | None = None
+    wedding_date: date | None = None
 
 
 class ColleagueOut(Schema):
@@ -198,6 +253,7 @@ class ColleagueOut(Schema):
     department_name: str | None
     manager_id: UUID | None
     group: Literal["hr", "admin", "manager", "employee"]
+    leads_team: bool
 
 
 class MeetingPreference(Input):
@@ -208,10 +264,20 @@ MemberLeaveView = Literal["none", "today", "dates", "details"]
 ManagerLeaveScope = Literal["reports", "team", "team_and_below"]
 
 
+LeaveEvery = Literal["month", "quarter", "half_year", "year"]
+# The day of the first month of a period. Every month has a 28th.
+CreditDay = Annotated[int, Field(strict=True, ge=1, le=28)]
+
+
 class LeaveNumbersPatch(Input):
-    leave_days_per_quarter: Annotated[int, Field(strict=True, ge=0, le=30)] | None = None
+    leave_days: Annotated[float, Field(strict=True, ge=0, le=120, multiple_of=0.5)] | None = None
     leave_carry_limit: Annotated[int, Field(strict=True, ge=0, le=120)] | None = None
     escalate_after_days: Annotated[int, Field(strict=True, ge=1, le=30)] | None = None
+
+
+class LeavePolicyPatch(LeaveNumbersPatch):
+    leave_every: LeaveEvery | None = None
+    leave_credit_day: CreditDay | None = None
 
 
 class TeamSettingsPatch(LeaveNumbersPatch):
@@ -220,12 +286,31 @@ class TeamSettingsPatch(LeaveNumbersPatch):
     manager_leave_scope: ManagerLeaveScope | None = None
 
 
-class CompanySettingsOut(Schema):
-    member_leave_view: MemberLeaveView
-    manager_leave_scope: ManagerLeaveScope
-    leave_days_per_quarter: int
+class CompanySettingsPatch(TeamSettingsPatch, LeavePolicyPatch):
+    """The schedule is the same for every team, so only the company has it."""
+
+
+class LeaveNowOut(Schema):
+    """The schedule in use until the chosen one starts."""
+
+    days: float
+    every: LeaveEvery
+    until: date
+
+
+class LeavePolicyOut(Schema):
+    leave_days: float  # Given each time.
+    leave_every: LeaveEvery
+    leave_now: LeaveNowOut | None  # Only while a new schedule is waiting to start.
+    leave_credit_day: int
+    leave_next_credit: date
     leave_carry_limit: int
     escalate_after_days: int
+
+
+class CompanySettingsOut(LeavePolicyOut):
+    member_leave_view: MemberLeaveView
+    manager_leave_scope: ManagerLeaveScope
 
 
 class TeamSetting(Schema, Generic[T]):
@@ -239,6 +324,6 @@ class TeamSettingsOut(Schema):
     team_name: str
     member_leave_view: TeamSetting[MemberLeaveView]
     manager_leave_scope: TeamSetting[ManagerLeaveScope]
-    leave_days_per_quarter: TeamSetting[int]
+    leave_days: TeamSetting[float]
     leave_carry_limit: TeamSetting[int]
     escalate_after_days: TeamSetting[int]

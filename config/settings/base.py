@@ -131,7 +131,7 @@ RECRUITMENT_CONSENT_VERSION = os.environ.get('RECRUITMENT_CONSENT_VERSION', '').
 RECRUITMENT_CONSENT_TEXT = os.environ.get('RECRUITMENT_CONSENT_TEXT', '').strip()
 RECRUITMENT_INTAKE_PER_MINUTE = int(os.environ.get('RECRUITMENT_INTAKE_PER_MINUTE', '10'))
 DATA_UPLOAD_MAX_MEMORY_SIZE = 6 * 1024 * 1024
-DATA_UPLOAD_MAX_NUMBER_FILES = 1
+DATA_UPLOAD_MAX_NUMBER_FILES = 5  # A leave request. BoundedUpload keeps the public and import uploads to one.
 
 # Data protection keys (docs/DATA_PROTECTION.md). The first version in each list is used for new writes.
 PII_ENCRYPTION_KEYS = os.environ.get('PII_ENCRYPTION_KEYS', '').strip()

@@ -1,11 +1,11 @@
-"""Management command to idempotently credit quarterly leave (YYYY-Qn)."""
+"""Management command to idempotently credit leave days."""
 
 from uuid import UUID
 
 from django.core.management.base import BaseCommand, CommandError
 
 from apps.common.db.queries import fetch_one
-from apps.hrms.services.accrual import run_quarterly_credit
+from apps.hrms.services.accrual import credit_due, run_leave_credit
 
 
 def _resolve_system_actor_id(raw_actor_id: str | None) -> UUID:
@@ -39,18 +39,21 @@ class _SystemActor:
 
 
 class Command(BaseCommand):
-    help = "Idempotently credit quarterly leave for eligible employees (e.g. --period 2026-Q1)."
+    help = "Credit the leave of every type that is given today. --period 2027-Q2 credits ordinary leave for one period."
 
     def add_arguments(self, parser) -> None:
-        parser.add_argument("--period", required=True, help="Quarter period in YYYY-Qn format.")
+        parser.add_argument("--period", help="One period: 2027-04, 2027-Q2, 2027-H1 or 2027.")
         parser.add_argument("--actor-user-id", required=False, help="Audit actor user UUID.")
 
     def handle(self, *args, **options) -> None:
         actor = _SystemActor(_resolve_system_actor_id(options.get("actor_user_id")))
-        result = run_quarterly_credit(actor, period=options["period"], require_authz=False)
-        self.stdout.write(
-            self.style.SUCCESS(
+        if options["period"]:
+            results = [run_leave_credit(actor, period=options["period"], require_authz=False)]
+        else:
+            results = credit_due(actor)
+        for result in results:
+            self.stdout.write(self.style.SUCCESS(
                 f"Period {result.period}: processed={result.processed_employees}, "
-                f"created={result.created_entries}, skipped={result.skipped_entries}"
-            )
-        )
+                f"created={result.created_entries}, skipped={result.skipped_entries}"))
+        if not results:
+            self.stdout.write("No leave is given today")

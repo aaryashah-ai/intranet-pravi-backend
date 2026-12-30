@@ -1,14 +1,14 @@
 """Bounded type inspection only: never render, execute or extract uploaded documents."""
 import io
-import re
 import zipfile
 from pathlib import PurePosixPath
 from xml.etree import ElementTree
 
 import olefile
 from ninja.errors import HttpError
-from pypdf import PdfReader
 from pypdf.errors import PyPdfError
+
+from apps.common.services.files import check_pdf, clean_name
 
 MAX_BYTES = 5 * 1024 * 1024
 MIME = {'.pdf': 'application/pdf', '.doc': 'application/msword',
@@ -21,18 +21,13 @@ def inspect_resume(upload):
     content = upload.read(MAX_BYTES + 1)
     if not content or len(content) > MAX_BYTES:
         raise HttpError(400, 'Resume must be between 1 byte and 5 MB')
-    name = upload.name.replace('\\', '/').rsplit('/', 1)[-1]
-    name = re.sub(r'[^\w. ()-]', '_', name)[:180]
+    name = clean_name(upload.name)[:180]
     extension = PurePosixPath(name).suffix.lower()
     if extension not in MIME:
         raise HttpError(400, 'Only PDF, DOC and DOCX resumes are accepted')
     try:
         if extension == '.pdf':
-            if not content.startswith(b'%PDF-') or b'%%EOF' not in content[-1024:]:
-                raise ValueError('Not a PDF')
-            reader = PdfReader(io.BytesIO(content), strict=True)
-            if reader.is_encrypted or '/Root' not in reader.trailer:
-                raise ValueError('Encrypted or invalid PDF')
+            check_pdf(content)
         elif extension == '.doc':
             with olefile.OleFileIO(io.BytesIO(content), raise_defects=olefile.DEFECT_INCORRECT) as document:
                 if not document.exists('WordDocument') or not (document.exists('0Table') or document.exists('1Table')):

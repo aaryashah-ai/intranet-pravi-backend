@@ -8,7 +8,17 @@ from uuid import UUID
 from apps.common.db.queries import execute, fetch_all, fetch_one
 
 
-def has_overlapping_request(employee_id: UUID, from_day: date, to_day: date) -> bool:
+TYPE_NAME = "(SELECT name FROM leave_types WHERE id = {}.leave_type_id) AS leave_type_name"
+# What was asked for is only set when part of it was approved.
+RETURNED = f"""id, employee_id, leave_type, leave_type_id, {TYPE_NAME.format("leave_requests")}, from_day, to_day, day_part, days,
+            unpaid_days, asked_from_day, asked_to_day, asked_days, reason, status, approver_id, escalated_at, decided_by,
+            decision_note, requested_at, decided_at"""
+DETAILS = f"""lr.leave_type, lr.leave_type_id, {TYPE_NAME.format("lr")}, lr.unpaid_days, lr.asked_from_day, lr.asked_to_day,
+            lr.asked_days"""
+
+
+def has_overlapping_request(employee_id: UUID, from_day: date, to_day: date, day_part: str = "full") -> bool:
+    """The first and the second half of one day do not overlap. Half-day leave is always for one day."""
     row = fetch_one(
         """
         SELECT 1 AS exists
@@ -18,41 +28,51 @@ def has_overlapping_request(employee_id: UUID, from_day: date, to_day: date) -> 
           AND status IN ('pending', 'approved')
           AND from_day <= %s
           AND to_day >= %s
+          AND NOT (day_part <> 'full' AND %s <> 'full' AND day_part <> %s)
         LIMIT 1
         """,
-        (employee_id, to_day, from_day),
+        (employee_id, to_day, from_day, day_part, day_part),
     )
     return row is not None
 
 
-def list_credited_birthdays(employee_id: UUID, from_day: date, to_day: date) -> list[date]:
-    rows = fetch_all(
+def has_leave_on(employee_id: UUID, day: date) -> bool:
+    """Also for people who credit days but may not see leave requests."""
+    return fetch_one("SELECT app_has_leave_on(%s, %s) AS yes", (employee_id, day))["yes"]
+
+
+def list_special_days(
+    employee_id: UUID, from_day: date, to_day: date, *, leave_type: str | None = None, taken_back: bool = False,
+) -> list[dict]:
+    """Credited birthday and anniversary days, of one kind or of both. taken_back adds those HR took back."""
+    return fetch_all(
         """
-        SELECT from_day
+        SELECT from_day AS day, leave_type
         FROM leave_requests
         WHERE employee_id = %s
-          AND leave_type = 'birthday'
-          AND status = 'approved'
+          AND leave_type <> 'leave'
+          AND (%s::text IS NULL OR leave_type = %s)
+          AND (status = 'approved' OR %s)
           AND from_day BETWEEN %s AND %s
+        ORDER BY from_day
         """,
-        (employee_id, from_day, to_day),
+        (employee_id, leave_type, leave_type, taken_back, from_day, to_day),
     )
-    return [row["from_day"] for row in rows]
 
 
-def insert_birthday_leave(*, employee_id: UUID, day: date, approver_id: UUID, credited_by: UUID) -> dict:
+def insert_special_leave(
+    *, employee_id: UUID, leave_type: str, reason: str, day: date, approver_id: UUID, credited_by: UUID,
+) -> dict:
     return fetch_one(
-        """
+        f"""
         INSERT INTO leave_requests (
             employee_id, leave_type, from_day, to_day, days, reason, status, approver_id, decided_by, decided_at
         )
-        VALUES (%s, 'birthday', %s, %s, 1, 'Birthday leave', 'approved', %s, %s, now())
+        VALUES (%s, %s, %s, %s, 1, %s, 'approved', %s, %s, now())
         RETURNING
-            id, employee_id, leave_type, from_day, to_day, days, reason, status,
-            approver_id, escalated_at, decided_by, decision_note,
-            requested_at, decided_at
+            {RETURNED}
         """,
-        (employee_id, day, day, approver_id, credited_by),
+        (employee_id, leave_type, day, day, reason, approver_id, credited_by),
     )
 
 
@@ -61,23 +81,24 @@ def insert_leave_request(
     employee_id: UUID,
     from_day: date,
     to_day: date,
+    day_part: str,
     days: Decimal,
+    unpaid_days: Decimal,
+    leave_type_id: UUID | None,
     reason: str,
     approver_id: UUID,
     escalated_at: datetime | None,
 ) -> dict:
     row = fetch_one(
-        """
+        f"""
         INSERT INTO leave_requests (
-            employee_id, from_day, to_day, days, reason, status, approver_id, escalated_at
+            employee_id, from_day, to_day, day_part, days, unpaid_days, leave_type_id, reason, status, approver_id, escalated_at
         )
-        VALUES (%s, %s, %s, %s, %s, 'pending', %s, %s)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'pending', %s, %s)
         RETURNING
-            id, employee_id, leave_type, from_day, to_day, days, reason, status,
-            approver_id, escalated_at, decided_by, decision_note,
-            requested_at, decided_at
+            {RETURNED}
         """,
-        (employee_id, from_day, to_day, days, reason, approver_id, escalated_at),
+        (employee_id, from_day, to_day, day_part, days, unpaid_days, leave_type_id, reason, approver_id, escalated_at),
     )
     if row is None:
         raise RuntimeError("Failed to insert leave request")
@@ -98,13 +119,14 @@ def insert_leave_request_cc(leave_request_id: UUID, cc_employee_ids: list[UUID])
 
 def get_leave_request_for_update(request_id: UUID) -> dict | None:
     return fetch_one(
-        """
+        f"""
         SELECT
             lr.id,
             lr.employee_id,
-            lr.leave_type,
+            {DETAILS},
             lr.from_day,
             lr.to_day,
+            lr.day_part,
             lr.days,
             lr.reason,
             lr.status,
@@ -129,16 +151,17 @@ def get_leave_request_for_update(request_id: UUID) -> dict | None:
 def get_leave_request_detail(request_id: UUID) -> dict | None:
     """Fetch request detail with safe employee/approver display names (no personal contact fields)."""
     row = fetch_one(
-        """
+        f"""
         SELECT
             lr.id,
             lr.employee_id,
             emp_user.name AS employee_name,
             emp.job_title AS employee_job_title,
             emp.team_id AS employee_team_id,
-            lr.leave_type,
+            {DETAILS},
             lr.from_day,
             lr.to_day,
+            lr.day_part,
             lr.days,
             lr.reason,
             lr.status,
@@ -193,9 +216,18 @@ def is_cc_recipient(request_id: UUID, employee_id: UUID) -> bool:
     return row is not None
 
 
+def decides_withdrawal(request_id: UUID, employee_id: UUID) -> bool:
+    """Whether this person decides, or decided, a withdrawal of the leave. It can differ from the leave's approver."""
+    return fetch_one(
+        "SELECT 1 AS yes FROM leave_withdrawals WHERE request_id = %s AND approver_id = %s LIMIT 1",
+        (request_id, employee_id),
+    ) is not None
+
+
 def list_leave_requests(
     *,
     employee_id: UUID | None = None,
+    managed_only: bool = False,
     status: str | None = None,
     leave_type: str | None = None,
     from_day: date | None = None,
@@ -203,13 +235,18 @@ def list_leave_requests(
     limit: int = 50,
     offset: int = 0,
 ) -> list[dict]:
-    """Requests, newest first. Credited birthdays are left out unless leave_type asks for them."""
+    """Requests, newest first. Credited birthday and anniversary days are left out unless leave_type asks for them.
+
+    managed_only keeps the people whose leave the viewer manages, and needs rls_context.
+    """
     clauses: list[str] = []
     params: list[object] = []
 
     if employee_id is not None:
         clauses.append("lr.employee_id = %s")
         params.append(employee_id)
+    if managed_only:
+        clauses.append("lr.employee_id IN (SELECT a.employee_id FROM app_leave_access() AS a WHERE a.access IN ('manager', 'hr'))")
     if status is not None:
         clauses.append("lr.status = %s")
         params.append(status)
@@ -217,8 +254,8 @@ def list_leave_requests(
         clauses.append("lr.leave_type = %s")
         params.append(leave_type)
     else:
-        # A credited birthday is not a request. The calendar and the balance show it.
-        clauses.append("lr.leave_type <> 'birthday'")
+        # A credited day is not a request. The calendar and the balance show it.
+        clauses.append("lr.leave_type = 'leave'")
     if from_day is not None:
         clauses.append("lr.to_day >= %s")
         params.append(from_day)
@@ -234,15 +271,17 @@ def list_leave_requests(
             lr.id,
             lr.employee_id,
             emp_user.name AS employee_name,
-            lr.leave_type,
+            {DETAILS},
             lr.from_day,
             lr.to_day,
+            lr.day_part,
             lr.days,
             lr.status,
             lr.approver_id,
             approver_user.name AS approver_name,
             lr.escalated_at,
             lr.decided_by,
+            decider_user.name AS decided_by_name,
             lr.requested_at,
             lr.decided_at
         FROM leave_requests AS lr
@@ -250,6 +289,7 @@ def list_leave_requests(
         JOIN users AS emp_user ON emp_user.id = emp.user_id
         JOIN employees AS approver ON approver.id = lr.approver_id
         JOIN users AS approver_user ON approver_user.id = approver.user_id
+        LEFT JOIN users AS decider_user ON decider_user.id = lr.decided_by
         {where_sql}
         ORDER BY lr.requested_at DESC, lr.id DESC
         LIMIT %s OFFSET %s
@@ -267,29 +307,36 @@ def list_approval_queue(
     limit: int = 50,
     offset: int = 0,
 ) -> list[dict]:
-    """List approval queue scoped to assigned manager and/or escalated HR queue, never self."""
-    scope_clauses: list[str] = []
-    params: list[object] = []
+    """What this person decides: their own people's, and escalated ones for HR, never their own.
 
-    if approver_employee_id is not None:
-        scope_clauses.append("lr.approver_id = %s")
-        params.append(approver_employee_id)
-    if include_escalated:
-        scope_clauses.append(
-            "(lr.escalated_at IS NOT NULL OR approver_user.is_active = FALSE OR approver.left_on IS NOT NULL)"
-        )
-
-    if not scope_clauses:
+    Pending also gives approved leave whose withdrawal waits for this person.
+    """
+    if approver_employee_id is None and not include_escalated:
         return []
 
-    # Credited birthdays never waited for a decision.
-    clauses = [f"({' OR '.join(scope_clauses)})", "lr.leave_type = 'leave'"]
+    def in_scope(item: str, user: str, employee: str) -> str:
+        scopes = []
+        if approver_employee_id is not None:
+            scopes.append(f"{item}.approver_id = %s")
+            params.append(approver_employee_id)
+        if include_escalated:
+            scopes.append(f"({item}.escalated_at IS NOT NULL OR {user}.is_active = FALSE OR {employee}.left_on IS NOT NULL)")
+        return f"({' OR '.join(scopes)})"
+
+    params: list[object] = []
+    # Credited birthday and anniversary days never waited for a decision.
+    clauses = ["lr.leave_type = 'leave'"]
+    scope = in_scope("lr", "approver_user", "approver")
+    if status == "pending":
+        clauses.append(f"((lr.status = 'pending' AND {scope}) OR {in_scope('w', 'w_user', 'w_approver')})")
+    else:
+        clauses.append(scope)
+        if status is not None:
+            clauses.append("lr.status = %s")
+            params.append(status)
     if exclude_employee_id is not None:
         clauses.append("lr.employee_id <> %s")
         params.append(exclude_employee_id)
-    if status is not None:
-        clauses.append("lr.status = %s")
-        params.append(status)
 
     params.extend((limit, offset))
     return fetch_all(
@@ -299,9 +346,10 @@ def list_approval_queue(
             lr.employee_id,
             emp_user.name AS employee_name,
             emp.job_title AS employee_job_title,
-            lr.leave_type,
+            {DETAILS},
             lr.from_day,
             lr.to_day,
+            lr.day_part,
             lr.days,
             lr.status,
             lr.approver_id,
@@ -315,12 +363,36 @@ def list_approval_queue(
         JOIN users AS emp_user ON emp_user.id = emp.user_id
         JOIN employees AS approver ON approver.id = lr.approver_id
         JOIN users AS approver_user ON approver_user.id = approver.user_id
+        LEFT JOIN leave_withdrawals AS w ON w.request_id = lr.id AND w.status = 'pending'
+        LEFT JOIN employees AS w_approver ON w_approver.id = w.approver_id
+        LEFT JOIN users AS w_user ON w_user.id = w_approver.user_id
         WHERE {' AND '.join(clauses)}
-        ORDER BY (lr.escalated_at IS NOT NULL) DESC, lr.requested_at ASC, lr.id ASC
+        ORDER BY (COALESCE(w.escalated_at, lr.escalated_at) IS NOT NULL) DESC,
+            COALESCE(w.requested_at, lr.requested_at) ASC, lr.id ASC
         LIMIT %s OFFSET %s
         """,
         params,
     )
+
+
+def keep_part(request_id: UUID, *, from_day: date, to_day: date, days: Decimal) -> None:
+    """Shorten a waiting request to what will be approved, and remember what was asked for."""
+    changed = execute(
+        """
+        UPDATE leave_requests
+        SET asked_from_day = from_day, asked_to_day = to_day, asked_days = days, from_day = %s, to_day = %s, days = %s,
+            unpaid_days = LEAST(unpaid_days, %s)
+        WHERE id = %s AND status = 'pending'
+        """,
+        (from_day, to_day, days, days, request_id),
+    )
+    if not changed:
+        raise RuntimeError("Leave request could not be shortened")
+
+
+def recount_unpaid(employee_id: UUID) -> None:
+    """Share the balance among this person's waiting requests again. The caller has locked the employee."""
+    fetch_one("SELECT app_recount_unpaid(%s)", (employee_id,))
 
 
 def mark_request_approved(
@@ -330,7 +402,7 @@ def mark_request_approved(
     decision_note: str | None,
 ) -> dict:
     row = fetch_one(
-        """
+        f"""
         UPDATE leave_requests
         SET status = 'approved',
             decided_by = %s,
@@ -339,9 +411,7 @@ def mark_request_approved(
         WHERE id = %s
           AND status = 'pending'
         RETURNING
-            id, employee_id, leave_type, from_day, to_day, days, reason, status,
-            approver_id, escalated_at, decided_by, decision_note,
-            requested_at, decided_at
+            {RETURNED}
         """,
         (decided_by, decision_note, request_id),
     )
@@ -357,7 +427,7 @@ def mark_request_rejected(
     decision_note: str,
 ) -> dict:
     row = fetch_one(
-        """
+        f"""
         UPDATE leave_requests
         SET status = 'rejected',
             decided_by = %s,
@@ -366,9 +436,7 @@ def mark_request_rejected(
         WHERE id = %s
           AND status = 'pending'
         RETURNING
-            id, employee_id, leave_type, from_day, to_day, days, reason, status,
-            approver_id, escalated_at, decided_by, decision_note,
-            requested_at, decided_at
+            {RETURNED}
         """,
         (decided_by, decision_note, request_id),
     )
@@ -379,15 +447,13 @@ def mark_request_rejected(
 
 def mark_request_cancelled(request_id: UUID) -> dict:
     row = fetch_one(
-        """
+        f"""
         UPDATE leave_requests
         SET status = 'cancelled'
         WHERE id = %s
           AND status IN ('pending', 'approved')
         RETURNING
-            id, employee_id, leave_type, from_day, to_day, days, reason, status,
-            approver_id, escalated_at, decided_by, decision_note,
-            requested_at, decided_at
+            {RETURNED}
         """,
         (request_id,),
     )

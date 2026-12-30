@@ -15,6 +15,12 @@ def post(client, path, values):
     return client.post(BASE + path, values, content_type="application/json")
 
 
+@pytest.fixture
+def lead(staff, employee_record):
+    """Every team needs a manager."""
+    return str(employee_record(staff(role="employee")[0].id))
+
+
 def patch(client, path, values):
     return client.patch(BASE + path, values, content_type="application/json")
 
@@ -32,9 +38,9 @@ def test_people_endpoints_require_session_and_protect_against_csrf(admin):
     assert response["Cache-Control"] == "private, no-store"
 
 
-def test_create_account_with_profile_and_default_powers(admin, department):
+def test_create_account_with_profile_and_default_powers(admin, department, lead):
     _, client = admin
-    team = post(client, "/teams/", {"name": "Platform", "department_id": str(department)}).json()
+    team = post(client, "/teams/", {"name": "Platform", "department_id": str(department), "manager_id": lead}).json()
     response = post(client, "/users/", {
         "email": " NEW.HR@Example.Test ", "name": " New HR ", "role": "hr",
         "permissions": {"reviews.do": True},
@@ -112,11 +118,11 @@ def test_permission_batch_is_atomic_and_dependency_order_does_not_follow_json_or
     path = f"/users/{target.id}/permissions/"
     response = patch(client, path, {"permissions": {"calls.log": True, "pay.view": True}})
     assert response.status_code == 200 and "calls.log" in response.json()["permissions"]
-    response = patch(client, path, {"permissions": {"pay.view": False, "calls.log": False}})
-    assert response.status_code == 200 and response.json()["permissions"] == []
-    response = patch(client, path, {"permissions": {"jobs.manage": True, "unknown.power": True}})
+    response = patch(client, path, {"permissions": {"reviews.do": True, "unknown.power": True}})
     assert response.status_code == 404
-    assert fetch_one("SELECT id FROM user_permissions WHERE user_id = %s", (target.id,)) is None
+    response = patch(client, path, {"permissions": {"interviews.take": True, "pay.view": False}})
+    assert response.status_code == 400  # It comes with the HR role.
+    assert client.get(BASE + f"/users/{target.id}/").json()["permissions"] == ["calls.log", "pay.view"]
 
 
 def test_self_privilege_changes_and_admin_changes_to_admins_are_forbidden(admin, staff):
@@ -128,13 +134,45 @@ def test_self_privilege_changes_and_admin_changes_to_admins_are_forbidden(admin,
     assert post(other_client, f"/users/{actor.id}/deactivate/", {}).status_code == 403
 
 
-def test_changing_hr_role_revokes_call_logging_and_preserves_explicit_other_powers(staff):
-    _, client = staff(role="admin")
-    target, _ = staff(role="hr")
-    response = patch(client, f"/users/{target.id}/", {"role": "employee", "name": "Former HR"})
-    assert response.status_code == 200
-    assert "calls.log" not in response.json()["permissions"]
-    assert "pay.view" in response.json()["permissions"]
+def comes_with(role):
+    return {row["key"] for row in fetch_all("SELECT key FROM permissions WHERE default_roles ? %s", (role,))}
+
+
+def test_changing_the_role_swaps_its_access_and_keeps_additional_access(admin, staff):
+    _, client = admin
+    created = post(client, "/users/", {"email": "p@example.test", "name": "P", "role": "employee",
+                                       "permissions": {"reviews.do": True}}).json()
+    assert created["permissions"] == ["reviews.do"]
+    _, hr_client = staff(role="hr")  # HR may change the role, but not the additional access.
+    path = f"/users/{created['id']}/"
+    promoted = patch(hr_client, path, {"role": "hr"})
+    assert promoted.status_code == 200 and set(promoted.json()["permissions"]) == comes_with("hr") | {"reviews.do"}
+    assert patch(hr_client, path, {"permissions": {"interviews.take": True}}).status_code == 403
+    moved = patch(client, path, {"role": "admin"}).json()["permissions"]
+    assert set(moved) == comes_with("admin") | {"reviews.do"} and "calls.log" not in moved
+    back = patch(client, path, {"role": "employee", "permissions": {"reviews.do": False}})
+    assert back.status_code == 200 and back.json()["permissions"] == []
+
+
+def test_saving_the_role_gives_back_its_missing_access_but_other_edits_do_not(admin, staff):
+    _, client = admin
+    target, _ = staff(role="hr", permissions={"reviews.do"})
+    path = f"/users/{target.id}/"
+    assert patch(client, path, {"name": "Renamed"}).json()["permissions"] == ["reviews.do"]
+    assert set(patch(client, path, {"role": "hr"}).json()["permissions"]) == comes_with("hr") | {"reviews.do"}
+
+
+def test_saving_your_own_unchanged_role_does_not_change_your_access(staff):
+    actor, client = staff(role="super_admin", permissions={"people.manage"})
+    response = patch(client, f"/users/{actor.id}/", {"role": "super_admin", "name": "Me"})
+    assert response.status_code == 200 and response.json()["permissions"] == ["people.manage"]
+
+
+def test_permission_catalog_says_which_roles_have_each_permission(admin):
+    _, client = admin
+    catalog = {p["key"]: set(p["default_roles"]) for p in client.get(BASE + "/permissions/").json()}
+    assert catalog["calls.log"] == {"hr"} and catalog["reviews.do"] == {"super_admin"}
+    assert catalog["people.manage"] == {"hr", "admin", "super_admin"}
 
 
 def test_deactivation_ends_existing_session_and_is_idempotent(admin, staff):
@@ -164,32 +202,32 @@ def test_department_uniqueness_and_bound_sql(admin):
     assert fetch_one("SELECT COUNT(*) AS n FROM users")["n"] > 0
 
 
-def test_retired_departments_and_teams_remain_readable_but_not_selectable(admin, department):
+def test_retired_departments_and_teams_remain_readable_but_not_selectable(admin, department, lead):
     _, client = admin
-    team = post(client, "/teams/", {"name": "Team", "department_id": str(department)}).json()
+    team = post(client, "/teams/", {"name": "Team", "department_id": str(department), "manager_id": lead}).json()
     assert patch(client, f"/departments/{department}/", {"is_active": False}).status_code == 200
     assert client.get(BASE + "/departments/?active=true").json()["items"] == []
     assert client.get(BASE + "/teams/?active=true").json()["items"] == []
     assert client.get(BASE + f"/teams/{team['id']}/").status_code == 200
     assert client.get(BASE + "/teams/?active=false").json()["items"][0]["selectable"] is False
-    assert post(client, "/teams/", {"name": "New", "department_id": str(department)}).status_code == 400
+    assert post(client, "/teams/", {"name": "New", "department_id": str(department), "manager_id": lead}).status_code == 400
     assert client.delete(BASE + f"/departments/{department}/").status_code == 405
 
 
-def test_team_cycles_and_department_mismatch_are_rejected(admin, department):
+def test_team_cycles_and_department_mismatch_are_rejected(admin, department, lead):
     _, client = admin
-    root = post(client, "/teams/", {"name": "Root", "department_id": str(department)}).json()
-    child = post(client, "/teams/", {"name": "Child", "department_id": str(department), "parent_team_id": root["id"]}).json()
+    root = post(client, "/teams/", {"name": "Root", "department_id": str(department), "manager_id": lead}).json()
+    child = post(client, "/teams/", {"name": "Child", "department_id": str(department), "parent_team_id": root["id"], "manager_id": lead}).json()
     assert patch(client, f"/teams/{root['id']}/", {"parent_team_id": child["id"]}).status_code == 400
     assert patch(client, f"/teams/{root['id']}/", {"parent_team_id": root["id"]}).status_code == 400
     other = post(client, "/departments/", {"name": "Other"}).json()
     assert post(client, "/teams/", {"name": "Mismatch", "department_id": other["id"], "parent_team_id": root["id"]}).status_code == 400
 
 
-def test_team_move_updates_subtree_and_derived_employee_department(admin, staff, employee_record, department):
+def test_team_move_updates_subtree_and_derived_employee_department(admin, staff, employee_record, department, lead):
     _, client = admin
-    root = post(client, "/teams/", {"name": "Root", "department_id": str(department)}).json()
-    child = post(client, "/teams/", {"name": "Child", "department_id": str(department), "parent_team_id": root["id"]}).json()
+    root = post(client, "/teams/", {"name": "Root", "department_id": str(department), "manager_id": lead}).json()
+    child = post(client, "/teams/", {"name": "Child", "department_id": str(department), "parent_team_id": root["id"], "manager_id": lead}).json()
     user, user_client = staff(role="employee")
     employee_record(user.id, team_id=child["id"])
     target = post(client, "/departments/", {"name": "New department"}).json()
@@ -202,10 +240,10 @@ def test_team_move_updates_subtree_and_derived_employee_department(admin, staff,
     assert all(json.loads(event["new_value"])["values"]["department_id"] == target["id"] for event in events)
 
 
-def test_retiring_parent_retires_children_and_reactivation_is_explicit(admin, department):
+def test_retiring_parent_retires_children_and_reactivation_is_explicit(admin, department, lead):
     _, client = admin
-    root = post(client, "/teams/", {"name": "Root", "department_id": str(department)}).json()
-    child = post(client, "/teams/", {"name": "Child", "department_id": str(department), "parent_team_id": root["id"]}).json()
+    root = post(client, "/teams/", {"name": "Root", "department_id": str(department), "manager_id": lead}).json()
+    child = post(client, "/teams/", {"name": "Child", "department_id": str(department), "parent_team_id": root["id"], "manager_id": lead}).json()
     assert patch(client, f"/teams/{root['id']}/", {"is_active": False}).status_code == 200
     assert client.get(BASE + "/teams/?active=true").json()["total"] == 0
     assert patch(client, f"/teams/{child['id']}/", {"is_active": True}).status_code == 400
@@ -239,10 +277,10 @@ def test_private_employee_records_are_scoped_and_directory_omits_personal_fields
     assert all(not ({"phone", "address", "personal_email", "date_of_birth"} & set(row)) for row in work)
 
 
-def test_employee_creation_update_preferences_and_duplicate_profile(admin, staff, department):
+def test_employee_creation_update_preferences_and_duplicate_profile(admin, staff, department, lead):
     _, client = admin
     user, user_client = staff(role="employee")
-    team = post(client, "/teams/", {"name": "Team", "department_id": str(department)}).json()
+    team = post(client, "/teams/", {"name": "Team", "department_id": str(department), "manager_id": lead}).json()
     values = {"user_id": str(user.id), "job_title": "Engineer", "joined_on": "2020-01-01", "team_id": team["id"]}
     response = post(client, "/employees/", values)
     assert response.status_code == 201
@@ -359,10 +397,10 @@ def test_invalid_employee_changes_leave_record_unchanged(admin, staff, employee_
     assert fetch_one("SELECT * FROM employees WHERE id = %s", (employee_id,)) == before
 
 
-def test_inactive_accounts_and_retired_teams_cannot_receive_employee_assignments(admin, staff, department):
+def test_inactive_accounts_and_retired_teams_cannot_receive_employee_assignments(admin, staff, department, lead):
     _, client = admin
     user, _ = staff(role="employee")
-    team = post(client, "/teams/", {"name": "Team", "department_id": str(department)}).json()
+    team = post(client, "/teams/", {"name": "Team", "department_id": str(department), "manager_id": lead}).json()
     assert patch(client, f"/teams/{team['id']}/", {"is_active": False}).status_code == 200
     values = {"user_id": str(user.id), "job_title": "Engineer", "joined_on": "2020-01-01"}
     assert post(client, "/employees/", {**values, "team_id": team["id"]}).status_code == 400
@@ -370,10 +408,10 @@ def test_inactive_accounts_and_retired_teams_cannot_receive_employee_assignments
     assert post(client, "/employees/", values).status_code == 400
 
 
-def test_child_subtree_can_be_detached_when_moved_to_another_department(admin, department):
+def test_child_subtree_can_be_detached_when_moved_to_another_department(admin, department, lead):
     _, client = admin
-    root = post(client, "/teams/", {"name": "Root", "department_id": str(department)}).json()
-    child = post(client, "/teams/", {"name": "Child", "department_id": str(department), "parent_team_id": root["id"]}).json()
+    root = post(client, "/teams/", {"name": "Root", "department_id": str(department), "manager_id": lead}).json()
+    child = post(client, "/teams/", {"name": "Child", "department_id": str(department), "parent_team_id": root["id"], "manager_id": lead}).json()
     target = post(client, "/departments/", {"name": "Other"}).json()
     response = patch(client, f"/teams/{child['id']}/", {"department_id": target["id"], "parent_team_id": None})
     assert response.status_code == 200

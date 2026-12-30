@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
+from decimal import Decimal
 from uuid import UUID
 
 from ninja.errors import HttpError
@@ -12,24 +13,44 @@ from apps.common.db.rls import rls_context
 from apps.hrms.queries import calendar as calendar_queries
 from apps.hrms.queries import employees as employee_queries
 from apps.hrms.queries import holidays as holiday_queries
-from apps.hrms.services.leave_rules import BIRTHDAY_LEAVE, calculate_working_days, first_day_back, today_ist
-from apps.hrms.services.requests import days_off
+from apps.hrms.services.leave_rules import FULL_DAY, calculate_working_days, first_day_back, today_ist, unpaid_part
+from apps.hrms.services.approver import resolve_approver
+from apps.hrms.services.leave_types import requestable
+from apps.hrms.services.requests import attach_details, days_left, days_off
 
 MAX_CALENDAR_SPAN_DAYS = 366
 
 
-def preview_working_days(actor: AuthenticatedUser, *, from_day: date, to_day: date) -> dict:
-    """Compute authoritative IST working-day breakdown for a date range."""
+def describe_approver(actor: AuthenticatedUser) -> dict:
+    """Who will decide this person's next request."""
+    employee = employee_queries.get_employee_by_user_id(actor.id)
+    if employee is None:
+        raise HttpError(403, "Employee profile required")
+    approver_id, moved_at = resolve_approver(employee, today=today_ist())
+    return {"employee_id": approver_id, "name": employee_queries.get_employee_summary_by_id(approver_id)["name"],
+            "with_hr": moved_at is not None}
+
+
+def preview_working_days(
+    actor: AuthenticatedUser, *, from_day: date, to_day: date, day_part: str = FULL_DAY, leave_type_id: UUID | None = None,
+) -> dict:
+    """Compute authoritative IST working-day breakdown for a date range, and how much of it would be unpaid."""
     if to_day < from_day:
         raise HttpError(400, "End date cannot be earlier than start date")
     if (to_day - from_day).days > MAX_CALENDAR_SPAN_DAYS:
         raise HttpError(400, "Date range cannot exceed 366 days")
+    if day_part != FULL_DAY and from_day != to_day:
+        raise HttpError(400, "Half-day leave is for one day")
 
     employee = employee_queries.get_employee_by_user_id(actor.id)
     breakdown = calculate_working_days(
-        from_day, to_day, days_off(employee["id"] if employee else None, from_day, to_day))
+        from_day, to_day, days_off(employee["id"] if employee else None, from_day, to_day), day_part)
+
+    requestable(leave_type_id)
+    unpaid = unpaid_part(breakdown.working_days, days_left(employee["id"], leave_type_id)) if employee else Decimal(0)
 
     return {
+        "unpaid_days": unpaid,
         "from_day": breakdown.from_day,
         "to_day": breakdown.to_day,
         "calendar_days": breakdown.calendar_days,
@@ -57,10 +78,12 @@ def get_calendar_feed(
     if (to_day - from_day).days > MAX_CALENDAR_SPAN_DAYS:
         raise HttpError(400, "Calendar range cannot exceed 366 days")
 
+    today = today_ist()
     with rls_context(actor.id):
         leaves = calendar_queries.list_visible_leave(from_day=from_day, to_day=to_day, team_id=team_id)
-        birthdays = calendar_queries.list_birthdays(from_day=from_day, to_day=to_day)
-    today = today_ist()
+        birthdays = calendar_queries.list_birthdays(from_day=from_day, to_day=to_day, team_id=team_id)
+        people = calendar_queries.list_calendar_people(today=today, team_id=team_id)
+        leaves = attach_details(actor, leaves)
     for leave in leaves:
         if leave["from_day"] is None:
             # The viewer may only know that this person is away today. Calendars need a day to draw.
@@ -69,6 +92,7 @@ def get_calendar_feed(
         "from_day": from_day,
         "to_day": to_day,
         "holidays": holiday_queries.list_holidays(from_day=from_day, to_day=to_day),
+        "people": people,
         "birthdays": birthdays,
         "leaves": leaves,
     }
@@ -91,7 +115,7 @@ def get_team_today(actor: AuthenticatedUser, *, team_id: UUID | None = None) -> 
 
     for birthday in birthdays:
         approved.setdefault(birthday["employee_id"], []).insert(
-            0, {"leave_type": BIRTHDAY_LEAVE, "from_day": birthday["day"], "to_day": birthday["day"]})
+            0, {"leave_type": birthday["leave_type"], "from_day": birthday["day"], "to_day": birthday["day"], "day_part": FULL_DAY})
 
     for person in people:
         own = approved.get(person["employee_id"], [])
@@ -99,8 +123,14 @@ def get_team_today(actor: AuthenticatedUser, *, team_id: UUID | None = None) -> 
         current = next((row for row in own if row["from_day"] is None or row["from_day"] <= today), None)
         person["away"] = current is not None
         person["leave_type"] = current["leave_type"] if current else None
-        person["returns_on"] = (
-            first_day_back(today, [(row["from_day"], row["to_day"]) for row in own], holidays)
-            if current and all(row["from_day"] for row in own) else None
-        )
+        person["day_part"] = current["day_part"] if current else None
+        person["returns_on"] = None
+        if current and all(row["from_day"] for row in own):
+            halves = [row["from_day"] for row in own if row["day_part"] != FULL_DAY]
+            # Both halves of one day are a whole day off.
+            whole = [(row["from_day"], row["to_day"]) for row in own
+                     if row["day_part"] == FULL_DAY or halves.count(row["from_day"]) == 2]
+            if halves.count(today) == 2:
+                person["day_part"] = FULL_DAY
+            person["returns_on"] = today if person["day_part"] == "first_half" else first_day_back(today, whole, holidays)
     return {"day": today, "people": people}

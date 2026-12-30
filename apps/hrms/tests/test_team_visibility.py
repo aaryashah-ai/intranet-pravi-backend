@@ -41,6 +41,8 @@ def org(settings):
     execute('UPDATE teams SET manager_id=%s WHERE id=%s', (ids['head'], teams['parent']))
     execute('UPDATE teams SET manager_id=%s WHERE id=%s', (ids['lead'], teams['team']))
     execute('UPDATE employees SET manager_id=%s WHERE id=%s', (ids['boss'], ids['ana']))
+    # Most tests need teammates to see something. The default is tested on its own.
+    execute("UPDATE settings SET member_leave_view='dates'")
     return {'users': users, 'ids': ids, 'teams': teams, 'today': today_ist()}
 
 
@@ -60,6 +62,13 @@ def leave(org, person='ana', start=0, end=0, status='approved'):
     return fetch_one("""INSERT INTO leave_requests (employee_id,from_day,to_day,days,reason,status,approver_id,
         decided_by,decided_at) VALUES (%s,%s,%s,1,'Private medical reason',%s,%s,%s,%s) RETURNING id""",
         (org['ids'][person], first, last, status, org['ids']['hr'], *decided))['id']
+
+
+def birthday(org, person, start):
+    day = org['today'] + timedelta(days=start)
+    execute("""INSERT INTO leave_requests (employee_id,leave_type,from_day,to_day,days,reason,status,approver_id,
+        decided_by,decided_at) VALUES (%s,'birthday',%s,%s,1,'Birthday leave','approved',%s,%s,now())""",
+            (org['ids'][person], day, day, org['ids']['hr'], org['users']['hr'].id))
 
 
 def seen(org, viewer, start=-30, end=60, **options):
@@ -104,6 +113,41 @@ def test_teammates_see_exactly_what_the_rule_allows(org, view, team):
     assert len(seen(org, 'ana')) == len(seen(org, 'boss')) == len(seen(org, 'hr')) == 4
     for stranger in ('child', 'outsider', 'alone', 'head'):
         assert seen(org, stranger) == []
+
+
+def test_by_default_only_managers_and_hr_see_leave_and_birthdays(org):
+    execute('UPDATE settings SET member_leave_view=DEFAULT')
+    leave(org)
+    leave(org, 'lead', start=1, end=1)
+    birthday(org, 'ana', 3)
+    birthday(org, 'lead', 4)
+    assert viewers(org) == {'ana', 'lead', 'boss', 'hr'}
+
+    def feed(viewer):
+        url = f"{API}leave/calendar?from_day={org['today']}&to_day={org['today'] + timedelta(days=60)}"
+        body = browser(org['users'][viewer]).get(url).json()
+        return ({row['employee_name'] for row in body['people']}, {row['employee_name'] for row in body['leaves']},
+                {row['employee_name'] for row in body['birthdays']})
+    assert feed('ben') == ({'ben'}, set(), set())
+    assert feed('ana') == ({'ana'}, {'ana'}, {'ana'})
+    assert feed('lead') == ({'lead', 'ana', 'ben'}, {'lead', 'ana'}, {'lead', 'ana'})
+    assert feed('boss') == ({'boss', 'ana'}, {'ana'}, {'ana'})
+    for stranger in ('child', 'outsider', 'alone', 'head'):
+        assert feed(stranger) == ({stranger}, set(), set())
+    assert feed('hr') == (set(org['ids']), {'ana', 'lead'}, {'ana', 'lead'})
+
+
+@pytest.mark.parametrize('view', ['none', 'today', 'dates', 'details'])
+def test_no_rule_shows_birthdays_to_teammates(org, view):
+    birthday(org, 'ana', 0)
+    rule(org, member_leave_view=view)
+    rule(org, 'team', member_leave_view=view)
+
+    def birthdays(viewer):
+        return calendar.get_calendar_feed(org['users'][viewer], from_day=org['today'], to_day=org['today'])['birthdays']
+    assert birthdays('ben') == [] and len(birthdays('lead')) == len(birthdays('ana')) == 1
+    assert [row['away'] for row in calendar.get_team_today(org['users']['ben'])['people']
+            if row['employee_name'] == 'ana'] == ([] if view == 'none' else [False])
 
 
 def test_today_rule_cannot_be_used_to_find_the_dates(org):
@@ -200,15 +244,15 @@ def credited(org, name):
 
 
 def test_each_team_gets_its_own_quarterly_credit_once(org):
-    rule(org, leave_days_per_quarter=0)
-    rule(org, 'team', leave_days_per_quarter=9)
+    rule(org, leave_days=0)
+    rule(org, 'team', leave_days=9)
     execute("UPDATE employees SET joined_on='2020-01-01'")
     period = f"{org['today'].year}-Q1"
-    assert accrual.run_quarterly_credit(org['users']['hr'], period=period).created_entries == 3
-    assert accrual.run_quarterly_credit(org['users']['hr'], period=period).created_entries == 0
+    assert accrual.run_leave_credit(org['users']['hr'], period=period).created_entries == 3
+    assert accrual.run_leave_credit(org['users']['hr'], period=period).created_entries == 0
     assert [credited(org, name) for name in ('ana', 'ben', 'outsider')] == [Decimal(9), Decimal(9), Decimal(0)]
     summary = ledger.get_balance_summary(org['users']['ana'])
-    assert (summary['quarterly_credit_days'], summary['annual_entitlement']) == (Decimal(9), Decimal(36))
+    assert (summary['credit_days'], summary['annual_entitlement']) == (Decimal(9), Decimal(36))
 
 
 def test_each_team_keeps_its_own_carry_limit(org):

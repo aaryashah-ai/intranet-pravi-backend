@@ -5,17 +5,19 @@ from ninja import Query, Router, Status
 from ninja.errors import HttpError
 
 from apps.common.authorization import has_permission, require_permission
-from apps.people.queries import employees, organization, users
-from apps.people.queries import team_settings as team_settings_queries
+from apps.people.queries import employees, organization, roles, users
 from apps.people.services import employees as employee_services
 from apps.people.services import organization as organization_services
+from apps.people.services import roles as role_services
 from apps.people.services import team_settings as team_settings_services
 from apps.people.services import users as user_services
 from apps.people.services.common import found, today
+from apps.people.services.team_tree import team_tree
 from .schemas import (
-    ColleagueOut, CompanySettingsOut, DepartmentCreate, DepartmentOut, DepartmentPatch, EmployeeCreate, EmployeeOut,
+    ColleagueOut, CompanySettingsOut, CompanySettingsPatch, DepartmentCreate, DepartmentOut, DepartmentPatch, EmployeeCreate, EmployeeOut,
     EmployeePatch, MeetingPreference, OwnRecordPatch, Page, PermissionChanges, PermissionOut,
-    TeamCreate, TeamListOut, TeamOut, TeamPatch, TeamSettingsOut, TeamSettingsPatch, UserCreate, UserDetail, UserPatch,
+    BuiltInRole, BuiltInRoleOut, Role, RoleCreate, RoleOut, RolePatch, TeamCreate, TeamListOut, TeamOut, TeamPatch,
+    TeamSettingsOut, TeamSettingsPatch, TeamTreeOut, UserCreate, UserDetail, UserPatch,
     UserSummary, WorkEmployee,
 )
 
@@ -26,7 +28,7 @@ router = Router(tags=["people and organization"])
 def require_organization_reader(actor):
     if not any(has_permission(actor, key) for key in (
         "people.manage", "departments.manage", "jobs.manage", "candidates.manage",
-        "reviews.assign", "interviews.schedule", "leave.manage",
+        "reviews.assign", "interviews.schedule", "leave.manage", "leave.requests", "leave.view",
     )):
         raise HttpError(403, "Permission denied")
 
@@ -66,6 +68,33 @@ def update_permissions(request, user_id: UUID, payload: PermissionChanges):
 @router.post("/users/{user_id}/deactivate/", response=UserDetail)
 def deactivate_user(request, user_id: UUID):
     return user_services.deactivate(request.auth, user_id)
+
+
+@router.get("/roles/", response=list[RoleOut])
+def list_roles(request):
+    require_permission(request.auth, "people.manage")
+    return roles.list_roles()
+
+
+@router.post("/roles/", response={201: RoleOut})
+def create_role(request, payload: RoleCreate):
+    return Status(201, role_services.create_role(request.auth, **payload.model_dump()))
+
+
+@router.patch("/roles/built-in/{role}/", response=BuiltInRoleOut)
+def update_built_in_role(request, role: Role, payload: BuiltInRole):
+    return role_services.patch_built_in_role(request.auth, role, payload.permissions)
+
+
+@router.patch("/roles/{role_id}/", response=RoleOut)
+def update_role(request, role_id: UUID, payload: RolePatch):
+    return role_services.patch_role(request.auth, role_id, payload.model_dump(exclude_unset=True))
+
+
+@router.delete("/roles/{role_id}/", response={204: None})
+def delete_role(request, role_id: UUID):
+    role_services.delete_role(request.auth, role_id)
+    return Status(204, None)
 
 
 @router.get("/departments/", response=Page[DepartmentOut])
@@ -109,6 +138,11 @@ def team_detail(request, team_id: UUID):
     return found(organization.get_team(team_id), "Team")
 
 
+@router.get("/teams/{team_id}/tree/", response=TeamTreeOut)
+def team_people(request, team_id: UUID):
+    return team_tree(request.auth, team_id)
+
+
 @router.patch("/teams/{team_id}/", response=TeamOut)
 def update_team(request, team_id: UUID, payload: TeamPatch):
     return organization_services.patch_team(request.auth, team_id, payload.model_dump(exclude_unset=True))
@@ -116,11 +150,11 @@ def update_team(request, team_id: UUID, payload: TeamPatch):
 
 @router.get("/team-settings/", response=CompanySettingsOut)
 def company_settings(request):
-    return team_settings_queries.get_company()
+    return team_settings_services.company_view()
 
 
 @router.patch("/team-settings/", response=CompanySettingsOut)
-def update_company_settings(request, payload: TeamSettingsPatch):
+def update_company_settings(request, payload: CompanySettingsPatch):
     return team_settings_services.patch_company(request.auth, payload.model_dump(exclude_unset=True))
 
 

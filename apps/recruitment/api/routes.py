@@ -1,17 +1,13 @@
-import hashlib
-import hmac
-import io
-import logging
 from uuid import UUID
 
 from django.conf import settings
-from django.http import FileResponse
 from django.views.decorators.clickjacking import xframe_options_sameorigin
 from ninja import File, Form, Query, Router, Status
 from ninja.errors import HttpError
 from ninja.files import UploadedFile
 
 from apps.common.authorization import has_permission, require_permission
+from apps.common.services.files import check_unchanged, file_response
 from apps.people.services.common import found
 from apps.recruitment.queries import applications, jobs, retention
 from apps.recruitment.services import intake, protection
@@ -28,7 +24,6 @@ from .templates import router as templates_router
 from .imports import router as imports_router
 from .interviews import router as interviews_router
 
-logger = logging.getLogger(__name__)
 router = Router(tags=['recruitment'])
 public_router = Router(tags=['public careers'], auth=None)
 
@@ -104,15 +99,10 @@ def resume_content(request, resume_id: UUID, download: bool = False):
     require_candidate_reader(request.auth)
     row = found(applications.resume(request.auth, resume_id), 'Resume')
     content = bytes(row['content'])
-    if not hmac.compare_digest(hashlib.sha256(content).hexdigest(), row['content_sha256'] or ''):
-        logger.error('Resume %s failed its integrity check', resume_id)
-        raise HttpError(500, 'The stored file failed its integrity check')
+    check_unchanged(content, row['content_sha256'], f'Resume {resume_id}')
     record_open(request.auth, row['application_id'], 'resume')
-    response = FileResponse(io.BytesIO(content), content_type=row['mime_type'],
-                            as_attachment=download or row['mime_type'] != 'application/pdf', filename=row['file_name'])
-    response['Content-Security-Policy'] = "sandbox; default-src 'none'; frame-ancestors 'self'"
-    response['Referrer-Policy'] = 'no-referrer'
-    return response
+    return file_response(content, name=row['file_name'], mime_type=row['mime_type'],
+                         download=download or row['mime_type'] != 'application/pdf')
 
 
 @router.get('/retention/', response=Page[RetentionCandidate])

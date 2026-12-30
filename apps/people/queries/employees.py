@@ -1,5 +1,6 @@
 """Employee reads keep ownership limits in SQL and separate work from personal fields."""
 
+from dataclasses import replace
 from uuid import uuid4
 
 from apps.common.db.queries import execute, fetch_all, fetch_one
@@ -8,13 +9,17 @@ from apps.common.security.fields import EMPLOYEES
 WORK_COLUMNS = """e.id, e.user_id, u.name, e.job_title, e.team_id, t.name AS team_name,
     t.department_id, d.name AS department_name, e.manager_id, e.meeting_provider"""
 PRIVATE_COLUMNS = """e.joined_on, e.left_on, e.application_id, e.phone, e.personal_email,
-    e.date_of_birth, e.address, e.emergency_contact_name, e.emergency_contact_phone, e.blood_group, """ + ", ".join(
+    e.date_of_birth, e.address, e.emergency_contact_name, e.emergency_contact_phone, e.blood_group,
+    e.wedding_date, """ + ", ".join(
     "e." + column for column in EMPLOYEES.stored)
 JOINS = """FROM employees e JOIN users u ON u.id = e.user_id
     LEFT JOIN teams t ON t.id = e.team_id LEFT JOIN departments d ON d.id = t.department_id """
+# Only the two dates that come back every year.
+YEARLY_DATES = replace(EMPLOYEES, columns={key: EMPLOYEES.columns[key] for key in ("date_of_birth", "wedding_date")},
+                       indexes={})
 # What people may change on their own record.
 PERSONAL_FIELDS = ("phone", "personal_email", "date_of_birth", "address", "emergency_contact_name",
-                   "emergency_contact_phone", "blood_group")
+                   "emergency_contact_phone", "blood_group", "wedding_date")
 PROFILE_FIELDS = ("job_title", "team_id", "manager_id", "meeting_provider", "joined_on", "left_on",
                   *PERSONAL_FIELDS)
 WRITE_COLUMNS = (*PROFILE_FIELDS, *EMPLOYEES.stored)
@@ -47,6 +52,13 @@ def get_record(employee_id):
     return EMPLOYEES.open(fetch_one("SELECT e.*, u.role, u.is_active AS user_active " + JOINS + "WHERE e.id = %s", (employee_id,)))
 
 
+def list_yearly_dates(employee_ids):
+    """Birth and wedding dates of these people. The other personal fields stay closed."""
+    return [YEARLY_DATES.open(row) for row in fetch_all(
+        "SELECT id, date_of_birth, wedding_date, " + ", ".join(YEARLY_DATES.stored) + " FROM employees WHERE id = ANY(%s)",
+        (employee_ids,))]
+
+
 def get_by_user(user_id):
     return fetch_one("SELECT id FROM employees WHERE user_id = %s", (user_id,))
 
@@ -74,8 +86,46 @@ def colleagues(today):
         CASE WHEN u.role = 'hr' THEN 'hr' WHEN u.role IN ('admin', 'super_admin') THEN 'admin'
             WHEN EXISTS (SELECT 1 FROM employees r JOIN users ru ON ru.id = r.user_id WHERE r.manager_id = e.id
                 AND ru.is_active AND (r.left_on IS NULL OR r.left_on >= %s)) THEN 'manager'
-            ELSE 'employee' END AS "group" """ + JOINS + """
+            ELSE 'employee' END AS "group",
+        EXISTS (SELECT 1 FROM teams mt WHERE mt.manager_id = e.id) AS leads_team """ + JOINS + """
         WHERE u.is_active AND (e.left_on IS NULL OR e.left_on >= %s) ORDER BY lower(u.name), e.id""", (today, today))
+
+
+def get_role(employee_id):
+    return fetch_one("SELECT u.role FROM employees e JOIN users u ON u.id = e.user_id WHERE e.id = %s", (employee_id,))["role"]
+
+
+TREE_COLUMNS = """e.id, e.user_id, u.name, u.role, e.job_title, e.team_id, e.manager_id, mu.name AS manager_name"""
+TREE_JOINS = """FROM employees e JOIN users u ON u.id = e.user_id
+    LEFT JOIN employees m ON m.id = e.manager_id LEFT JOIN users mu ON mu.id = m.user_id """
+CURRENT = "u.is_active AND (e.left_on IS NULL OR e.left_on >= %s)"
+
+
+def team_people(team_id, manager_id, today):
+    """Current staff of a team, and its manager, who can be in another team."""
+    return fetch_all(f"SELECT {TREE_COLUMNS} {TREE_JOINS} WHERE (e.team_id = %s OR e.id = %s) AND {CURRENT}"
+                     " ORDER BY lower(u.name), e.id", (team_id, manager_id, today))
+
+
+def first_super_admin(today):
+    """Someone with an employee record if possible. Without one, id is the account's and nobody can report to them."""
+    return fetch_one(f"""SELECT COALESCE(e.id, u.id) AS id, u.id AS user_id, u.name, u.role,
+            COALESCE(e.job_title, 'Super admin') AS job_title, e.team_id, e.manager_id, NULL AS manager_name,
+            e.id IS NOT NULL AS has_record
+        FROM users u LEFT JOIN employees e ON e.user_id = u.id WHERE u.role = 'super_admin' AND {CURRENT}
+        ORDER BY e.id IS NULL, u.created_at, u.id LIMIT 1""", (today,))
+
+
+def reporting_chain_people(employee_id):
+    """This person and everyone above them, the nearest first."""
+    return fetch_all(f"""WITH RECURSIVE chain AS (
+            SELECT id, manager_id, 0 AS step, ARRAY[id] AS seen FROM employees WHERE id = %s
+            UNION ALL
+            SELECT e.id, e.manager_id, c.step + 1, c.seen || e.id FROM employees e
+            JOIN chain c ON e.id = c.manager_id WHERE NOT e.id = ANY(c.seen))
+        SELECT {TREE_COLUMNS}, u.is_active AND (e.left_on IS NULL OR e.left_on >= CURRENT_DATE) AS is_current
+        FROM chain JOIN employees e ON e.id = chain.id {TREE_JOINS[len("FROM employees e "):]}
+        ORDER BY chain.step""", (employee_id,))
 
 
 def direct_reports(user_id, today):

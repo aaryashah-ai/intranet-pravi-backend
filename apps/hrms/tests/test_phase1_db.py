@@ -16,6 +16,7 @@ from apps.common.db.queries import execute, fetch_all, fetch_one  # noqa: E402
 from apps.hrms.services import accrual as accrual_service  # noqa: E402
 from apps.hrms.services import holidays as holiday_service  # noqa: E402
 from apps.hrms.services import ledger as ledger_service  # noqa: E402
+from apps.hrms.services.leave_rules import today_ist  # noqa: E402
 
 
 def _make_user(*, email: str, name: str, role: str, grant_leave_manage: bool = False) -> AuthenticatedUser:
@@ -30,15 +31,14 @@ def _make_user(*, email: str, name: str, role: str, grant_leave_manage: bool = F
     user_id = user_row["id"]
     perms: set[str] = set()
     if grant_leave_manage:
-        perm = fetch_one("SELECT id FROM permissions WHERE key = 'leave.manage'")
+        perms |= {"leave.manage", "leave.requests", "leave.approve", "holidays.manage"}
         execute(
             """
             INSERT INTO user_permissions (user_id, permission_id, granted_by)
-            VALUES (%s, %s, %s)
+            SELECT %s, id, %s FROM permissions WHERE key = ANY(%s)
             """,
-            (user_id, perm["id"], user_id),
+            (user_id, user_id, list(perms)),
         )
-        perms.add("leave.manage")
     return AuthenticatedUser(
         id=user_id,
         email=user_row["email"],
@@ -62,30 +62,31 @@ def _make_employee(user_id: UUID, *, joined_on: date = date(2025, 1, 1), left_on
 
 @pytest.mark.django_db
 def test_holiday_crud_permissions_and_audit():
+    day = date(today_ist().year, 1, 26)
     hr = _make_user(email=f"hr-{uuid4()}@pravi.test", name="HR User", role="hr", grant_leave_manage=True)
     emp = _make_user(email=f"emp-{uuid4()}@pravi.test", name="Emp User", role="employee")
 
     with pytest.raises(HttpError) as exc_info:
-        holiday_service.create_holiday(emp, day=date(2026, 1, 26), name="Republic Day")
+        holiday_service.create_holiday(emp, day=day, name="Republic Day")
     assert exc_info.value.status_code == 403
 
-    created = holiday_service.create_holiday(hr, day=date(2026, 1, 26), name="Republic Day")
+    created = holiday_service.create_holiday(hr, day=day, name="Republic Day")
     assert created["name"] == "Republic Day"
 
     with pytest.raises(HttpError) as dup_exc:
-        holiday_service.create_holiday(hr, day=date(2026, 1, 26), name="Duplicate")
+        holiday_service.create_holiday(hr, day=day, name="Duplicate")
     assert dup_exc.value.status_code == 409
 
     updated = holiday_service.update_holiday(
-        hr, holiday_id=created["id"], day=date(2026, 1, 26), name="Republic Day India"
+        hr, holiday_id=created["id"], day=day, name="Republic Day India"
     )
     assert updated["name"] == "Republic Day India"
 
-    listed = holiday_service.list_holidays(year=2026)
+    listed = holiday_service.list_holidays(year=day.year)
     assert len(listed) == 1
 
     holiday_service.delete_holiday(hr, holiday_id=created["id"])
-    assert holiday_service.list_holidays(year=2026) == []
+    assert holiday_service.list_holidays(year=day.year) == []
 
     audits = fetch_all(
         "SELECT action, new_value FROM audit_events WHERE entity = 'holidays' AND entity_id = %s ORDER BY chain_seq",
@@ -140,10 +141,10 @@ def test_quarterly_credit_and_year_end_rollover_idempotency():
 
     # Give Bob 20 days at end of 2026 (28 credited - 8 adjustment)
     for q in ("2026-Q1", "2026-Q2", "2026-Q3", "2026-Q4"):
-        res = accrual_service.run_quarterly_credit(hr, period=q, today=date(2026, 12, 31))
+        res = accrual_service.run_leave_credit(hr, period=q, today=date(2026, 12, 31))
         assert res.created_entries == 1
     # Re-running 2026-Q1 is idempotent (0 created, 1 skipped)
-    rerun = accrual_service.run_quarterly_credit(hr, period="2026-Q1", today=date(2026, 12, 31))
+    rerun = accrual_service.run_leave_credit(hr, period="2026-Q1", today=date(2026, 12, 31))
     assert rerun.created_entries == 0
     assert rerun.skipped_entries == 1
 

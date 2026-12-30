@@ -14,12 +14,12 @@ registration or development login header.
 
 | Method and path | Access and behavior |
 |---|---|
-| `GET /permissions/` | `people.manage`; fixed catalog of assignable powers |
+| `GET /permissions/` | `people.manage`; fixed catalog of powers; `default_roles` lists the roles that come with each |
 | `GET /users/` | `people.manage`; paginated work-account summaries |
-| `POST /users/` | `people.manage`; creates account, default powers, optional overrides and employee record atomically |
+| `POST /users/` | `people.manage`; creates account with its role's powers, optional additional access (super admin only) and employee record atomically |
 | `GET /users/{user_id}/` | `people.manage`; account and explicit permission keys |
-| `PATCH /users/{user_id}/` | `people.manage`; name, role and optional permission overrides |
-| `PATCH /users/{user_id}/permissions/` | `people.manage`; atomic grant/revoke batch, preserving unmentioned powers |
+| `PATCH /users/{user_id}/` | `people.manage`; name, role, created role (super admin only) and optional additional access (super admin only) |
+| `PATCH /users/{user_id}/permissions/` | Super admin with `people.manage`; atomic batch of additional access, preserving unmentioned powers |
 | `POST /users/{user_id}/deactivate/` | `people.manage`; idempotent deactivation |
 
 Only a super admin can create or modify admin/super-admin accounts. A delegated
@@ -27,13 +27,20 @@ Only a super admin can create or modify admin/super-admin accounts. A delegated
 the displayed role alone grants no administration power. Nobody can change their own
 powers, change their own role or deactivate themselves. An active super admin must remain.
 
-Creating a role grants its starting set even when the creating admin does not hold those
-starting powers. HR starts with `people.manage` and `departments.manage`; HR accounts created before migration
-`0016` get them from a super admin. Further overrides require the actor's power, or the target role's usual
-starting set. Reserved settings/skip/admin-creation privileges are not in the catalog.
-`calls.log` is HR-only and requires `pay.view`. Batch updates handle that dependency
-regardless of JSON key order. Moving an HR account to another role removes call logging;
-other explicit grants remain unchanged and should be reviewed as part of the role change.
+The role decides the access. Creating an account gives everything its role comes with, even when the
+creating admin does not hold those powers. A `PATCH` that includes `role` gives everything that role comes
+with, and removes what only the previous role gave. Sending the current role gives back anything missing, for
+example on HR accounts created before migration `0016`. A `PATCH` without `role` leaves role access alone.
+
+`permissions` is additional access: powers beyond the role. Only a super admin can give or remove them (403
+otherwise). A power that comes with the role cannot be removed on its own (400); change the role instead.
+Additional access stays when the role changes. If the new role already comes with it, it counts as role access
+from then on, and a later role change removes it. Reserved settings/skip/admin-creation privileges are not in
+the catalog. `calls.log` is HR-only and requires `pay.view`, `leave.approve` requires `leave.requests`, and `leave.types` requires `leave.manage`. Giving one without
+the other, or taking away the needed one alone, returns 400. Batches handle the order themselves.
+
+Someone whose own role is `employee` cannot give the HR role, even with `people.manage`. Otherwise they could make an account
+with more access than their own.
 
 Example create body (use the real configured company domain):
 
@@ -51,16 +58,38 @@ Example create body (use the real configured company domain):
 ```
 
 Optional `team_id` and `manager_id` are employee/team UUIDs, not user UUIDs. A failed
-override or profile validation rolls back the entire account and its audit records.
+additional access or profile validation rolls back the entire account and its audit records.
 Emails are trimmed, normalized and checked against exact company domains. Duplicate
 case-insensitive emails return 409. Login email, active state and Google subject are not
 accepted as generic patch fields. Use the deactivation operation for offboarding.
 
-Example permission patch:
+Example additional access patch:
 
 ```json
 {"permissions": {"reviews.do": true, "interviews.take": false}}
 ```
+
+## Created roles
+
+| Method and path | Access and behavior |
+|---|---|
+| `GET /roles/` | `people.manage`; name, description, `permissions` and `people`, the number of accounts |
+| `POST /roles/` | Super admin; `name`, optional `description`, and `permissions` |
+| `PATCH /roles/{id}/` | Super admin; changes the role and everyone who has it |
+| `DELETE /roles/{id}/` | Super admin; 409 while anyone still has it |
+| `PATCH /roles/built-in/{role}/` | Super admin; `permissions` of `employee`, `hr` or `admin`, for everyone who has that role |
+
+A created role is a name with a set of permissions. Its people have the `employee` role and `custom_role_id`, so every check of a
+role name treats them as employees. Give it with `custom_role_id` in `POST` or `PATCH /users/`, with the role `employee`. `null`, or
+another built-in role, takes it away. Accounts return `custom_role_id` and `custom_role_name`.
+
+- Changing a role gives and removes only what changed. Additional access given to one person stays, unless it needs
+  something that was removed.
+- Names are unique ignoring case and cannot be the name of a built-in role. A created role cannot include `calls.log`.
+- Built-in roles keep their name. `super_admin` always has full access and cannot be changed (400), so there is always someone
+  who can repair a mistake. What a built-in role gives is in `permissions.default_roles`.
+- Changes to `employee` do not reach people with a created role.
+- Every change is in the audit trail as `role.created`, `role.updated` or `role.deleted`.
 
 ## Departments and teams
 
@@ -71,14 +100,30 @@ Example permission patch:
 | `GET /departments/{id}/` | Read an existing department, including retired ones |
 | `PATCH /departments/{id}/` | Change `name`, `head_id` or `is_active` |
 | `GET /teams/` | Paginated teams; optional `department_id` and effective `active` filter |
-| `POST /teams/` | Create with `name`, required `department_id`, optional `parent_team_id` and employee `manager_id` |
+| `POST /teams/` | Create with `name`, required `department_id` and `manager_id` (an employee), optional `parent_team_id` |
 | `GET /teams/{id}/` | Read existing team metadata |
+| `GET /teams/{id}/tree/` | `departments.manage`; who stands under whom, see below |
 | `PATCH /teams/{id}/` | Change those fields or `is_active` |
 
 Writes require `departments.manage`, independently of `people.manage`. Organizational
 reads require at least one of people/department administration, job/candidate management,
 review assignment, interview scheduling or leave administration. An ordinary employee
 without those powers uses their own profile instead of a global administrative list.
+
+### Team tree
+
+Every tree has the same shape: a super admin, the team's manager under them, and then everyone else.
+
+- **On top:** the super admin whom the manager reports to, directly or through others. Otherwise the first super admin.
+- **Manager:** always directly under the super admin. Someone in the team whom the manager reports to stands beside the manager.
+- **Everyone else:** by reporting line below the manager. Whoever reports to someone outside that line stands under the manager.
+- `reports_to` names a person's own manager where that is not who they stand under. That person still approves their leave.
+
+Each person has `under_id`, `level` (`super_admin`, `manager` or `member`) and `in_team`. To keep this shape:
+
+- A team needs a manager, who cannot be a super admin (400). Teams from before this rule can still be changed otherwise, and
+  have `has_manager: false`.
+- Someone saved in a team without a manager of their own gets the team's manager. The team's manager gets a super admin.
 
 Department names are unique ignoring case. A parent team must be active and in the same
 department; self and descendant parents are refused. Team names follow the schema's
@@ -103,7 +148,7 @@ employee assignments. No hard-delete endpoint is exposed, preserving jobs and hi
 | Method and path | Behavior |
 |---|---|
 | `GET /team-settings/` | Company values. Any signed-in user |
-| `PATCH /team-settings/` | Change company values. Super admin only |
+| `PATCH /team-settings/` | Change company values. Super admin only. People with `leave.manage` change the numbers with [`PATCH /leave/settings`](LEAVE_API.md#overview) |
 | `GET /teams/{id}/settings/` | One team's values. Its members and manager, `leave.manage`, `departments.manage` or super admin |
 | `PATCH /teams/{id}/settings/` | Change one team's values. Super admin only |
 
@@ -111,7 +156,9 @@ employee assignments. No hard-delete endpoint is exposed, preserving jobs and hi
 |---|---|
 | `member_leave_view` | `none`, `today`, `dates`, `details` |
 | `manager_leave_scope` | `reports`, `team`, `team_and_below` |
-| `leave_days_per_quarter` | 0 to 30 |
+| `leave_days` | Days given each time, whole or half. At most 10 for each month covered |
+| `leave_every` | `month`, `quarter`, `half_year`, `year`. Company only |
+| `leave_credit_day` | 1 to 28, the day of the first month of a period. Company only |
 | `leave_carry_limit` | 0 to 120 |
 | `escalate_after_days` | 1 to 30 working days |
 
@@ -130,11 +177,11 @@ Child teams do not inherit from their parent. [What the two visibility rules mea
 | `POST /employees/` | `people.manage`; employee record for an existing active user |
 | `GET /employees/` | `people.manage`; paginated private profiles within actor's administration scope |
 | `GET /employees/me/` | Own private profile, or 404 if not yet provisioned |
-| `PATCH /employees/me/` | Own personal details only: phone, personal_email, date_of_birth, address, both emergency contact fields and blood_group |
+| `PATCH /employees/me/` | Own personal details only: phone, personal_email, date_of_birth, address, wedding_date, both emergency contact fields and blood_group |
 | `GET /employees/{employee_id}/` | Own profile or authorized people administrator; otherwise 404 |
 | `PATCH /employees/{employee_id}/` | `people.manage`; update work/personal record within administration scope |
 | `PATCH /employees/me/meeting-preference/` | Own meeting provider only |
-| `GET /colleagues/` | Any signed-in user; current staff with name, title, team, department, manager and group (`hr`, `admin`, `manager`, `employee`). No contact details |
+| `GET /colleagues/` | Any signed-in user; current staff with name, title, team, department, manager, whether they manage a team (`leads_team`) and group (`hr`, `admin`, `manager`, `employee`). No contact details |
 | `GET /directory/` | Active employee work metadata for authorized selectors |
 | `GET /direct-reports/` | Current user's active direct reports, using employees.manager_id |
 | `GET /reporting-tree/` | Work metadata and manager IDs for people/department/leave administrators |
@@ -146,7 +193,7 @@ actor ID, role, Google identity, user link or hiring application link is accepte
 
 Employee creation needs `user_id`, `job_title` and `joined_on`. Optional fields are team,
 manager, meeting_provider (`google_meet`, `zoom`, `in_person`), left_on, phone,
-personal_email, date_of_birth, address, emergency_contact_name,
+personal_email, date_of_birth, wedding_date, address, emergency_contact_name,
 emergency_contact_phone and blood_group (such as `O+`). date_of_birth must be in the past.
 Dates use `YYYY-MM-DD`; left_on must not precede joined_on. Optional fields can be cleared
 with null; required fields cannot. Leave the application link empty for existing staff.

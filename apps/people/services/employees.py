@@ -8,6 +8,7 @@ from apps.hrms.services.reassignment import reassign_pending_requests
 from apps.people.queries import employees, organization, users
 from .common import audit_change, found, nonnull, today, write_transaction
 from .organization import require_active_employee
+from .team_tree import top_super_admin
 
 
 def profile(actor, *, employee_id=None, own=False):
@@ -27,6 +28,11 @@ def validate(values, *, old=None, employee_id=None):
             raise HttpError(400, "A valid personal email is required") from exc
     if values.get("date_of_birth") is not None and values["date_of_birth"] >= today():
         raise HttpError(400, "date_of_birth must be in the past")
+    if values.get("wedding_date") is not None:
+        if values["wedding_date"] > today():
+            raise HttpError(400, "wedding_date cannot be in the future")
+        if values.get("date_of_birth") is not None and values["wedding_date"] <= values["date_of_birth"]:
+            raise HttpError(400, "wedding_date must be after date_of_birth")
     team_id = values.get("team_id")
     if team_id is not None and (old is None or old["team_id"] != team_id):
         team = found(organization.get_team(team_id), "Team")
@@ -40,6 +46,21 @@ def validate(values, *, old=None, employee_id=None):
             raise HttpError(400, "Reporting relationships cannot contain a loop")
 
 
+def with_manager(values, *, role, employee_id=None):
+    """Someone in a team without a manager of their own reports to the team's, who reports to a super admin."""
+    if role == "super_admin" or values.get("team_id") is None or values.get("manager_id") is not None:
+        return values
+    team = found(organization.get_team(values["team_id"]), "Team")
+    manager_id = team["manager_id"]
+    if manager_id == employee_id or (manager_id and employees.active_employee(manager_id, today()) is None):
+        manager_id = None
+    if manager_id is None and (top := top_super_admin()) and top["has_record"]:
+        manager_id = top["id"]
+    if employee_id is not None and employee_id in {row["id"] for row in employees.reporting_chain(manager_id)}:
+        return values
+    return {**values, "manager_id": manager_id}
+
+
 @write_transaction
 def create_employee(actor, *, user_id, values):
     require_permission(actor, "people.manage")
@@ -47,7 +68,7 @@ def create_employee(actor, *, user_id, values):
     require_account_manager(actor, user["role"])
     if not user["is_active"]:
         raise HttpError(400, "Cannot create a record for an inactive account")
-    values = {"meeting_provider": "google_meet", **values}
+    values = with_manager({"meeting_provider": "google_meet", **values}, role=user["role"])
     validate(values)
     employee_id = employees.create(user_id, values)
     result = profile(actor, employee_id=employee_id)
@@ -62,6 +83,8 @@ def patch_employee(actor, employee_id, changes):
     old = found(employees.get_record(employee_id), "Employee")
     require_account_manager(actor, old["role"])
     new = {**old, **changes}
+    if "team_id" in changes or "manager_id" in changes:
+        new = with_manager(new, role=old["role"], employee_id=employee_id)
     validate(new, old=old, employee_id=employee_id)
     employees.update(employee_id, new)
     audit_change(actor, entity="employees", entity_id=employee_id,
@@ -88,7 +111,8 @@ def patch_own_record(actor, changes):
 
 
 def directory(actor, *, permission, limit, offset):
-    full_access = any(has_permission(actor, key) for key in ("people.manage", "departments.manage", "leave.manage"))
+    full_access = any(has_permission(actor, key) for key in (
+        "people.manage", "departments.manage", "leave.manage", "leave.requests", "leave.view"))
     if not full_access:
         if permission == "reviews.do":
             require_permission(actor, "reviews.assign")

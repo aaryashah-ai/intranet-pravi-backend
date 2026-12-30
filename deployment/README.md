@@ -200,6 +200,7 @@ company data while it is set.
 
 The invented data was added once with `docker exec pravi-jobs-1 python manage.py seed_demo`. It cannot be removed piece by piece,
 because the audit history is permanent: start with an empty database before using this server for real data.
+To add this year's earlier leave to the same people, run it again with `--history`.
 
 Changing the code signs out everyone who used it. Removing it turns the page off. Production cannot turn it on: only
 `config/settings/staging.py` reads it. Google sign-in works alongside it.

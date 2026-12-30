@@ -22,14 +22,15 @@ def resolve_approver(
         escalated_at = datetime.now(tz=UTC) if away else None
         return manager_id, escalated_at
 
-    dept_head = employee_queries.get_department_head_for_employee(employee_id)
-    if dept_head is not None:
-        away = employee_queries.is_manager_away_on_date(dept_head["id"], today)
-        escalated_at = datetime.now(tz=UTC) if away else None
-        return dept_head["id"], escalated_at
+    # Nobody stands above a super admin, so another super admin decides. If there is none, HR does.
+    above = employee_queries.find_other_super_admin(employee_id) \
+        or employee_queries.get_department_head_for_employee(employee_id)
+    if above is not None:
+        away = employee_queries.is_manager_away_on_date(above["id"], today)
+        return above["id"], datetime.now(tz=UTC) if away else None
 
     fallback = employee_queries.find_fallback_leave_manager(employee_id)
     if fallback is not None:
         return fallback["id"], datetime.now(tz=UTC)
 
-    raise HttpError(422, "No eligible approver is configured for your account")
+    raise HttpError(422, "Nobody can decide your leave yet. A super admin has to give someone else the access to approve leave requests")

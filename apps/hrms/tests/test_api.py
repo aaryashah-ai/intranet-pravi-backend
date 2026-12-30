@@ -12,7 +12,7 @@ from django.test import Client  # noqa: E402
 
 from apps.common.db.queries import fetch_one  # noqa: E402
 from apps.common.tests.test_authentication import create_user, login_session  # noqa: E402
-from apps.hrms.services.leave_rules import quarter_for_date, today_ist  # noqa: E402
+from apps.hrms.services.leave_rules import period_for_date, today_ist  # noqa: E402
 
 
 def _seed_employee(user_id: UUID, *, manager_id: UUID | None = None) -> UUID:
@@ -38,7 +38,7 @@ def _next_weekday(start: date) -> date:
 def test_hrms_leave_api_end_to_end_workflow(settings):
     settings.GOOGLE_ALLOWED_DOMAINS = ("example.test",)
     client = Client()
-    hr_user = create_user(role="hr", permissions=("leave.manage",))
+    hr_user = create_user(role="hr", permissions=("leave.manage", "leave.requests", "leave.approve", "holidays.manage"))
     mgr_user = create_user()
     emp_user = create_user()
 
@@ -73,8 +73,8 @@ def test_hrms_leave_api_end_to_end_workflow(settings):
     assert created_holiday.status_code == 201
 
     credit_res = hr_client.post(
-        "/api/v1/hrms/leave/jobs/quarterly-credits",
-        data=json.dumps({"period": quarter_for_date(today_ist())}),
+        "/api/v1/hrms/leave/jobs/credits",
+        data=json.dumps({"period": period_for_date("quarter", today_ist())}),
         content_type="application/json",
     )
     assert credit_res.status_code == 200
@@ -145,14 +145,22 @@ def test_hrms_leave_api_end_to_end_workflow(settings):
     assert mark_read.status_code == 200
     assert mark_read.json()["read_at"] is not None
 
-    # Employee cancels future approved leave -> balance restored to 7.00
-    cancel_res = emp_client.post(
-        f"/api/v1/hrms/leave/requests/{req_id}/cancel",
-        data=json.dumps({"note": "Cancelled"}),
+    # Approved leave needs the manager's agreement to be withdrawn -> balance restored to 7.00
+    alone = emp_client.post(f"/api/v1/hrms/leave/requests/{req_id}/cancel", data="{}", content_type="application/json")
+    assert alone.status_code == 403
+    asked = emp_client.post(
+        f"/api/v1/hrms/leave/requests/{req_id}/withdrawals",
+        data=json.dumps({"reason": "Plans changed"}),
         content_type="application/json",
     )
-    assert cancel_res.status_code == 200
-    assert cancel_res.json()["status"] == "cancelled"
+    assert asked.status_code == 201 and asked.json()["status"] == "approved"
+    withdrawn = mgr_client.post(
+        f"/api/v1/hrms/leave/withdrawals/{asked.json()['withdrawal']['id']}/approve",
+        data="{}",
+        content_type="application/json",
+    )
+    assert withdrawn.status_code == 200
+    assert withdrawn.json()["status"] == "cancelled"
 
     bal_after = emp_client.get("/api/v1/hrms/leave/balance")
     assert bal_after.status_code == 200

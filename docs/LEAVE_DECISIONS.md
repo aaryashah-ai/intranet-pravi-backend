@@ -6,16 +6,27 @@
 ---
 
 ## 0. Confirmed by PRD v2 (No Longer Ambiguous)
-- **Two leave types**, `leave` and `birthday`. This replaces the PRD's single category, decided on 29 December 2026.
-  Employees cannot request birthday leave. Someone with `leave.manage` credits it for the exact birthday, with no effect
-  on the balance. See [LEAVE_API.md](LEAVE_API.md#birthday-leave).
-- **Visibility:** teammates see each other's approved dates and managers see their team and direct reports. A super
-  admin can change this for the company or a team. See [LEAVE_API.md](LEAVE_API.md#who-sees-whose-leave).
-- **Entitlement & carry-forward (H3, A4):** 28 days/year, 7 days/quarter, Jan 1 start, up to 14 days carry over, excess expires; configurable by Super Admin in `settings`, or per team in `team_settings`.
-- **Holidays & corrections (H6):** 10 holidays/year managed by `leave.manage` (HR / Super Admin); balance corrections show who made them and why.
-- **Approval & escalation (H4):** Manager approves; escalates to HR (`leave.manage`) if manager is on leave or misses the `settings.escalate_after_days` (default 2 working days) deadline. Self-approval is always forbidden. *(Note: PRD v2 flags MJ confirmation for H4 HR approval.)*
-- **Notifications (H7, H8):** Apply notifies manager; decision notifies applicant; chosen CC people get both; HR is not auto-copied. Portal + Email + Slack DM; alerts never carry private notes or PII.
-- **Authorization (A6):** Check `user_permissions` (`leave.manage`), never role names.
+- **Leave types:** `leave`, `birthday` and wedding `anniversary`, and since 30 December 2026 the ones that someone with `leave.types`
+  adds. That is a super admin, or whoever they give it to. Each added type has its own days, schedule and balance.
+  Birthday and anniversary days are given automatically on the date itself, once a year, with no effect on the balance. On a
+  weekend or holiday there is no day off that year. See [LEAVE_API.md](LEAVE_API.md#birthday-leave).
+- **Visibility:** employees see only their own leave. Managers see their team and direct reports, and
+  `leave.requests` sees everyone. On the dashboard everyone sees everyone's birthdays and anniversaries, never the year. Decided on 30 December 2026; it replaces teammates seeing approved dates. A super admin
+  can open leave, but not birthdays, to teammates for the company or a team. See [LEAVE_API.md](LEAVE_API.md#who-sees-whose-leave).
+- **Entitlement & carry-forward (H3, A4):** 7 days each quarter to start with, up to 14 days carry over, excess expires. HR and super admins change the number and the schedule (monthly, quarterly, half-yearly or yearly) in the leave policy, and the day it is added, from the 1st to the 28th. A super admin can set other numbers for a team.
+- **Unpaid leave:** days above the balance can be asked for and count as unpaid. The applicant agrees when sending. Decided on
+  30 December 2026; it replaces refusing such requests, in 1.1 below.
+- **Partial approval:** the approver can approve one run of days inside a request, and says why the others are refused.
+- **Leave of a super admin** without a manager: another super admin decides, and HR if there is none. It replaces the order in 3.2 below for
+  super admins. Nobody decides their own leave.
+- **Holidays & corrections (H6):** Holidays are changed with `holidays.manage` (admins, HR, super admins), for this year and the next. Balance corrections need `leave.manage`, and show who made them and why.
+- **Approval & escalation (H4):** Manager approves; escalates to HR (`leave.approve`) if manager is on leave or misses the `settings.escalate_after_days` (default 2 working days) deadline. Self-approval is always forbidden. *(Note: PRD v2 flags MJ confirmation for H4 HR approval.)*
+- **Notifications (H7, H8):** Apply notifies manager; decision notifies applicant; chosen CC people get both; HR is not auto-copied. Portal + Email + Slack DM; alerts never carry private notes, the type of leave or PII.
+- **Authorization (A6):** Check `user_permissions`, never role names. Seeing requests (`leave.requests`), deciding them
+  (`leave.approve`) and changing balances (`leave.manage`) are separate, decided on 30 December 2026. Where older text below
+  says that `leave.manage` sees or decides requests, these replace it. See [LEAVE_API.md](LEAVE_API.md#permissions).
+- **Emails to the approver** have Accept and Reject buttons, decided on 30 December 2026. Reject asks for the reason in the intranet.
+- **Documents** can only be added while sending the request.
 
 ---
 
@@ -35,14 +46,14 @@
 - **Ambiguity:** Should v1 support half-day (`0.5`) leave applications or full working days only?
 - **Suggested Decision:**
   - **Full working days only in v1** (whole integers `1.00, 2.00, ...`), while keeping `Decimal` / `numeric` arithmetic so half-days can be enabled later without schema changes.
-- **Your Decision:** `[ ] Approve suggested` / `[ ] Override: ___________________`
+- **Decision (30 December 2026):** half days are supported. The request says first or second half, without exact times, for a single day, and counts as `0.5`. Birthday leave stays a full day. See [Leave requests](LEAVE_API.md#leave-requests).
 
 ### 1.3 Mid-quarter joiners (quarterly credit proration)
 - **Context:** Default credit is `settings.leave_days_per_quarter` (`7` days/quarter) with `period = YYYY-Qn`.
 - **Ambiguity:** Do employees who join mid-quarter receive the full 7 days or a prorated amount? What about employees whose `left_on` is before the quarter starts?
 - **Suggested Decision:**
   - **Full `leave_days_per_quarter` (7 days)** for any active employee (`users.is_active = true`, `joined_on <= quarter_end`, and `left_on IS NULL OR left_on >= quarter_start`). No proration in v1 unless HR specifies a proration formula.
-- **Your Decision:** `[ ] Approve suggested` / `[ ] Override: ___________________`
+- **Decision (30 December 2026):** nothing is given until the next credit, on any schedule. HR can add days by hand.
 
 ### 1.4 Year-end carry-forward & expiry timing
 - **Context:** `LEAVE_HANDOFF.md` states: *"Apply expiry before the Q1 credit. Example: 20 remaining becomes 14 carried plus 7 new = 21."* `leave_entries` forbids `days = 0`.
@@ -64,7 +75,7 @@
   - **`pending`:** Applicant or `leave.manage` can cancel anytime.
   - **`approved`:** Applicant can cancel **only before `from_day`** (`from_day > today_ist`); `leave.manage` can cancel anytime (including in-progress/retroactive emergencies).
   - **`rejected` / `cancelled`:** Terminal — cannot be cancelled again (idempotent/409 conflict).
-- **Your Decision:** `[ ] Approve suggested` / `[ ] Override: ___________________`
+- **Decision (30 December 2026):** withdrawing approved leave before it starts needs the approver's agreement. Once it has started, only someone with `leave.approve` can take it back. See [LEAVE_API.md](LEAVE_API.md#leave-requests).
 
 ### 2.2 Accounting entry for reversing an approved leave on cancellation
 - **Context:** `0001_initial.sql` enforces `leave_taken` MUST have `days < 0`. Only `correction` allows positive `days` (`period IS NULL`, `request_id` nullable).

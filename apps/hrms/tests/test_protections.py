@@ -9,7 +9,7 @@ from ninja.errors import HttpError
 
 from apps.common.db.queries import execute, fetch_all, fetch_one
 from apps.common.tests.test_authentication import login_session
-from apps.hrms.services import accrual, approvals, escalation, ledger, requests
+from apps.hrms.services import accrual, approvals, escalation, ledger, requests, withdrawals
 from apps.hrms.services.leave_rules import today_ist
 from apps.people.services import employees as people_service
 from apps.people.services import organization
@@ -31,6 +31,8 @@ def people(settings):
     ids = {name: _make_employee(user.id) for name, user in team.items()}
     execute('UPDATE employees SET manager_id=%s WHERE id=%s', (ids['manager'], ids['employee']))
     ledger.create_correction(team['hr'], employee_id=ids['employee'], days=Decimal(10), note='Opening')
+    execute('DELETE FROM email_outbox')  # The message about the opening balance.
+    execute('DELETE FROM notifications')
     return {**team, 'ids': ids}
 
 
@@ -59,6 +61,12 @@ def ask(people, person='employee', offset=14, days=1, **changes):
     start = _next_weekday(today_ist() + timedelta(days=offset))
     return requests.submit_leave_request(people[person], from_day=start, to_day=start + timedelta(days=days - 1),
                                          reason='Private medical reason', **changes)['id']
+
+
+def withdraw(people, request_id, person='employee', by='manager'):
+    """Withdraw approved leave as people do: the applicant asks and the approver agrees."""
+    waiting = withdrawals.ask_to_withdraw(people[person], request_id=request_id, reason='Private change of plans')
+    return withdrawals.approve_withdrawal(people[by], withdrawal_id=waiting['withdrawal']['id'])
 
 
 def approver(request_id):
@@ -105,7 +113,7 @@ def test_cancelled_leave_is_refunded_even_after_a_linked_correction(people):
     request_id = ask(people)
     approvals.approve_leave_request(people['manager'], request_id=request_id)
     ledger.create_correction(people['hr'], employee_id=people['ids']['employee'], days=Decimal(1), note='x', request_id=request_id)
-    requests.cancel_leave_request(people['employee'], request_id=request_id)
+    withdraw(people, request_id)
     summary = ledger.get_balance_summary(people['employee'])
     assert (summary['available_balance'], summary['total_taken']) == (Decimal(11), Decimal(0))
     assert summary['total_corrections'] == Decimal(11)  # The opening balance and the linked correction, not the refund.
@@ -115,12 +123,12 @@ def test_cancelled_leave_is_refunded_even_after_a_linked_correction(people):
 
 def test_credits_only_for_started_quarters_and_closed_years(people):
     today = date(2027, 4, 1)
-    refused(400, accrual.run_quarterly_credit, people['hr'], period='2027-Q3', today=today)
-    refused(400, accrual.run_quarterly_credit, people['hr'], period='2025-Q4', today=today)
+    refused(400, accrual.run_leave_credit, people['hr'], period='2027-Q3', today=today)
+    refused(400, accrual.run_leave_credit, people['hr'], period='2025-Q4', today=today)
     refused(400, accrual.run_year_end_expiry, people['hr'], year=2027, today=today)
-    assert accrual.run_quarterly_credit(people['hr'], period='2027-Q2', today=today).created_entries == 5
+    assert accrual.run_leave_credit(people['hr'], period='2027-Q2', today=today).created_entries == 5
     # The scheduler repeats a missed credit later the same day; catching up after a long outage still works.
-    assert accrual.run_quarterly_credit(people['hr'], period='2026-Q3', today=today).created_entries == 5
+    assert accrual.run_leave_credit(people['hr'], period='2026-Q3', today=today).created_entries == 5
 
 
 # Reading requests
@@ -144,7 +152,7 @@ def test_copied_people_see_dates_but_not_reasons(people):
 def test_ordinary_staff_cannot_use_leave_administration(people):
     client, employee_id = people['employee'], people['ids']['other']
     for path, values in (('leave/ledger/corrections', {'employee_id': employee_id, 'days': 1, 'note': 'x'}),
-                         ('leave/jobs/quarterly-credits', {'period': '2026-Q1'}),
+                         ('leave/jobs/credits', {'period': '2026-Q1'}),
                          ('holidays', {'day': '2027-01-26', 'name': 'x'})):
         assert send(client, path, **values).status_code == 403, path
     assert browser(client).get(f'{API}leave/ledger?employee_id={employee_id}').status_code == 403
@@ -214,7 +222,8 @@ def test_other_profile_changes_do_not_move_requests(people, admin):
 
 def test_requests_follow_a_new_department_head(people, admin):
     department = organization.create_department(admin, {'name': 'Research', 'head_id': people['ids']['manager']})['id']
-    team = organization.create_team(admin, {'name': 'Lab', 'department_id': department, 'parent_team_id': None, 'manager_id': None})['id']
+    # A team from before every team needed a manager.
+    team = fetch_one("INSERT INTO teams (name, department_id) VALUES ('Lab', %s) RETURNING id", (department,))['id']
     execute('UPDATE employees SET manager_id=NULL,team_id=%s WHERE id=%s', (team, people['ids']['employee']))
     pending = ask(people)
     assert approver(pending) == people['ids']['manager']

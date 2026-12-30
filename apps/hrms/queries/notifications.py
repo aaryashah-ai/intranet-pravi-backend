@@ -7,9 +7,9 @@ from apps.common.db.queries import fetch_all, fetch_one
 from apps.common.queries import messaging
 
 
-def insert_notification(*, user_id: UUID, kind: str, title: str, link: str) -> None:
-    """Notify a user once per kind and link. Row-level security hides other users' rows from the sender."""
-    messaging.notify(dedupe_key=f"leave:{user_id}:{kind}:{link}", user_id=user_id, kind=kind, title=title, link=link)
+def insert_notification(*, user_id: UUID, kind: str, title: str, link: str, key: str = "") -> None:
+    """Notify a user once per kind, link and key. Row-level security hides other users' rows from the sender."""
+    messaging.notify(dedupe_key=f"leave:{user_id}:{kind}:{link}{key}", user_id=user_id, kind=kind, title=title, link=link)
 
 
 def list_notifications_for_user(
@@ -80,22 +80,33 @@ def insert_outbox_if_absent(
     )
 
 
-def list_leave_manage_recipients() -> list[dict]:
+def list_permission_holders(key: str) -> list[dict]:
     return fetch_all(
         """
         SELECT DISTINCT u.id, u.email, u.name
         FROM users AS u
         JOIN user_permissions AS up ON up.user_id = u.id
         JOIN permissions AS p ON p.id = up.permission_id
-        WHERE p.key = 'leave.manage'
+        WHERE p.key = %s
           AND u.is_active = TRUE
         ORDER BY u.id ASC
-        """
+        """,
+        (key,),
     )
 
 
-def get_request_notification_context(request_id: UUID) -> dict | None:
-    """Return non-sensitive routing metadata for leave notifications (no private reasons)."""
+def get_employee_recipient(employee_id: UUID) -> dict | None:
+    return fetch_one(
+        "SELECT u.id, u.email, u.name FROM employees AS e JOIN users AS u ON u.id = e.user_id WHERE e.id = %s AND u.is_active",
+        (employee_id,),
+    )
+
+
+def get_request_notification_context(request_id: UUID, withdrawal_id: UUID | None = None) -> dict | None:
+    """Return non-sensitive routing metadata for leave notifications (no private reasons).
+
+    With a withdrawal, the approver is the one who decides that.
+    """
     row = fetch_one(
         """
         SELECT
@@ -103,7 +114,11 @@ def get_request_notification_context(request_id: UUID) -> dict | None:
             lr.leave_type,
             lr.from_day,
             lr.to_day,
+            lr.day_part,
             lr.days,
+            lr.unpaid_days,
+            lr.asked_from_day,
+            lr.asked_to_day,
             lr.status,
             lr.escalated_at,
             emp_user.id AS applicant_user_id,
@@ -115,11 +130,12 @@ def get_request_notification_context(request_id: UUID) -> dict | None:
         FROM leave_requests AS lr
         JOIN employees AS emp ON emp.id = lr.employee_id
         JOIN users AS emp_user ON emp_user.id = emp.user_id
-        JOIN employees AS app ON app.id = lr.approver_id
+        LEFT JOIN leave_withdrawals AS w ON w.id = %s
+        JOIN employees AS app ON app.id = COALESCE(w.approver_id, lr.approver_id)
         JOIN users AS app_user ON app_user.id = app.user_id
         WHERE lr.id = %s
         """,
-        (request_id,),
+        (withdrawal_id, request_id),
     )
     if row is None:
         return None

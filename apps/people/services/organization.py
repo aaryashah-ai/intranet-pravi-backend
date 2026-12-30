@@ -11,6 +11,15 @@ def require_active_employee(employee_id):
         raise HttpError(400, "Choose an active employee")
 
 
+def require_team_manager(employee_id):
+    """Every team has a manager, under a super admin and above everyone else."""
+    if employee_id is None:
+        raise HttpError(400, "Choose a manager for this team")
+    require_active_employee(employee_id)
+    if employees.get_role(employee_id) == "super_admin":
+        raise HttpError(400, "A super admin is already above every team. Choose someone else as its manager")
+
+
 def require_active_department(department_id):
     department = found(organization.get_department(department_id), "Department")
     if not department["is_active"]:
@@ -56,7 +65,7 @@ def create_team(actor, values):
     require_permission(actor, "departments.manage")
     require_active_department(values["department_id"])
     validate_parent(values.get("parent_team_id"), values["department_id"])
-    require_active_employee(values.get("manager_id"))
+    require_team_manager(values.get("manager_id"))
     team_id = organization.create_team(values)
     result = organization.get_team(team_id)
     audit_change(actor, entity="teams", entity_id=team_id, old={}, new=result)
@@ -80,7 +89,7 @@ def patch_team(actor, team_id, changes):
             raise HttpError(400, "A team cannot report to itself or one of its child teams")
         validate_parent(new["parent_team_id"], new["department_id"])
     if "manager_id" in changes and new["manager_id"] != old["manager_id"]:
-        require_active_employee(new["manager_id"])
+        require_team_manager(new["manager_id"])
 
     # A department move includes the whole subtree. Retirement includes child teams;
     # reactivation is explicit per team so intentionally retired children stay retired.

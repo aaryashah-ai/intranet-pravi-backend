@@ -66,25 +66,26 @@ def test_account_creation_grants_role_defaults():
 
 
 @pytest.mark.django_db
-def test_admin_can_grant_a_permission_the_admin_holds():
-    actor = insert_actor(role="admin", permissions={"people.manage", "jobs.manage"})
+@pytest.mark.parametrize("role", ["hr", "admin"])
+@pytest.mark.parametrize("enabled", [True, False])
+def test_only_a_super_admin_changes_additional_access(role, enabled):
+    actor = insert_actor(role=role, permissions={"people.manage", "jobs.manage"})
     target_id = insert_target()
 
-    set_user_permission(actor, target_user_id=target_id, permission_key="jobs.manage", enabled=True)
+    with pytest.raises(HttpError, match="Only a super admin") as error:
+        set_user_permission(actor, target_user_id=target_id, permission_key="jobs.manage", enabled=enabled)
 
-    target = get_active_user_with_permissions(target_id)
-    assert "jobs.manage" in target["permissions"]
+    assert error.value.status_code == 403
 
 
 @pytest.mark.django_db
-def test_admin_cannot_grant_a_permission_the_admin_does_not_hold():
-    actor = insert_actor(role="admin", permissions={"people.manage", "jobs.manage"})
+def test_super_admin_gives_additional_access_without_holding_it():
+    actor = insert_actor(role="super_admin", permissions={"people.manage"})
     target_id = insert_target()
 
-    with pytest.raises(HttpError) as error:
-        set_user_permission(actor, target_user_id=target_id, permission_key="candidates.manage", enabled=True)
+    set_user_permission(actor, target_user_id=target_id, permission_key="candidates.manage", enabled=True)
 
-    assert error.value.status_code == 403
+    assert get_active_user_with_permissions(target_id)["permissions"] == ["candidates.manage"]
 
 
 @pytest.mark.django_db
@@ -151,28 +152,25 @@ def test_account_cannot_deactivate_itself():
 
 
 @pytest.mark.django_db
-def test_admin_can_restore_hr_starting_powers_without_holding_them():
-    actor = insert_actor(role="admin", permissions={"people.manage"})
-    target_id = insert_target(role="hr")
-    set_user_permission(actor, target_user_id=target_id, permission_key="pay.view", enabled=True)
-    set_user_permission(actor, target_user_id=target_id, permission_key="calls.log", enabled=True)
-    target = get_active_user_with_permissions(target_id)
-    assert {"pay.view", "calls.log"} <= set(target["permissions"])
+def test_role_access_cannot_be_removed_one_by_one():
+    actor = insert_actor(role="super_admin", permissions={"people.manage"})
+    user_id = create_account(actor, email="hr@example.test", name="HR", role="hr")
+    before = get_active_user_with_permissions(user_id)["permissions"]
+    with pytest.raises(HttpError, match="comes with the role") as error:
+        set_user_permission(actor, target_user_id=user_id, permission_key="pay.view", enabled=False)
+    assert error.value.status_code == 400
+    assert get_active_user_with_permissions(user_id)["permissions"] == before
 
 
 @pytest.mark.django_db
-def test_call_logging_requires_pay_access_and_prevents_removing_it_first():
+def test_call_logging_requires_pay_access():
     actor = insert_actor(role="super_admin", permissions={"people.manage"})
     target_id = insert_target(role="hr")
     with pytest.raises(HttpError, match="Grant pay.view"):
         set_user_permission(actor, target_user_id=target_id, permission_key="calls.log", enabled=True)
     set_user_permission(actor, target_user_id=target_id, permission_key="pay.view", enabled=True)
     set_user_permission(actor, target_user_id=target_id, permission_key="calls.log", enabled=True)
-    with pytest.raises(HttpError, match="Revoke calls.log"):
-        set_user_permission(actor, target_user_id=target_id, permission_key="pay.view", enabled=False)
-    set_user_permission(actor, target_user_id=target_id, permission_key="calls.log", enabled=False)
-    set_user_permission(actor, target_user_id=target_id, permission_key="pay.view", enabled=False)
-    assert get_active_user_with_permissions(target_id)["permissions"] == []
+    assert get_active_user_with_permissions(target_id)["permissions"] == ["calls.log", "pay.view"]
 
 
 @pytest.mark.django_db

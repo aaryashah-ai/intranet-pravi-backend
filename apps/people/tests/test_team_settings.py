@@ -49,10 +49,10 @@ def test_team_value_replaces_the_company_value_and_null_returns_to_it(owner, tea
 
 
 def test_company_values_reach_teams_without_their_own(owner, team):
-    assert patch(owner, COMPANY, leave_days_per_quarter=8, member_leave_view='none').json()['leave_days_per_quarter'] == 8
-    assert browser(owner).get(COMPANY).json()['member_leave_view'] == 'none'
-    assert browser(owner).get(team).json()['leave_days_per_quarter'] == {'value': 8, 'source': 'company', 'company_value': 8}
-    assert patch(owner, COMPANY, leave_days_per_quarter=None).status_code == 400
+    assert patch(owner, COMPANY, leave_days=8, member_leave_view='today').json()['leave_days'] == 8
+    assert browser(owner).get(COMPANY).json()['member_leave_view'] == 'today'
+    assert browser(owner).get(team).json()['leave_days'] == {'value': 8, 'source': 'company', 'company_value': 8}
+    assert patch(owner, COMPANY, leave_days=None).status_code == 400
     assert [event[0] for event in events()] == ['settings.updated']
 
 
@@ -75,8 +75,8 @@ def test_people_the_rules_apply_to_can_read_them(org, team):  # noqa: F811
 
 
 @pytest.mark.parametrize('values', [
-    {'member_leave_view': 'all'}, {'manager_leave_scope': 'company'}, {'leave_days_per_quarter': 31},
-    {'leave_days_per_quarter': -1}, {'leave_carry_limit': 121}, {'escalate_after_days': 0}, {'leave_carry_limit': '5'},
+    {'member_leave_view': 'all'}, {'manager_leave_scope': 'company'}, {'leave_days': 121}, {'leave_days': True},
+    {'leave_days': -1}, {'leave_carry_limit': 121}, {'escalate_after_days': 0}, {'leave_carry_limit': '5'},
     {'leave_carry_limit': True}, {'unknown': 1},
 ])
 def test_values_outside_the_limits_are_refused(owner, team, values):
