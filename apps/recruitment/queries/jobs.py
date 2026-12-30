@@ -24,6 +24,16 @@ def current_employee(employee_id, today):
         (employee_id, today, today))
 
 
+def hr_owner(user_id):
+    return fetch_one("""SELECT u.id FROM users u WHERE u.id=%s AND u.is_active AND EXISTS (
+        SELECT 1 FROM user_permissions up JOIN permissions p ON p.id=up.permission_id
+        WHERE up.user_id=u.id AND p.key='candidates.manage')""", (user_id,))
+
+
+def last_version(first_id):
+    return fetch_one('SELECT MAX(version_no) AS n FROM jobs WHERE id=%s OR version_of=%s', (first_id, first_id))['n']
+
+
 def page(*, status, department_id, search, limit, offset):
     where = """ WHERE (%s::text IS NULL OR j.status = %s)
         AND (%s::uuid IS NULL OR j.department_id = %s)
@@ -50,18 +60,21 @@ def public_get(slug, tracking_code=None):
 
 def create(actor_id, values):
     return fetch_one("""INSERT INTO jobs (slug,title,department_id,location,description,
-        hiring_manager_id,status,created_by,closed_at)
-        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,CASE WHEN %s='closed' THEN now() END) RETURNING id""",
+        hiring_manager_id,hr_owner_id,version_of,version_no,status,created_by,opened_at,closed_at)
+        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,CASE WHEN %s='open' THEN now() END,CASE WHEN %s='closed' THEN now() END) RETURNING id""",
         (values['slug'], values['title'], values['department_id'], values['location'], values['description'],
-         values.get('hiring_manager_id'), values['status'], actor_id, values['status']))['id']
+         values.get('hiring_manager_id'), values.get('hr_owner_id'), values.get('version_of'), values.get('version_no', 1),
+         values['status'], actor_id, values['status'], values['status']))['id']
 
 
 def update(job_id, values):
     execute("""UPDATE jobs SET title=%s,department_id=%s,location=%s,description=%s,
-        hiring_manager_id=%s,status=%s,
+        hiring_manager_id=%s,hr_owner_id=%s,status=%s,
+        opened_at=CASE WHEN %s='open' THEN COALESCE(opened_at,now()) ELSE opened_at END,
         closed_at=CASE WHEN %s='closed' THEN COALESCE(closed_at,now()) END WHERE id=%s""",
         (values['title'], values['department_id'], values['location'], values['description'],
-         values['hiring_manager_id'], values['status'], values['status'], job_id))
+         values['hiring_manager_id'], values['hr_owner_id'], values['status'], values['status'],
+         values['status'], job_id))
 
 
 def channels(job_id):

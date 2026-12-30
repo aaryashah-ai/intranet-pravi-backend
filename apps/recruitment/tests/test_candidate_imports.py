@@ -35,7 +35,7 @@ def test_csv_preview_import_and_retries_leave_consent_empty(admin, make_job):
     assert len(candidates) == 2
     assert all(row['consent_at'] is None and row['consent_version'] is None for row in candidates)
     assert fetch_one('SELECT COUNT(*) AS n FROM application_consents')['n'] == 0
-    assert fetch_one("SELECT COUNT(*) AS n FROM applications WHERE stage='on_hold' AND channel='import'")['n'] == 2
+    assert fetch_one("SELECT COUNT(*) AS n FROM applications WHERE step='applied' AND channel='import'")['n'] == 2
     assert fetch_one('SELECT COUNT(*) AS n FROM reviews')['n'] == 0
     assert 'example.test' not in json.dumps(fetch_all('SELECT result FROM recruitment_commands'))
     changed = upload(client, job, csv_file('full_name,email\nNew,new@example.test\n'), request_id=request_id)

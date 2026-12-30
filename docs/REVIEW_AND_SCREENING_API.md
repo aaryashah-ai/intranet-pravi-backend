@@ -4,6 +4,8 @@ Backend scope: PRD R8-R10, R21-R24 and the related A2/A3/A7 settings at product
 commit `4376fa6`. All application data access remains parameterized raw SQL.
 Frontend code and external message delivery are separate work.
 
+The steps, moves, offers and to-do list are described in [Hiring steps](HIRING_STEPS_API.md).
+
 ## Endpoints
 
 Recruitment paths below start with `/api/v1/recruitment`. Every endpoint requires a
@@ -12,76 +14,36 @@ The OpenAPI schema describes exact fields and response types.
 
 | Method and path | Access / purpose |
 |---|---|
-| `GET /settings/recruitment/` | Super admin or `reviews.assign`; main/helper IDs, review hours, screening switch |
-| `PATCH /settings/recruitment/` | Super admin only; change those settings |
+| `GET /settings/recruitment/` | Super admin or `reviews.assign`; hours a reviewer has |
+| `PATCH /settings/recruitment/` | Super admin only; change `review_hours` |
 | `GET /review-jobs/` | `reviews.do`; paginated open-job options without internal candidate counts |
-| `GET /reviews/pool/?job_id={id}` | `reviews.assign`; complete applied/in-review assignment snapshot, IDs and assignment metadata only |
-| `POST /reviews/assign/` | `reviews.assign`; atomically split the complete current job pool between configured main/helper |
 | `POST /reviews/assign-selected/` | `reviews.assign`; give up to 500 chosen applications to chosen reviewers: `request_id` and `shares`, each with `reviewer_id` and `application_ids`. 409 if one has moved past review |
 | `GET /reviews/mine/` | `reviews.do`; own queue, `status=pending` by default; supports pagination |
 | `POST /reviews/{id}/decision/` | `reviews.do` and own pending review; shortlist, decline or move job |
-| `POST /applications/{id}/stage/` | `candidates.manage`; hold, reject, withdraw or send back to applied through allowed transitions |
+| `POST /moves/` | `candidates.manage`; move people between steps, see [Hiring steps](HIRING_STEPS_API.md) |
 | `GET /applications/{id}/history/` | Existing application read scope; stage history, every job move and original job ID |
 | `POST /applications/{id}/calls/` | HR role plus `calls.log`, `pay.view` and application access |
 | `GET /applications/{id}/calls/` | `pay.view` plus existing application read scope; paginated call history |
 | `GET /screening-callbacks/` | `pay.view`; scoped latest callbacks, through the end of today in Asia/Kolkata by default |
 | `POST /imports/` | `candidates.manage`; CSV/XLSX preview or import with row-level reports |
-| `GET /email-templates/` | `candidates.manage` sees active rejection templates; `templates.edit` also sees retired ones |
-| `POST /email-templates/` | `templates.edit`; create rejection wording |
+| `GET /email-templates/` | `candidates.manage` sees active rejection and offer templates; `templates.edit` also sees retired ones |
+| `POST /email-templates/` | `templates.edit`; create rejection or offer wording |
 | `PATCH /email-templates/{id}/` | `templates.edit`; edit or retire wording, no hard delete |
 | `POST /applications/{id}/rejection-email/` | `candidates.manage`; explicitly queue rejection email for a rejected application |
-| `GET /applications/{id}/emails/` | `candidates.manage`; paginated rejection messages with exact queued text and delivery status. Once `redacted_at` is set, retention has removed the recipient, subject and body: show "content removed" |
+| `GET /applications/{id}/emails/` | `candidates.manage`; paginated rejection and offer messages with exact queued text and delivery status. Once `redacted_at` is set, retention has removed the recipient, subject and body: show "content removed" |
 
 Shared portal notification routes are `GET /api/v1/notifications/?unread=true` and
 `POST /api/v1/notifications/{id}/read/`. Only the signed-in recipient can list or mark
 their notifications read. Reading is idempotent; another recipient's ID returns 404.
 Lists use `{items,total,limit,offset}`, default 50 and maximum 100 unless stated otherwise.
-The assignment snapshot is intentionally complete, so the server can verify the split.
-Split batches allow at most 500 applications per reviewer; larger pools require a later
-bulk-assignment design and must not be silently partially assigned.
 
-## Reviewer configuration and assignment
+## Assignment
 
-Only a super admin can edit workflow settings, independently of delegated powers. Both
-reviewers must be current active employees with a current explicit `reviews.do` grant.
-They must differ; a helper requires a main reviewer. Hours range from 1 to 720, default
-24. Changing hours or reviewers does not rewrite existing assignments or due times.
-
-Example settings patch:
-
-```json
-{
-  "main_reviewer_id": "REPLACE_WITH_EMPLOYEE_UUID",
-  "helper_reviewer_id": null,
-  "review_hours": 24,
-  "screening_call": true
-}
-```
-
-New public applications are assigned transactionally to the eligible configured main
-reviewer. They move from Applied to In review and get an assignment notification and
-queued email. Automatic assignments have no staff `assigned_by`; no account is impersonated.
-Repeated public submissions do not create another assignment. If the main reviewer is
-unset, inactive, no longer employed or has lost the power, intake still succeeds as Applied
-and remains in the assignment pool. HR must correct configuration and assign that backlog.
-Previously applied Phase 3 records are not silently reassigned by migration.
-
-Example split:
-
-```json
-{
-  "request_id": "NEW_UUID_FOR_THIS_SAVE",
-  "job_id": "REPLACE_WITH_JOB_UUID",
-  "main_application_ids": ["APPLICATION_UUID_1"],
-  "helper_application_ids": ["APPLICATION_UUID_2"]
-}
-```
-
-The two lists must contain each application in the current job pool exactly once. A missing,
-extra, already-decided or newly-arrived application returns 409 and requires refreshing
-the snapshot. Duplicate IDs return 400. Saving an application to its current reviewer
-does not reset its due time or send another alert. Reassignment withdraws the old pending
-review, creates one new review and revokes the old reviewer's assignment-based access.
+New applications wait at `applied` until HR sends them to someone with `reviews.do`, normally the job's manager.
+Only a super admin can change the time limit: 1 to 720 hours, default 24. Changing it does not rewrite existing due times.
+Each application may appear once per request. If one has moved past review the answer is 409 and nothing is assigned.
+Saving an application to its current reviewer does not reset its due time or send another alert. Reassignment withdraws
+the old pending review, creates one new review and revokes the old reviewer's assignment-based access.
 Historical done reviews remain readable by their reviewer through the existing scope.
 
 ## Decisions and history
@@ -91,8 +53,7 @@ Decision body: `request_id`, `decision` (`shortlist`, `not_shortlist`, `other_ro
 the power can decide; administrative powers do not decide somebody else's review.
 Stale/withdrawn/done reviews return 409, except replay of the original successful request.
 
-Decline moves to Rejected. Shortlist moves to Shortlisted. If screening is switched off,
-the service records Shortlisted and then Interviewing; interview booking comes in Phase 5.
+Decline moves to `rejected`. Shortlist moves to `shortlisted`.
 Another-role decisions require a different open job in an active department. They move the
 same application and shortlist it, append a job-move row, and preserve its original job.
 If another application already occupies that candidate/job pair, return a generic 409
@@ -101,11 +62,7 @@ authorized candidate view. No merging of two applications occurs.
 
 Every move is ordered by a monotonic database sequence, preserving order even if several
 moves happen in one transaction. Stage history uses its existing identity sequence.
-Manual stage changes require a reason and follow the schema's transition map. This phase
-exposes hold/reject/withdraw/reopen paths for pre-interview records. It cannot jump directly
-to Screened, Offer or Hired. Interviewing/Offer/Hired records require their later workflow;
-manual changes to those records return 409. Leaving review withdraws its pending review.
-Reopening through Applied uses the configured main reviewer when eligible.
+Leaving review withdraws its pending review. Bringing someone back returns them to the step they left.
 
 Comments and stage reasons are candidate-scoped records. Keep pay and private call notes
 out of them. Permanent audits contain IDs, decisions/stages and changed field names only.
@@ -121,12 +78,13 @@ Required: `request_id`, `outcome`. Optional fields: experience_years, current_pa
 expected_pay, notice_period_days, can_join_from, city, willing_to_relocate, work_mode,
 other_offers, reason_for_moving, notes. Numeric pay fields use the schema's nonnegative
 integer units; UI/product must label the agreed currency/period consistently.
+`current_pay_variable` and `expected_pay_variable` optionally say how much of each total is
+variable; the rest is fixed. They need the matching total and cannot be more than it. Null
+means the split was not noted.
 
-Only connected calls require `recommendation` (`proceed`, `hold`, `reject`), moving to
-Screened, On hold or Rejected. Only `call_back` requires a future timezone-aware
-`callback_at`; other outcomes must omit it. `no_answer` leaves Shortlisted unchanged;
-`not_interested` records Withdrawn. Screening must be enabled and the application must
-currently be Shortlisted. Calls append; no editing/deletion API is exposed.
+Only connected calls require `recommendation` (`proceed` or `reject`), moving to `screened` or `rejected`.
+Only `call_back` requires a future timezone-aware `callback_at`; other outcomes must omit it. `no_answer` and `call_back`
+leave the candidate at `screening_pending`; `not_interested` records `withdrawn`. Calls append; no editing/deletion API is exposed.
 
 Callbacks list the most recent call per scoped application, so a newer call supersedes
 an older callback. It includes overdue callbacks and today's callbacks in Asia/Kolkata.
@@ -148,7 +106,7 @@ are skipped. Preview reports ready/duplicate/invalid rows without writing busine
 Commit imports valid new rows and reports invalid rows or existing case-insensitive email
 matches rather than overwriting them. Repeated emails in the same file are duplicates.
 
-Imported candidates start On hold with channel `import`, no reviewer, and empty consent
+Imported candidates start at `applied` with channel `import`, no reviewer, and empty consent
 time/version. Historical application timestamps cannot be inferred; applying/importing
 time is the server import time. No false consent is invented. Deletion-review date uses
 three years from import. A database/audit failure rolls back all successful rows in that
@@ -157,14 +115,14 @@ email for HR to resolve duplicates, but audit/idempotency records retain no spre
 
 ## Rejection templates and explicit email queueing
 
-Template keys are `candidate_rejection` or `candidate_rejection_<suffix>`. Body is plain
+Template keys are `candidate_rejection` or `offer`, optionally with `_<suffix>`. Body is plain
 text; the only placeholders are `{{candidate_name}}` and `{{job_title}}`, with optional
 whitespace. Unknown placeholders and template expressions are rejected. Subjects cannot
 contain CR/LF, including after placeholder substitution. No template copy is seeded:
 HR/product must supply approved wording through an authorized editor.
 
 Request rejection email with `{request_id, template_id}`. Nothing sends or queues a
-rejection merely because a review, call or manual stage change rejects an application.
+rejection merely because a review, call or move rejects an application.
 The explicit operation snapshots recipient, final subject/body, template ID and actual
 requesting user into the outbox. Later template edits never rewrite the snapshot.
 
@@ -176,7 +134,7 @@ shows exact text and status, attempts and sent time without exposing it to revie
 
 ## Idempotency, reminders and shared messaging
 
-Assignment, decisions, calls, manual stage changes, committed imports and rejection requests
+Assignment, decisions, calls, moves, committed imports and rejection requests
 require a client-generated request UUID. Retry the identical body with that UUID. Reusing
 it with different data returns 409. Checks are scoped to actor and operation; current
 permissions and ownership are still checked on replay. Structural outcomes are persisted
@@ -189,7 +147,7 @@ Run periodically (for example every minute):
 .\.venv\Scripts\python.exe manage.py remind_overdue_reviews --limit 100
 ```
 
-The command queues one overdue event for each pending review that is still In review,
+The command queues one overdue event for each pending review that is still at `shortlist_pending`,
 then stamps `reminded_at` in the same transaction. It notifies the eligible reviewer and
 active staff holding `reviews.assign` (the HR administration power), deduplicating a person
 who is both. It does not queue after decision, withdrawal or leaving review. Retries and

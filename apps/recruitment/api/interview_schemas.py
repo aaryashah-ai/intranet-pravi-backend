@@ -11,7 +11,7 @@ Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max
 class Question(Input):
     id: UUID
     label: Text
-    kind: Literal['rating', 'yes_no', 'written']
+    kind: Literal['agreement', 'rating', 'yes_no', 'written']
 
 
 class QuestionSet(Input):
@@ -107,8 +107,9 @@ class ExtraAnswer(Command):
     value: StrictBool | StrictInt | Text
 
 
-class HiringDecision(Reason):
-    stage: Literal['interviewing', 'offer', 'hired', 'on_hold', 'rejected', 'withdrawn']
+class Confirmation(Command):
+    took_place: StrictBool
+    reason: Text | None = None
 
 
 class Identifier(Schema):
@@ -154,6 +155,7 @@ class InterviewOut(Schema):
     meeting_link: str | None
     form_snapshot: list[Question]
     feedback_required: bool
+    took_place: bool | None
     revision: int
     integration_status: Literal['pending','synced','failed']
     sync_error: str | None
@@ -211,8 +213,3 @@ class AccessRecord(AccessOut):
 
 class ConfidentialOut(Identifier):
     confidential: bool
-
-
-class HiringOut(Schema):
-    application_id: UUID
-    stage: str

@@ -4,6 +4,8 @@ Product baseline: `4376fa6`, PRD R11–R20 and A3. Backend only. All routes belo
 are under `/api/v1/recruitment/`, use the shared company Google session, and
 require CSRF on writes. SQL migration `0006_interviews` follows 0005.
 
+The steps around an interview are described in [Hiring steps](HIRING_STEPS_API.md).
+
 ## Policy confirmed by the owner
 
 Every feedback skip requires a super admin decision. `skip_needs_approval=false`
@@ -37,10 +39,11 @@ previous answers. All saved questions require an answer when feedback is submitt
 - `GET /applications/{id}/interviews/`: schedulers see the application's interview
   history; interviewers see their own assigned panels only.
 - `GET /interviews/{id}/`: scheduler or assigned panel member with `interviews.take`.
-- `POST /interviews/{id}/reschedule/`: scheduler; `request_id`, `expected_revision`,
+- `POST /interviews/{id}/reschedule/`: scheduler, or HR with `candidates.manage`; `request_id`, `expected_revision`,
   new `starts_at`/`ends_at`, nonblank `reason`. Optional `panel_ids` replaces the interviewers; left out, they stay.
   People taken off are notified, and the meeting provider does not change.
-- `POST /interviews/{id}/cancel/`: scheduler; `request_id`, `expected_revision`, `reason`.
+- `POST /interviews/{id}/cancel/`: scheduler; `request_id`, `expected_revision`, `reason`. The candidate waits to be scheduled again.
+- `POST /interviews/{id}/confirm/`: panel or scheduler, after the end time; `request_id`, `took_place`, `reason` when it did not.
 
 Times require an explicit timezone offset and are stored at millisecond precision to
 match API serialization, so adjacent appointments can use a returned end time exactly.
@@ -50,9 +53,9 @@ Overlapping scheduled interviews for the same panel member return 409. Adjacent
 appointments are allowed. Panel order chooses the first member's saved meeting-provider
 preference; mixed preferences do not create multiple meetings.
 
-Only Screened or Interviewing applications can be scheduled. Booking starts the
-Interviewing stage. Rounds must be sequential. Every previous round must be completed
-or excused (or optional), and end before the next starts. A submitted negative result
+Only candidates at `schedule_pending` can be scheduled, for the round they wait for. Only super admins have
+`interviews.schedule` by default. A round without its own form uses the last one that was set up.
+A submitted negative result
 does not automatically reject the candidate or prevent HR making the next hiring decision.
 An interview with submitted feedback cannot be moved or cancelled. Excusing feedback
 does not prevent moving or cancelling its appointment. Later scheduled
@@ -71,13 +74,12 @@ reached the calendar yet; a null `meeting_link` means there is no link to show. 
 the existing link stays visible while pending. `synced` means the Google event, invitations
 and any Meet/Zoom link match the current `revision`. `failed` means HR must act: `sync_error`
 holds a fixed code, and `POST /interviews/{id}/retry-sync/` (`interviews.schedule`, no body)
-queues it again. Cancelling is allowed at any application stage so that an existing invitation
-can be withdrawn. See [setup and operation](INTERVIEW_CALENDAR.md).
+queues it again. See [setup and operation](INTERVIEW_CALENDAR.md).
 
 ## Feedback and confidentiality
 
-- `POST /interviews/{id}/feedback/` (201): assigned interviewer only, after the interview
-  ends; `request_id`, `answers` (`question_id`, typed `value`), nonblank `note`,
+- `POST /interviews/{id}/feedback/` (201): assigned interviewer only, after it was confirmed
+  that the interview took place; `request_id`, `answers` (`question_id`, typed `value`), nonblank `note`,
   `result` (`cleared` or `rejected`), optional `confidential` (default false).
 - Either member submits the single shared form. The second submission returns 409.
   Answers must match the saved questions exactly, with no duplicates or extra questions.
@@ -143,12 +145,8 @@ outbox key prevents duplicate daily emails across retries/workers. Transport wor
 must recheck current missing feedback, user eligibility and dates before delivery;
 queued messages must not produce stale reminders after submission or excusal.
 
-`POST /applications/{id}/hiring-decision/` (`candidates.manage`): `request_id`, `stage`,
-`reason`. Interviewing/Offer can move to On hold, Rejected or Withdrawn; existing
-interview workflows can resume from On hold to Interviewing. Offer requires every
-configured/historically scheduled round finished and feedback submitted or excused/optional.
-Hired requires Offer and the same checks. Reducing the configured round count never
-discards already scheduled rounds. Rejection does not automatically send a rejection email.
+The decision after feedback is a move or an offer: see [Hiring steps](HIRING_STEPS_API.md). Rejection does not
+automatically send a rejection email.
 
 ## Retries, migrations and verification
 

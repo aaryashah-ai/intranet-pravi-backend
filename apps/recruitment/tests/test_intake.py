@@ -23,7 +23,7 @@ def test_public_intake_atomic_consent_private_resume(submit, admin, client):
     assert candidate['consent_version'] == 'test-v1'
     assert candidate['consent_at'] is not None
     assert candidate['delete_after'].year == candidate['created_at'].year + 3
-    assert application['stage'] == 'applied'
+    assert application['step'] == 'applied'
     assert fetch_one('SELECT COUNT(*) AS n FROM application_consents')['n'] == 1
     assert fetch_one('SELECT notice_text FROM recruitment_consent_notices')['notice_text'].startswith('Synthetic')
     history = fetch_one('SELECT * FROM stage_events')
@@ -67,7 +67,7 @@ def test_duplicate_same_job_and_existing_profile_not_overwritten(submit, form, c
 
 @pytest.mark.parametrize('changes,status', [({'email': 'invalid'}, 400), ({'consent': 'false'}, 422),
     ({'consent_version': 'old'}, 400), ({'experience_years': '-1'}, 422), ({'notice_period_days': '-3'}, 422),
-    ({'degree': ''}, 422), ({'stage': 'hired'}, 422), ({'tracking_code': 'forged'}, 404)])
+    ({'degree': ''}, 422), ({'step': 'accepted'}, 422), ({'tracking_code': 'forged'}, 404)])
 def test_intake_validation(client, make_job, form, bot, changes, status):
     job = make_job()
     response = client.post(f"/api/v1/careers/jobs/{job['slug']}/apply/", form(**changes))

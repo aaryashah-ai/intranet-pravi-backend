@@ -97,8 +97,9 @@ def test_main_page_opens_the_choice_of_demo_people_and_allows_switching(client, 
     call_command('seed_demo', stdout=StringIO())
     roles = [row['role'] for row in fetch_all("SELECT role FROM users WHERE email LIKE 'demo.%%'", ())]
     assert (roles.count('admin'), roles.count('hr'), roles.count('employee'), len(roles)) == (2, 1, 7, 10)
-    stages = {row['stage'] for row in fetch_all('SELECT stage FROM applications')}
-    assert stages == {'applied', 'in_review', 'shortlisted', 'screened', 'interviewing', 'rejected'}
+    steps = {row['step'] for row in fetch_all('SELECT step FROM applications')}
+    assert steps == {'applied', 'shortlist_pending', 'screening_pending', 'screened', 'schedule_pending',
+                     'scheduled', 'rejected'}
     assert {row['status'] for row in fetch_all('SELECT status FROM leave_requests')} == {
         'pending', 'approved', 'rejected', 'cancelled'}
 

@@ -1,5 +1,5 @@
 from datetime import timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 import io
 import json
 import pytest
@@ -24,75 +24,62 @@ def make_reviewer(staff):
     return actor, client, employee_id
 
 
-@pytest.fixture
-def reviewers(staff, admin):
-    main, helper = make_reviewer(staff), make_reviewer(staff)
-    response = patch(admin[1], 'settings/recruitment/', {'main_reviewer_id': str(main[2]), 'helper_reviewer_id': str(helper[2])})
+def send(client, reviewer, *applications):
+    """HR sends resumes to a manager."""
+    response = post(client, 'reviews/assign-selected/', {
+        'shares': [{'reviewer_id': str(reviewer[2]), 'application_ids': [str(row['id']) for row in applications]}]})
     assert response.status_code == 200, response.content
-    return main, helper
+    return response.json()
 
 
-def test_auto_assign_and_snapshot_split_of_seven(reviewers, submit, admin):
+def move(client, application, from_step, to, **values):
+    return post(client, 'moves/', {'application_ids': [str(application['id'])], 'from_step': from_step, 'to': to, **values})
+
+
+def step(application):
+    return fetch_one('SELECT step FROM applications WHERE id=%s', (application['id'],))['step']
+
+
+@pytest.fixture
+def reviewers(staff):
+    return make_reviewer(staff), make_reviewer(staff)
+
+
+@pytest.fixture
+def pending(reviewers, submit, admin):
+    """One new application, already sent to the first reviewer."""
+    job, application = submit()
+    send(admin[1], reviewers[0], application)
+    return job, application
+
+
+def test_new_resumes_wait_for_hr_and_then_for_the_manager(reviewers, submit, admin):
     main, helper = reviewers
     job, first = submit()
-    ids = [str(first['id'])]
-    for number in range(6):
-        _, row = submit(job, email=f'synthetic{number}@example.test')
-        ids.append(str(row['id']))
-    assert main[1].get(BASE + 'reviews/mine/').json()['total'] == 7
-    pending = fetch_all("SELECT * FROM reviews WHERE status='pending'")
-    assert all(row['assigned_by'] is None for row in pending)
-    assert all(row['due_at'] - row['assigned_at'] == timedelta(hours=24) for row in pending)
-    assert fetch_one("SELECT COUNT(*) AS n FROM applications WHERE stage='in_review'")['n'] == 7
-    payload = {'request_id': str(uuid4()), 'job_id': job['id'], 'main_application_ids': ids[:4], 'helper_application_ids': ids[4:]}
-    response = post(admin[1], 'reviews/assign/', payload)
-    assert response.status_code == 200, response.content
-    assert response.json()['assigned'] == 3 and response.json()['unchanged'] == 4
-    assert main[1].get(BASE + 'reviews/mine/').json()['total'] == 4
-    assert helper[1].get(BASE + 'reviews/mine/').json()['total'] == 3
-    assert post(admin[1], 'reviews/assign/', payload).json() == response.json()
-    assert fetch_one('SELECT COUNT(*) AS n FROM reviews')['n'] == 10
-    # Idempotency storage contains no contact/qualification or reviewer comment text.
-    assert 'example.test' not in json.dumps(fetch_all('SELECT result FROM recruitment_commands'))
-    main_due = {row['application_id']: row['due_at'] for row in pending}
-    for row in fetch_all("SELECT * FROM reviews WHERE status='pending' AND reviewer_id=%s", (main[2],)):
-        assert row['due_at'] == main_due[row['application_id']]
-
-
-def test_pool_requires_complete_snapshot_and_current_reviewers(reviewers, submit, admin):
-    job, first = submit()
-    _, second = submit(job, email='second@example.test')
-    pool = admin[1].get(BASE + 'reviews/pool/', {'job_id': job['id']})
-    assert pool.status_code == 200 and len(pool.json()) == 2
-    body = {'job_id': job['id'], 'main_application_ids': [str(first['id'])]}
-    assert post(admin[1], 'reviews/assign/', body).status_code == 409
-    body['main_application_ids'] = [str(first['id']), str(first['id'])]
-    assert post(admin[1], 'reviews/assign/', body).status_code == 400
-    body['main_application_ids'] = [str(first['id']), str(second['id'])]
-    execute('DELETE FROM user_permissions WHERE user_id=%s', (reviewers[0][0].id,))
-    assert post(admin[1], 'reviews/assign/', body).status_code == 400
-
-
-def test_unconfigured_or_revoked_reviewer_leaves_intake_applied(reviewers, submit):
-    execute('DELETE FROM user_permissions WHERE user_id=%s', (reviewers[0][0].id,))
-    _, application = submit()
-    assert application['stage'] == 'applied'
+    others = [submit(job, email=f'synthetic{number}@example.test')[1] for number in range(3)]
     assert fetch_one('SELECT COUNT(*) AS n FROM reviews')['n'] == 0
+    assert {step(row) for row in (first, *others)} == {'applied'}
+    assert send(admin[1], main, first, *others)['assigned'] == 4
+    waiting = fetch_all("SELECT * FROM reviews WHERE status='pending'")
+    assert all(row['due_at'] - row['assigned_at'] == timedelta(hours=24) for row in waiting)
+    assert {step(row) for row in (first, *others)} == {'shortlist_pending'}
+    # Handing some of them to somebody else leaves the rest alone.
+    assert send(admin[1], helper, *others[:2])['assigned'] == 2
+    assert main[1].get(BASE + 'reviews/mine/').json()['total'] == helper[1].get(BASE + 'reviews/mine/').json()['total'] == 2
+    listed = admin[1].get(BASE + 'applications/').json()['items']
+    assert sorted(row['reviewer_id'] for row in listed) == sorted([str(main[2])] * 2 + [str(helper[2])] * 2)
 
 
-@pytest.mark.parametrize('changes,status', [({'main_reviewer_id': None},400), ({'review_hours': None},400),
-    ({'review_hours': 0},422), ({'screening_call': 'true'},422), ({'main_reviewer_id': str(uuid4())},400)])
-def test_settings_validation(reviewers, admin, changes, status):
+@pytest.mark.parametrize('changes,status', [({'review_hours': None},400), ({'review_hours': 0},422),
+    ({'screening_call': True},422), ({'main_reviewer_id': str(uuid4())},422)])
+def test_settings_validation(admin, changes, status):
     assert patch(admin[1], 'settings/recruitment/', changes).status_code == status
 
 
-def test_settings_roles_noop_and_deadlines(reviewers, submit, admin, staff):
-    _, application = submit()
+def test_settings_roles_noop_and_deadlines(pending, admin, staff):
     old_due = fetch_one('SELECT due_at FROM reviews')['due_at']
     assert patch(admin[1], 'settings/recruitment/', {'review_hours': 48}).status_code == 200
     assert fetch_one('SELECT due_at FROM reviews')['due_at'] == old_due
-    main = reviewers[0]
-    assert patch(admin[1], 'settings/recruitment/', {'helper_reviewer_id': str(main[2])}).status_code == 400
     _, delegated = staff(role='admin', permissions={'reviews.assign'})
     assert delegated.get(BASE + 'settings/recruitment/').status_code == 200
     assert patch(delegated, 'settings/recruitment/', {'review_hours': 2}).status_code == 403
@@ -101,9 +88,9 @@ def test_settings_roles_noop_and_deadlines(reviewers, submit, admin, staff):
     assert fetch_one('SELECT COUNT(*) AS n FROM audit_events')['n'] == count
 
 
-@pytest.mark.parametrize('decision,target', [('shortlist','shortlisted'), ('not_shortlist','rejected')])
-def test_review_decisions_are_owned_atomic_and_idempotent(reviewers, submit, decision, target, staff, admin):
-    _, application = submit()
+@pytest.mark.parametrize('decision,target', [('shortlist','screening_pending'), ('not_shortlist','rejected')])
+def test_review_decisions_are_owned_atomic_and_idempotent(reviewers, pending, decision, target, admin):
+    _, application = pending
     review = fetch_one('SELECT * FROM reviews')
     payload = {'request_id': str(uuid4()), 'decision': decision, 'reason': 'Synthetic private comment'}
     assert post(reviewers[1][1], f"reviews/{review['id']}/decision/", payload).status_code == 404
@@ -111,7 +98,7 @@ def test_review_decisions_are_owned_atomic_and_idempotent(reviewers, submit, dec
     response = post(reviewers[0][1], f"reviews/{review['id']}/decision/", payload)
     assert response.status_code == 200, response.content
     assert response.json()['reason'] == 'Synthetic private comment'
-    assert fetch_one('SELECT stage FROM applications')['stage'] == target
+    assert step(application) == target
     assert post(reviewers[0][1], f"reviews/{review['id']}/decision/", payload).status_code == 200
     assert post(reviewers[0][1], f"reviews/{review['id']}/decision/", {'decision': decision}).status_code == 409
     assert post(reviewers[0][1], f"reviews/{review['id']}/decision/", {**payload, 'reason':'changed'}).status_code == 409
@@ -120,39 +107,28 @@ def test_review_decisions_are_owned_atomic_and_idempotent(reviewers, submit, dec
     assert 'Synthetic private comment' not in json.dumps(audits)
 
 
-def test_screening_off_and_review_job_selector(reviewers, submit, admin, make_job):
-    patch(admin[1], 'settings/recruitment/', {'screening_call': False})
-    _, application = submit()
-    draft = make_job(status='draft', live=False)
+def test_review_job_selector_lists_open_jobs_only(reviewers, submit, make_job):
+    submit()
+    make_job(status='draft', live=False)
     options = reviewers[0][1].get(BASE + 'review-jobs/')
     assert options.status_code == 200 and options.json()['total'] == 1
     assert 'candidate_count' not in options.content.decode()
-    review = fetch_one('SELECT id FROM reviews')
-    assert post(reviewers[0][1], f"reviews/{review['id']}/decision/", {'decision': 'shortlist'}).status_code == 200
-    assert fetch_one('SELECT stage FROM applications')['stage'] == 'interviewing'
-    assert [row['to_stage'] for row in fetch_all('SELECT to_stage FROM stage_events ORDER BY id')] == ['applied','in_review','shortlisted','interviewing']
 
 
-def test_other_role_moves_keep_all_four_jobs_and_original(reviewers, submit, admin, make_job):
-    job, application = submit()
-    original = job['id']
-    for number in range(4):
-        target = make_job()
-        review = fetch_one("SELECT id FROM reviews WHERE application_id=%s AND status='pending'", (application['id'],))
-        response = post(reviewers[0][1], f"reviews/{review['id']}/decision/", {'decision':'other_role','suggested_job_id':target['id']})
-        assert response.status_code == 200, response.content
-        if number < 3:
-            assert post(admin[1], f"applications/{application['id']}/stage/", {'stage':'on_hold','reason':'Synthetic hold'}).status_code == 200
-            assert post(admin[1], f"applications/{application['id']}/stage/", {'stage':'applied','reason':'Review again'}).status_code == 200
-    history = reviewers[0][1].get(BASE + f"applications/{application['id']}/history/")
-    assert history.status_code == 200
-    assert history.json()['original_job_id'] == original
-    assert len(history.json()['job_moves']) == 4
-    assert history.json()['job_moves'][0]['from_job_id'] == original
+def test_other_role_goes_to_screening_for_that_job(reviewers, pending, admin, make_job):
+    job, application = pending
+    target = make_job()
+    review = fetch_one("SELECT id FROM reviews WHERE status='pending'")
+    response = post(reviewers[0][1], f"reviews/{review['id']}/decision/", {'decision':'other_role','suggested_job_id':target['id']})
+    assert response.status_code == 200, response.content
+    assert fetch_one('SELECT job_id,step FROM applications') == {'job_id': UUID(target['id']), 'step': 'screening_pending'}
+    history = reviewers[0][1].get(BASE + f"applications/{application['id']}/history/").json()
+    assert history['original_job_id'] == job['id'] and len(history['job_moves']) == 1
+    assert [row['to_stage'] for row in history['stages']] == ['applied', 'shortlist_pending', 'shortlisted', 'screening_pending']
 
 
-def test_other_role_missing_invalid_or_existing_application(reviewers, submit, make_job):
-    first, application = submit()
+def test_other_role_missing_invalid_or_existing_application(reviewers, pending, submit):
+    first, application = pending
     second, _ = submit(email='applicant@example.test')
     review = fetch_one("SELECT id FROM reviews WHERE application_id=%s", (application['id'],))
     path = f"reviews/{review['id']}/decision/"
@@ -164,10 +140,9 @@ def test_other_role_missing_invalid_or_existing_application(reviewers, submit, m
     assert fetch_one('SELECT status FROM reviews WHERE id=%s', (review['id'],))['status'] == 'pending'
 
 
-def test_overdue_reminders_once_and_notifications_are_private(reviewers, submit, staff, admin):
+def test_overdue_reminders_once_and_notifications_are_private(pending, staff, admin):
     hr, hr_client = staff(role='hr')
     outsider, outsider_client = staff(role='employee', permissions=set())
-    _, application = submit()
     execute("UPDATE reviews SET assigned_at=now()-interval '2 days',due_at=now()-interval '1 day'")
     call_command('remind_overdue_reviews', stdout=io.StringIO())
     call_command('remind_overdue_reviews', stdout=io.StringIO())
@@ -183,16 +158,16 @@ def test_overdue_reminders_once_and_notifications_are_private(reviewers, submit,
     assert hr_client.get('/api/v1/notifications/', {'unread':True}).json()['total'] == 0
 
 
-def test_no_late_reminder_after_decision_or_hold(reviewers, submit, admin):
-    _, application = submit()
+def test_no_late_reminder_after_they_withdrew(pending, admin):
+    _, application = pending
     execute("UPDATE reviews SET assigned_at=now()-interval '2 days',due_at=now()-interval '1 day'")
-    assert post(admin[1], f"applications/{application['id']}/stage/", {'stage':'on_hold','reason':'Pause'}).status_code == 200
+    assert move(admin[1], application, 'shortlist_pending', 'withdrawn').status_code == 200
+    assert fetch_one('SELECT status FROM reviews')['status'] == 'withdrawn'
     call_command('remind_overdue_reviews', stdout=io.StringIO())
     assert fetch_one("SELECT COUNT(*) AS n FROM email_outbox WHERE dedupe_key LIKE '%%:late:%%'")['n'] == 0
 
 
-def test_no_recipient_does_not_consume_the_only_reminder(reviewers,submit,admin):
-    submit()
+def test_no_recipient_does_not_consume_the_only_reminder(pending,admin):
     execute("UPDATE reviews SET assigned_at=now()-interval '2 days',due_at=now()-interval '1 day'")
     execute('DELETE FROM user_permissions')
     call_command('remind_overdue_reviews',stdout=io.StringIO())
@@ -206,10 +181,9 @@ def test_phase_four_permissions_and_csrf(staff, submit, admin):
     job, application = submit()
     _, client = staff(role='employee', permissions=set())
     assert client.get(BASE + 'settings/recruitment/').status_code == 403
-    assert client.get(BASE + 'reviews/pool/', {'job_id':job['id']}).status_code == 403
     assert client.get(BASE + 'reviews/mine/').status_code == 403
     assert client.get(BASE + 'review-jobs/').status_code == 403
     assert client.get(BASE + f"applications/{application['id']}/history/").status_code == 404
-    assert post(client, f"applications/{application['id']}/stage/", {'stage':'rejected','reason':'No'}).status_code == 403
+    assert move(client, application, 'applied', 'rejected').status_code == 403
     _, csrf_client = staff(role='super_admin', csrf=True)
     assert patch(csrf_client, 'settings/recruitment/', {'review_hours':12}).status_code == 403

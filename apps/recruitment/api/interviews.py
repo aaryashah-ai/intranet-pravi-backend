@@ -2,8 +2,8 @@ from uuid import UUID
 from ninja import Query, Router, Status
 from apps.recruitment.api.interview_schemas import (
     Configuration, QuestionSet, Schedule, Reschedule, Cancel, Submission, Confidential,
-    Reason, SkipDecision, AccessDecision, ExtraQuestion, ExtraAnswer, HiringDecision,
-    ConfigurationOut, InterviewOut, FeedbackOut, SkipOut, AccessOut, AccessRecord, Identifier, ConfidentialOut, HiringOut,
+    Reason, SkipDecision, AccessDecision, ExtraQuestion, ExtraAnswer, Confirmation,
+    ConfigurationOut, InterviewOut, FeedbackOut, SkipOut, AccessOut, AccessRecord, Identifier, ConfidentialOut,
 )
 from apps.recruitment.queries import interviews as queries
 from apps.recruitment.services import interview_sync, interviews as service
@@ -55,6 +55,11 @@ def reschedule(request, interview_id: UUID, payload: Reschedule):
 @router.post('/interviews/{interview_id}/cancel/', response=InterviewOut)
 def cancel(request, interview_id: UUID, payload: Cancel):
     return service.update_time(request.auth,interview_id,payload,cancel=True)
+
+
+@router.post('/interviews/{interview_id}/confirm/', response=InterviewOut)
+def confirm(request, interview_id: UUID, payload: Confirmation):
+    return service.confirm(request.auth,interview_id,payload)
 
 
 @router.post('/interviews/{interview_id}/retry-sync/', response=InterviewOut)
@@ -122,8 +127,3 @@ def extra_question(request, interview_id: UUID, payload: ExtraQuestion):
 @router.post('/feedback-questions/{extra_id}/answer/', response=Identifier)
 def extra_answer(request, extra_id: UUID, payload: ExtraAnswer):
     return service.answer_extra(request.auth,extra_id,payload)
-
-
-@router.post('/applications/{application_id}/hiring-decision/', response=HiringOut)
-def hiring_decision(request, application_id: UUID, payload: HiringDecision):
-    return service.hiring_decision(request.auth,application_id,payload)

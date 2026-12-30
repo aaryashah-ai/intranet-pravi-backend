@@ -2,7 +2,7 @@ from uuid import uuid4
 import json
 import pytest
 from apps.common.db.queries import execute, fetch_all, fetch_one
-from .test_reviews import post, patch
+from .test_reviews import move, post, patch
 
 pytestmark = pytest.mark.django_db
 BASE = '/api/v1/recruitment/'
@@ -22,7 +22,7 @@ def test_manual_rejection_queue_snapshots_and_deduplication(template, submit, ad
     path = f"applications/{application['id']}/rejection-email/"
     payload = {'request_id':str(uuid4()),'template_id':template['id']}
     assert post(client, path, payload).status_code == 409
-    assert post(admin[1], f"applications/{application['id']}/stage/", {'stage':'rejected','reason':'Synthetic decision'}).status_code == 200
+    assert move(admin[1], application, 'applied', 'rejected', reason='Synthetic decision').status_code == 200
     assert fetch_one('SELECT COUNT(*) AS n FROM email_outbox')['n'] == 0
     result = post(client, path, payload)
     assert result.status_code == 202 and result.json()['status'] == 'queued'
@@ -57,20 +57,19 @@ def test_template_permissions_retirement_and_validation(template, admin, staff, 
     assert hr.get(BASE + 'email-templates/').json() == []
     assert len(admin[1].get(BASE + 'email-templates/').json()) == 1
     _, application = submit()
-    post(admin[1], f"applications/{application['id']}/stage/", {'stage':'rejected','reason':'Synthetic'})
+    move(admin[1], application, 'applied', 'rejected')
     assert post(hr, f"applications/{application['id']}/rejection-email/", {'template_id':template['id']}).status_code == 400
     assert none.get(BASE + f"applications/{application['id']}/emails/").status_code == 403
 
 
 def test_new_rejection_episode_allows_one_new_message(template, submit, admin):
     _, application = submit()
-    stage_path = f"applications/{application['id']}/stage/"
     send_path = f"applications/{application['id']}/rejection-email/"
     for number in range(2):
-        assert post(admin[1], stage_path, {'stage':'rejected','reason':'Synthetic'}).status_code == 200
+        assert move(admin[1], application, 'applied', 'rejected').status_code == 200
         assert post(admin[1], send_path, {'template_id':template['id']}).status_code == 202
         if number == 0:
             # Transaction timestamps can be out of insertion order; the event identity is authoritative.
             execute("UPDATE stage_events SET changed_at=now()+interval '1 day' WHERE application_id=%s AND to_stage='rejected'",(application['id'],))
-            assert post(admin[1], stage_path, {'stage':'on_hold','reason':'Reconsider'}).status_code == 200
+            assert move(admin[1], application, 'rejected', 'back').status_code == 200
     assert fetch_one('SELECT COUNT(*) AS n FROM email_outbox')['n'] == 2

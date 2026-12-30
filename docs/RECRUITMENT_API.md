@@ -16,6 +16,8 @@ Writes also require the CSRF cookie and `X-CSRFToken`, obtained from `/accounts/
 | `POST /jobs/` | `jobs.manage`; create job and exactly three platform channels atomically |
 | `GET /jobs/{id}/` | `jobs.manage`; read job and candidate count, including retired department links |
 | `PATCH /jobs/{id}/` | `jobs.manage`; edit job, open, pause, close or reopen |
+| `POST /jobs/{id}/versions/` | `jobs.manage`; open the same job again as a new version |
+| `GET /todo/` | Work of the signed-in person, see [Hiring steps](HIRING_STEPS_API.md) |
 | `GET /jobs/{id}/channels/` | `jobs.manage`; platform status, unique tracking code, relative application path |
 | `PATCH /jobs/{id}/channels/{platform}/` | `jobs.manage`; update posting status and optional HTTP(S) posting URL |
 | `GET /channels/to-post/` | `jobs.manage`; platforms not posted yet, for open jobs in active departments |
@@ -34,14 +36,14 @@ do that work, so leave it off the page.
 | Count | Who gets it | What it counts |
 |---|---|---|
 | `reviews` | `reviews.do` | Own pending reviews, as in `/reviews/mine/` |
-| `calls` | HR accounts with `calls.log` and `pay.view` | Shortlisted candidates to call, except those who asked for a call back |
+| `calls` | HR accounts with `calls.log` and `pay.view` | Candidates at `screening_pending`, except those who asked for a call back |
 | `callbacks` | Same as `calls` | Call backs due by the end of today, as in `/screening-callbacks/` |
 | `feedback` | `interviews.take` | Own finished interviews with missing feedback, as in the daily email |
 | `feedback_skips` | Super admin | Skip requests waiting, as in `/feedback-skips/pending/` |
 | `channels_to_post` | `jobs.manage` | Platforms to post, as in `/channels/to-post/` |
 
 Lists return `{items, total, limit, offset}` with limit 50 by default, maximum 100.
-Application filters are `search` (part of a name, or a complete email address, because email is encrypted), `job_id`, `department_id`, `stage`, `channel`.
+Application filters are `search` (part of a name, or a complete email address, because email is encrypted), `job_id`, `department_id`, `step`, `channel`.
 Filtering and pagination preserve the authorization predicate. Applications, rather than
 distinct people, are listed: one candidate can have an application for several jobs.
 UI filter persistence is the frontend developer's responsibility.
@@ -59,8 +61,8 @@ Example job creation:
 }
 ```
 
-`hiring_manager_id` is optional and accepts one current employee, matching the current
-schema. Multi-manager policy remains a product decision. Slugs are immutable through
+`hiring_manager_id` is the manager who shortlists. A draft can leave it out; opening the job requires one with `reviews.do`.
+`hr_owner_id` is the user in HR who is in charge; when empty, the work goes to all of HR. Slugs are immutable through
 the API to preserve existing links. Names, descriptions and URLs are data; render them
 as text in frontend components, never unsanitized HTML.
 
@@ -146,9 +148,9 @@ outside this phase; Turnstile reduces bots but does not establish an applicant's
 
 New records start at `applied`, with an initial stage event and privacy-filtered audit
 event. Their actor is null, explicitly identified as public intake; no staff account is
-impersonated. Phase 4 now adds automatic reviewer assignment, reminders, screening calls,
+impersonated. Phase 4 adds reviewer assignment, reminders, screening calls,
 imports, job moves and manually queued rejection emails. See `REVIEW_AND_SCREENING_API.md`.
-With an eligible configured main reviewer, new intake advances transactionally to `in_review`.
+HR sends them to the manager. No application is assigned by itself.
 
 ## Configuration and abuse protection
 

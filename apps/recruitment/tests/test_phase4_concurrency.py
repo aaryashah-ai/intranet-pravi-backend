@@ -27,7 +27,7 @@ def test_concurrent_decisions_calls_rejections_and_reminders():
             cursor.execute(sql.SQL('CREATE SCHEMA {}').format(sql.Identifier(schema)))
             try:
                 cursor.execute(sql.SQL('SET search_path TO {}, public').format(sql.Identifier(schema)))
-                for script in ('0001_initial.sql','0002_departments_and_audit.sql','0003_google_auth.sql','0004_recruitment_intake.sql','0005_review_and_screening.sql','0009_data_protection.sql'):
+                for script in ('0001_initial.sql','0002_departments_and_audit.sql','0003_google_auth.sql','0004_recruitment_intake.sql','0005_review_and_screening.sql','0006_interviews.sql','0009_data_protection.sql','0019_ats_steps.sql','0020_interview_approval.sql','0021_pay_split.sql','0022_shortlisted_and_hr_scheduling.sql'):
                     cursor.execute((scripts / script).read_text(encoding='utf-8'))
                 cursor.execute("INSERT INTO users (email,name,role) VALUES ('reviewer@example.test','Synthetic HR','hr') RETURNING id")
                 actor_id = cursor.fetchone()[0]
@@ -41,7 +41,7 @@ def test_concurrent_decisions_calls_rejections_and_reminders():
                 job_id = cursor.fetchone()[0]
                 cursor.execute("INSERT INTO candidates (full_name,email,delete_after) VALUES ('Synthetic','synthetic@example.test','2029-01-01') RETURNING id")
                 candidate_id = cursor.fetchone()[0]
-                cursor.execute("INSERT INTO applications (candidate_id,job_id,channel,stage) VALUES (%s,%s,'career_page','in_review') RETURNING id", (candidate_id,job_id))
+                cursor.execute("INSERT INTO applications (candidate_id,job_id,channel,step) VALUES (%s,%s,'career_page','shortlist_pending') RETURNING id", (candidate_id,job_id))
                 application_id = cursor.fetchone()[0]
                 cursor.execute("INSERT INTO reviews (application_id,reviewer_id,assigned_by,due_at,batch_id) VALUES (%s,%s,%s,now()+interval '1 day',%s) RETURNING id", (application_id,employee_id,actor_id,uuid4()))
                 review_id = cursor.fetchone()[0]
@@ -71,12 +71,12 @@ def test_concurrent_decisions_calls_rejections_and_reminders():
                             lambda: decide(actor,review_id,ReviewDecision(request_id=uuid4(),decision='not_shortlist'))) == [200,409]
                 cursor.execute('SELECT status FROM reviews WHERE id=%s',(review_id,))
                 assert cursor.fetchone()[0] == 'done'
-                cursor.execute("UPDATE applications SET stage='shortlisted' WHERE id=%s",(application_id,))
+                cursor.execute("UPDATE applications SET step='screening_pending',left_step=NULL WHERE id=%s",(application_id,))
                 payload = CallInput(request_id=uuid4(),outcome='no_answer')
                 assert race(lambda: log_call(actor,application_id,payload),lambda: log_call(actor,application_id,payload)) == [200,200]
                 cursor.execute('SELECT COUNT(*) FROM screening_calls')
                 assert cursor.fetchone()[0] == 1
-                cursor.execute("UPDATE applications SET stage='rejected' WHERE id=%s",(application_id,))
+                cursor.execute("UPDATE applications SET step='rejected',left_step='screening_pending' WHERE id=%s",(application_id,))
                 cursor.execute("INSERT INTO stage_events (application_id,from_stage,to_stage,changed_by) VALUES (%s,'shortlisted','rejected',%s)",(application_id,actor_id))
                 cursor.execute("INSERT INTO email_templates (key,name,subject,body,updated_by) VALUES ('candidate_rejection','Test','Test {{job_title}}','Synthetic notice',%s) RETURNING id",(actor_id,))
                 template_id = cursor.fetchone()[0]
@@ -84,12 +84,12 @@ def test_concurrent_decisions_calls_rejections_and_reminders():
                             lambda: queue_rejection(actor,application_id,RejectionRequest(request_id=uuid4(),template_id=template_id))) == [200,200]
                 cursor.execute("SELECT COUNT(*) FROM email_outbox WHERE dedupe_key LIKE 'rejection:%'")
                 assert cursor.fetchone()[0] == 1
-                cursor.execute("UPDATE applications SET stage='in_review' WHERE id=%s",(application_id,))
+                cursor.execute("UPDATE applications SET step='shortlist_pending',left_step=NULL WHERE id=%s",(application_id,))
                 cursor.execute("INSERT INTO reviews (application_id,reviewer_id,assigned_by,assigned_at,due_at,batch_id) VALUES (%s,%s,%s,now()-interval '2 days',now()-interval '1 day',%s)",(application_id,employee_id,actor_id,uuid4()))
                 assert race(remind_overdue,remind_overdue) == [200,200]
                 cursor.execute("SELECT COUNT(*) FROM email_outbox WHERE dedupe_key LIKE '%:late:%'")
                 assert cursor.fetchone()[0] == 1
-                cursor.execute("UPDATE applications SET stage='shortlisted' WHERE id=%s",(application_id,))
+                cursor.execute("UPDATE applications SET step='screening_pending',left_step=NULL WHERE id=%s",(application_id,))
                 cursor.execute("UPDATE reviews SET status='withdrawn' WHERE status='pending'")
                 second_call = CallInput(request_id=uuid4(),outcome='no_answer')
                 def demote():

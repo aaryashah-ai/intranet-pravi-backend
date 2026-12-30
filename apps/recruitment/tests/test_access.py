@@ -71,7 +71,7 @@ def test_admin_filters_pagination_and_no_pay(submit, admin):
     _, second = submit(email='other@example.test', full_name='Second Synthetic')
     client = admin[1]
     response = client.get(BASE + 'applications/', {
-        'department_id': job['department_id'], 'job_id': job['id'], 'stage': 'applied',
+        'department_id': job['department_id'], 'job_id': job['id'], 'step': 'applied',
         'channel': 'career_page', 'search': ' APPLICANT@example.test ', 'limit': 1,
     })
     assert response.status_code == 200
@@ -83,7 +83,7 @@ def test_admin_filters_pagination_and_no_pay(submit, admin):
     assert client.get(BASE + 'applications/', {'search': 'applicant@'}).json()['total'] == 0
     assert client.get(BASE + 'applications/', {'search': 'second syn'}).json()['total'] == 1
     assert client.get(BASE + 'applications/', {'search': "%' OR TRUE --"}).json()['total'] == 0
-    assert client.get(BASE + 'applications/', {'stage': 'hired'}).json()['total'] == 0
+    assert client.get(BASE + 'applications/', {'step': 'accepted'}).json()['total'] == 0
     assert client.get(BASE + 'applications/', {'channel': 'linkedin'}).json()['total'] == 0
     assert client.get(BASE + 'applications/', {'limit': 101}).status_code == 422
     assert client.get(f'{BASE}applications/{uuid4()}/').status_code == 404

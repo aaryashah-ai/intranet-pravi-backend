@@ -126,7 +126,7 @@ def test_migration_reverse_reapply_and_anonymous_history_guard():
 
 
 def test_valid_hiring_manager_noop_updates_and_bad_url(staff, admin, make_job):
-    user, _ = staff(role='employee', permissions=set())
+    user, _ = staff(role='employee', permissions={'reviews.do'})
     employee_id = fetch_one("INSERT INTO employees (user_id,job_title,joined_on) VALUES (%s,'Engineer','2020-01-01') RETURNING id", (user.id,))['id']
     job = make_job()
     url = f"/api/v1/recruitment/jobs/{job['id']}/"

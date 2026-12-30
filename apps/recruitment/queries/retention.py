@@ -5,9 +5,9 @@ REDACTED = """subject='',body='',data='{}',cc_emails='[]',to_email='redacted@inv
 EXPIRED = """redacted_at IS NULL AND ((status='sent' AND sent_at < now()-make_interval(days=>%s))
     OR (status='failed' AND created_at < now()-make_interval(days=>%s)))"""
 
-# Hired candidates and anyone with an open application or upcoming interview are never eligible.
+# People who accepted an offer and anyone with an open application or upcoming interview are never eligible.
 ELIGIBLE = """c.anonymized_at IS NULL AND c.delete_after < current_date
-    AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.candidate_id=c.id AND a.stage NOT IN ('rejected','withdrawn'))
+    AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.candidate_id=c.id AND a.step NOT IN ('rejected','withdrawn','offer_rejected','did_not_join'))
     AND NOT EXISTS (SELECT 1 FROM employees e JOIN applications a ON a.id=e.application_id WHERE a.candidate_id=c.id)
     AND NOT EXISTS (SELECT 1 FROM interviews i JOIN applications a ON a.id=i.application_id
         WHERE a.candidate_id=c.id AND i.status='scheduled' AND i.ends_at > now())"""
@@ -64,9 +64,11 @@ def anonymize(candidate_id):
     counts = {'resumes': execute(f'DELETE FROM resumes WHERE application_id IN {APPLICATIONS}', person)}
     counts['screening_calls'] = execute(f"""UPDATE screening_calls SET current_pay=NULL,expected_pay=NULL,notes=NULL,
         other_offers=NULL,reason_for_moving=NULL,current_pay_enc=NULL,expected_pay_enc=NULL,notes_enc=NULL,
+        current_pay_variable_enc=NULL,expected_pay_variable_enc=NULL,
         other_offers_enc=NULL,reason_for_moving_enc=NULL,city=NULL,experience_years=NULL,notice_period_days=NULL,
         can_join_from=NULL,willing_to_relocate=NULL,work_mode=NULL WHERE application_id IN {APPLICATIONS}""", person)
     counts['reviews'] = execute(f'UPDATE reviews SET reason=NULL WHERE application_id IN {APPLICATIONS}', person)
+    execute(f'UPDATE interview_approvals SET reason=NULL WHERE application_id IN {APPLICATIONS}', person)
     execute(f'UPDATE stage_events SET reason=NULL WHERE application_id IN {APPLICATIONS}', person)
     execute(f'UPDATE interviews SET reschedule_reason=NULL,meeting_link=NULL WHERE application_id IN {APPLICATIONS}', person)
     execute(f'UPDATE interview_changes SET reason=NULL WHERE interview_id IN {INTERVIEWS}', person)
