@@ -227,8 +227,8 @@ def answer_extra(extra_id, value, employee_id):
 
 
 def reminder_rows(user_id=None):
-    return fetch_all('''SELECT i.id,i.application_id,e.user_id,u.email FROM interviews i
-        JOIN applications a ON a.id=i.application_id JOIN interview_panel p ON p.interview_id=i.id
+    return fetch_all('''SELECT i.id,i.application_id,i.round,i.starts_at,c.full_name,j.title AS job_title,e.user_id,u.email FROM interviews i
+        JOIN applications a ON a.id=i.application_id JOIN candidates c ON c.id=a.candidate_id JOIN jobs j ON j.id=a.job_id JOIN interview_panel p ON p.interview_id=i.id
         JOIN employees e ON e.id=p.interviewer_id JOIN users u ON u.id=e.user_id
         WHERE i.status='scheduled' AND i.ends_at<=now() AND i.feedback_required AND a.step IN ('scheduled','feedback_pending') AND a.round=i.round
         AND u.is_active AND u.role<>'super_admin' AND e.joined_on<=%s

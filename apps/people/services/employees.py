@@ -62,7 +62,7 @@ def with_manager(values, *, role, employee_id=None):
 
 
 @write_transaction
-def create_employee(actor, *, user_id, values):
+def create_employee(actor, *, user_id, values, application_id=None):
     require_permission(actor, "people.manage")
     user = found(users.get_user(user_id), "User")
     require_account_manager(actor, user["role"])
@@ -70,7 +70,14 @@ def create_employee(actor, *, user_id, values):
         raise HttpError(400, "Cannot create a record for an inactive account")
     values = with_manager({"meeting_provider": "google_meet", **values}, role=user["role"])
     validate(values)
-    employee_id = employees.create(user_id, values)
+    if application_id is not None:
+        # Knowing that somebody applied is only for people who see candidates.
+        require_permission(actor, "candidates.manage")
+        if not found(employees.lock_joined(application_id), "Application")["joined_at"]:
+            raise HttpError(409, "Mark the candidate as joined first")
+        if employees.of_application(application_id) is not None:
+            raise HttpError(409, "This candidate already has an employee account")
+    employee_id = employees.create(user_id, values, application_id)
     result = profile(actor, employee_id=employee_id)
     audit_change(actor, entity="employees", entity_id=employee_id, old={},
                  new={field: result[field] for field in employees.PROFILE_FIELDS})

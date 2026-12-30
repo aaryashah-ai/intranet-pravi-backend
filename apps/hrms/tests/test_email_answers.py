@@ -1,4 +1,4 @@
-"""Accept and Reject in the emails to the approver."""
+"""Approve and Reject in the emails to the approver."""
 import re
 from urllib.parse import parse_qs, urlsplit
 
@@ -35,7 +35,7 @@ def buttons(message):
 
 
 def key_of(message):
-    address = next(link for link, label in buttons(message).items() if label == 'Accept')
+    address = next(link for link, label in buttons(message).items() if label == 'Approve')
     return parse_qs(urlsplit(address).query)['key'][0]
 
 
@@ -47,10 +47,10 @@ def test_accept_in_the_email_approves_and_tells_the_applicant(people):  # noqa: 
     request_id = ask(people, cc_employee_ids=[people['ids']['other']])
     sent = emails()
     message = sent['manager']
-    assert sorted(buttons(message).values()) == ['Accept', 'Reject'] and not message.cc
+    assert sorted(buttons(message).values()) == ['Approve', 'Reject'] and not message.cc
     reject = next(link for link, label in buttons(message).items() if label == 'Reject')
     assert reject == f'https://intranet.example.test/leave/approvals/{request_id}?answer=reject'
-    assert 'Accept: https://' in message.body  # Also for mail programs without HTML.
+    assert 'Approve: https://' in message.body  # Also for mail programs without HTML.
     assert list(buttons(sent['other']).values()) == ['Open in the intranet']
     for text in (message.body, page(message)):
         assert 'medical' not in text.lower()

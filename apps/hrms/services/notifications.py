@@ -95,7 +95,7 @@ def _enqueue_portal_and_channels(
     ctx: dict | None = None,
     asks: bool = False,
 ) -> None:
-    """asks puts Accept and Reject in the email, for the recipient only, so nobody can be copied on it.
+    """asks puts Approve and Reject in the email, for the recipient only, so nobody can be copied on it.
 
     Each message is sent once. key tells apart two of the same event, such as a second withdrawal request."""
     data = {**metadata, "link": link}
@@ -315,10 +315,10 @@ def notify_withdrawal_requested(*, actor_user_id: UUID, request_id: UUID, withdr
         recipient_user_id=ctx["approver_user_id"],
         recipient_email=ctx["approver_email"],
         cc_emails=[],
-        title=f"{ctx['applicant_name']} asks to withdraw approved leave ({span})",
+        title=f"{ctx['applicant_name']} asks to cancel approved leave ({span})",
         link=f"/leave/approvals/{request_id}",
-        subject=f"Leave withdrawal needs approval: {ctx['applicant_name']} ({span})",
-        body=f"{ctx['applicant_name']} asks to withdraw {_requested(ctx)} for {span}. The leave stays approved until you decide.",
+        subject=f"Leave cancellation needs approval: {ctx['applicant_name']} ({span})",
+        body=f"{ctx['applicant_name']} asks to cancel {_requested(ctx)} for {span}. The leave stays approved until you decide.",
         metadata={"request_id": str(request_id), "withdrawal_id": str(withdrawal_id), "event": event},
         ctx=ctx,
         asks=True,
@@ -340,20 +340,20 @@ def notify_withdrawal_decided(*, actor_user_id: UUID, request_id: UUID, withdraw
         recipient_user_id=ctx["applicant_user_id"],
         recipient_email=ctx["applicant_email"],
         cc_emails=[],
-        title=f"Your leave ({span}) was withdrawn" if approved else f"Your leave ({span}) stays: the withdrawal was rejected",
+        title=f"Your leave ({span}) was cancelled" if approved else f"Your leave ({span}) stays: the cancellation was rejected",
         link=f"/leave/requests/{request_id}",
-        subject=f"Leave withdrawal {decision}: {span}",
-        body=(f"{ctx['applicant_name']}'s leave ({span}) was withdrawn, and {'the paid days' if ctx['unpaid_days'] else 'the days'} went back to the leave balance."
-              if approved else f"{ctx['applicant_name']}'s request to withdraw leave ({span}) was rejected. The leave stays approved."),
+        subject=f"Leave cancellation {decision}: {span}",
+        body=(f"{ctx['applicant_name']}'s leave ({span}) was cancelled, and {'the paid days' if ctx['unpaid_days'] else 'the days'} went back to the leave balance."
+              if approved else f"{ctx['applicant_name']}'s request to cancel leave ({span}) was rejected. The leave stays approved."),
         metadata=metadata,
         ctx=ctx,
     )
     if approved:
         _notify_copied(
             ctx, created_by=actor_user_id, event=event, exclude=ctx["applicant_user_id"],
-            title=f"CC: {ctx['applicant_name']}'s leave ({span}) was withdrawn",
-            subject="CC: Leave withdrawn",
-            body=f"{ctx['applicant_name']}'s leave ({span}) was withdrawn.",
+            title=f"CC: {ctx['applicant_name']}'s leave ({span}) was cancelled",
+            subject="CC: Leave cancelled",
+            body=f"{ctx['applicant_name']}'s leave ({span}) was cancelled.",
             metadata=metadata,
             email=True,
         )
@@ -389,7 +389,7 @@ def notify_leave_escalated(*, actor_user_id: UUID | None, request_id: UUID, with
         return
 
     span = _date_span_label(ctx)
-    noun = "leave request" if withdrawal_id is None else "leave withdrawal"
+    noun = "leave request" if withdrawal_id is None else "leave cancellation"
     event = "escalated" if withdrawal_id is None else "withdrawal_escalated"
     key = "" if withdrawal_id is None else f":{withdrawal_id}"
     days = str(ctx["days"])

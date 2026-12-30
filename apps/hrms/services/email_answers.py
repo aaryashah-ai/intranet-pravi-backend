@@ -1,7 +1,7 @@
-"""The Accept and Reject buttons in leave emails.
+"""The Approve and Reject buttons in leave emails.
 
-Both open the intranet, where the approver has to be signed in. Accept also carries a signed key for this approver and
-this request, so that nobody can make an approver accept something by sending them a link of their own. Opening the
+Both open the intranet, where the approver has to be signed in. Approve also carries a signed key for this approver and
+this request, so that nobody can make an approver approve something by sending them a link of their own. Opening the
 link changes nothing by itself, because mail programs open links to check them: the page sends the key.
 """
 from __future__ import annotations
@@ -26,7 +26,7 @@ def answer_links(data: dict) -> list[tuple[str, str]]:
         return []
     key = signing.dumps([data["answer_by"], data["request_id"], data.get("withdrawal_id")], salt=SALT)
     path = f"/leave/approvals/{data['request_id']}"
-    return [("Accept", f"{path}?{urlencode({'answer': 'accept', 'key': key})}"), ("Reject", f"{path}?answer=reject")]
+    return [("Approve", f"{path}?{urlencode({'answer': 'accept', 'key': key})}"), ("Reject", f"{path}?answer=reject")]
 
 
 def accept_from_email(actor: AuthenticatedUser, *, request_id: UUID, key: str) -> dict:

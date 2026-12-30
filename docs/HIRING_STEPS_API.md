@@ -61,7 +61,7 @@ All need `candidates.manage`.
   other emails, and can only be sent again after it `failed`.
 - `POST /applications/{id}/offer-answer/`: `answer` is `accepted` or `rejected`, with optional `joining_on` or `reason`.
 - `POST /applications/{id}/joining/`: `result` is `date` (plan a date), `joined` (today or earlier) or `did_not_join`.
-  Someone who joined stays at `accepted` with `joined_at` set.
+  Someone who joined stays at `accepted` with `joined_at` set. `has_employee` says whether an employee account was made for them.
 
 ## Interview took place
 

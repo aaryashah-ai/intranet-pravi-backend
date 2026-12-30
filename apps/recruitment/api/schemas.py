@@ -174,6 +174,7 @@ class ApplicationOut(Schema):
     offer_email: str | None
     joining_on: date | None
     joined_at: datetime | None
+    has_employee: bool  # Whether an employee account was made for them after they joined.
     applied_at: datetime
     updated_at: datetime
     full_name: str
