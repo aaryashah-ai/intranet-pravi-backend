@@ -239,3 +239,33 @@ def test_startup_refuses_an_unsafe_redirect(module, change, error):
         assert result.returncode and error in result.stderr
     else:
         assert result.stdout.strip() == str(len([a for a in change.get('EMAIL_REDIRECT_TO', '').split(',') if a])), result.stderr
+
+
+# The Pravi look
+
+def sent_page(**message):
+    queue(**message)
+    call_command('send_messages')
+    message = mail.outbox[-1].message()
+    return message, message.get_body(('html',)).get_content()
+
+
+def test_every_email_carries_the_logo_inside_it():
+    message, page = sent_page(subject='A <b>name</b>', body='First line\nSecond\n\n<script>x</script>')
+    logo, = [part for part in message.walk() if part.get_content_type() == 'image/png']
+    assert logo['Content-ID'] == '<logo@pravi>' and 'src="cid:logo@pravi"' in page and logo.get_content()[:4] == b'\x89PNG'
+    assert message.get_body(('plain',)).get_content().startswith('First line')
+    assert 'A &lt;b&gt;name&lt;/b&gt;' in page and '<script>' not in page and 'First line<br>Second' in page
+    assert '>Open in the intranet</a>' in page and 'Pravi Intranet' in page
+    assert [part.get_content_type() for part in message.walk()] == [
+        'multipart/alternative', 'text/plain', 'multipart/related', 'text/html', 'image/png']
+
+
+def test_letters_to_candidates_do_not_mention_the_intranet():
+    _, page = sent_page(subject='Your application', body='Dear A\n\nSee https://pravi.example.test/jobs', data={'candidate_name': 'A'})
+    assert 'ntranet' not in page and '<h1 ' not in page and 'href="https://pravi.example.test/jobs"' in page
+
+
+def test_staff_email_without_a_page_of_its_own_has_no_button():
+    _, page = sent_page(subject='Interview feedback pending', body='https://x.example.test/a', data={'kind': 'feedback_digest'})
+    assert 'Open in the intranet' not in page and '<h1 ' in page

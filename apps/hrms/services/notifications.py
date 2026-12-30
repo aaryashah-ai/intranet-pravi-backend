@@ -282,7 +282,7 @@ def notify_leave_decision(*, actor_user_id: UUID, request_id: UUID, decision: st
         metadata=metadata,
         email=True,
     )
-    if decision == "cancelled" and ctx["approver_user_id"] not in (actor_user_id, ctx["applicant_user_id"]):
+    if decision == "cancelled" and ctx["approver_user_id"] not in (None, actor_user_id, ctx["applicant_user_id"]):
         # The approver was asked to decide, or had approved. Now there is nothing left for them to plan around.
         _enqueue_portal_and_channels(
             request_id=request_id,

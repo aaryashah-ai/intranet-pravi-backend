@@ -347,6 +347,11 @@ def can_decide_request(
     return False
 
 
+def needs_no_approval(role: str) -> bool:
+    """Nobody stands above a super admin, so their leave counts as soon as they send it. The database checks this too."""
+    return role == "super_admin"
+
+
 def can_cancel_request(
     *,
     actor_employee_id: object,
@@ -354,8 +359,10 @@ def can_cancel_request(
     request_employee_id: object,
     request_status: str,
     leave_type: str = ANNUAL_LEAVE,
+    actor_role: str = "",
 ) -> bool:
-    """The applicant only while the request waits. Approved leave needs someone else, see withdrawals.py.
+    """The applicant only while the request waits. Approved leave needs someone else, see withdrawals.py. Super admins
+    need no approval for their own leave, so they also end it themselves.
 
     Credited days are taken back by the people who can credit them.
     """
@@ -367,7 +374,9 @@ def can_cancel_request(
 
     if request_status == "pending":
         return is_owner or is_manager
-    return is_manager and not is_owner
+    if is_owner:
+        return leave_type == ANNUAL_LEAVE and needs_no_approval(actor_role)
+    return is_manager
 
 
 def earliest_leave_start(today: date) -> date:

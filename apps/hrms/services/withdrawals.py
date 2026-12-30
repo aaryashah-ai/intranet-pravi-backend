@@ -13,7 +13,7 @@ from apps.hrms.queries import requests as request_queries
 from apps.hrms.queries import withdrawals as queries
 from apps.hrms.services import notifications
 from apps.hrms.services.approver import resolve_approver
-from apps.hrms.services.leave_rules import ANNUAL_LEAVE, can_decide_request, today_ist
+from apps.hrms.services.leave_rules import ANNUAL_LEAVE, can_decide_request, needs_no_approval, today_ist
 from apps.hrms.services.requests import attach_details, take_back
 
 
@@ -30,6 +30,8 @@ def ask_to_withdraw(actor: AuthenticatedUser, *, request_id: UUID, reason: str) 
     if leave["status"] != "approved":
         raise HttpError(409, "This request still waits, so it can be withdrawn at once" if leave["status"] == "pending"
                         else f"Leave request is already {leave['status']}")
+    if needs_no_approval(actor.role):
+        raise HttpError(409, "Your leave needs no approval, so you can withdraw it at once")
     today = today_ist()
     if leave["from_day"] <= today:
         raise HttpError(409, "This leave has already started. Ask HR to take it back")

@@ -86,19 +86,23 @@ def insert_leave_request(
     unpaid_days: Decimal,
     leave_type_id: UUID | None,
     reason: str,
-    approver_id: UUID,
+    approver_id: UUID | None,
     escalated_at: datetime | None,
+    approved_by: UUID | None = None,
 ) -> dict:
+    """With approved_by the leave needs no approval, and there is no approver."""
     row = fetch_one(
         f"""
         INSERT INTO leave_requests (
-            employee_id, from_day, to_day, day_part, days, unpaid_days, leave_type_id, reason, status, approver_id, escalated_at
+            employee_id, from_day, to_day, day_part, days, unpaid_days, leave_type_id, reason, status, approver_id, escalated_at,
+            decided_by, decided_at
         )
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'pending', %s, %s)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, CASE WHEN %s::uuid IS NOT NULL THEN now() END)
         RETURNING
             {RETURNED}
         """,
-        (employee_id, from_day, to_day, day_part, days, unpaid_days, leave_type_id, reason, approver_id, escalated_at),
+        (employee_id, from_day, to_day, day_part, days, unpaid_days, leave_type_id, reason,
+         "pending" if approved_by is None else "approved", approver_id, escalated_at, approved_by, approved_by),
     )
     if row is None:
         raise RuntimeError("Failed to insert leave request")
@@ -139,8 +143,8 @@ def get_leave_request_for_update(request_id: UUID) -> dict | None:
             approver_user.is_active AS approver_is_active,
             approver_emp.left_on AS approver_left_on
         FROM leave_requests AS lr
-        JOIN employees AS approver_emp ON approver_emp.id = lr.approver_id
-        JOIN users AS approver_user ON approver_user.id = approver_emp.user_id
+        LEFT JOIN employees AS approver_emp ON approver_emp.id = lr.approver_id
+        LEFT JOIN users AS approver_user ON approver_user.id = approver_emp.user_id
         WHERE lr.id = %s
         FOR UPDATE OF lr
         """,
@@ -177,8 +181,8 @@ def get_leave_request_detail(request_id: UUID) -> dict | None:
         FROM leave_requests AS lr
         JOIN employees AS emp ON emp.id = lr.employee_id
         JOIN users AS emp_user ON emp_user.id = emp.user_id
-        JOIN employees AS approver ON approver.id = lr.approver_id
-        JOIN users AS approver_user ON approver_user.id = approver.user_id
+        LEFT JOIN employees AS approver ON approver.id = lr.approver_id
+        LEFT JOIN users AS approver_user ON approver_user.id = approver.user_id
         LEFT JOIN users AS decider_user ON decider_user.id = lr.decided_by
         WHERE lr.id = %s
         """,
@@ -287,8 +291,8 @@ def list_leave_requests(
         FROM leave_requests AS lr
         JOIN employees AS emp ON emp.id = lr.employee_id
         JOIN users AS emp_user ON emp_user.id = emp.user_id
-        JOIN employees AS approver ON approver.id = lr.approver_id
-        JOIN users AS approver_user ON approver_user.id = approver.user_id
+        LEFT JOIN employees AS approver ON approver.id = lr.approver_id
+        LEFT JOIN users AS approver_user ON approver_user.id = approver.user_id
         LEFT JOIN users AS decider_user ON decider_user.id = lr.decided_by
         {where_sql}
         ORDER BY lr.requested_at DESC, lr.id DESC
@@ -361,8 +365,8 @@ def list_approval_queue(
         FROM leave_requests AS lr
         JOIN employees AS emp ON emp.id = lr.employee_id
         JOIN users AS emp_user ON emp_user.id = emp.user_id
-        JOIN employees AS approver ON approver.id = lr.approver_id
-        JOIN users AS approver_user ON approver_user.id = approver.user_id
+        LEFT JOIN employees AS approver ON approver.id = lr.approver_id
+        LEFT JOIN users AS approver_user ON approver_user.id = approver.user_id
         LEFT JOIN leave_withdrawals AS w ON w.request_id = lr.id AND w.status = 'pending'
         LEFT JOIN employees AS w_approver ON w_approver.id = w.approver_id
         LEFT JOIN users AS w_user ON w_user.id = w_approver.user_id

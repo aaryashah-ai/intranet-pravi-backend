@@ -3,7 +3,8 @@ from datetime import timedelta
 from decimal import Decimal
 
 import pytest
-from django.db import DatabaseError, transaction
+from django.db import DatabaseError, connection, transaction
+from django.db.migrations.loader import MigrationLoader
 
 from apps.common.db.queries import execute, fetch_all, fetch_one
 from apps.common.db.rls import rls_context
@@ -211,62 +212,107 @@ def test_it_all_works_with_the_restricted_database_role(people, monday, become):
     assert unpaid(request_id) == 1
 
 
-# Who decides for a super admin
+# A super admin needs no approval
 
 @pytest.fixture
 def owner(people):  # noqa: F811
-    def make(name):
+    def make(name, days=10):
         user = _make_user(email=f'{name}@example.test', name=name, role='super_admin')
         for key in ('leave.manage', 'leave.requests', 'leave.approve'):
             execute(GRANT, (user.id, user.id, key))
         people[name], people['ids'][name] = current_actor(user), _make_employee(user.id)
         execute('INSERT INTO google_identities (user_id,subject,hosted_domain) VALUES (%s,%s,%s)', (user.id, str(user.id), 'example.test'))
+        ledger.create_correction(people['hr'], employee_id=people['ids'][name], days=Decimal(days), note='x')
+        execute('DELETE FROM notifications')
+        execute('DELETE FROM email_outbox')
         return people[name]
     return make
 
 
-def test_hr_decides_for_the_only_super_admin(people, owner, monday):  # noqa: F811
+def balance_of(people, name):  # noqa: F811
+    summary = ledger.get_balance_summary(people[name])
+    return tuple(int(summary[field]) for field in ('available_balance', 'pending_days', 'unpaid_days'))
+
+
+def nobody_was_told():
+    return not fetch_all('SELECT id FROM email_outbox') and not fetch_all('SELECT id FROM notifications')
+
+
+def test_leave_of_a_super_admin_counts_at_once_and_nobody_is_told(people, owner, monday):  # noqa: F811
     boss = owner('boss')
-    answer = browser(boss).get(API + 'leave/approver').json()
-    assert answer == {'employee_id': str(people['ids']['hr']), 'name': 'hr', 'with_hr': True}
-    request_id = want(people, monday, 1, accept=1, person='boss')
-    refused(403, approvals.approve_leave_request, boss, request_id=request_id)
-    assert approvals.approve_leave_request(people['hr'], request_id=request_id)['status'] == 'approved'
-
-
-def test_another_super_admin_decides_before_hr(people, owner, monday):  # noqa: F811
-    boss, partner = owner('boss'), owner('partner')
-    for name, other in (('boss', 'partner'), ('partner', 'boss')):
-        assert browser(people[name]).get(API + 'leave/approver').json()['name'] == other
-    request_id = want(people, monday, 1, accept=1, person='boss')
-    refused(403, approvals.approve_leave_request, people['hr'], request_id=request_id)  # Not yet moved to HR.
-    refused(403, approvals.approve_leave_request, boss, request_id=request_id)
-    assert approvals.approve_leave_request(partner, request_id=request_id)['status'] == 'approved'
-
-
-def test_a_waiting_request_of_a_super_admin_finds_a_new_super_admin(people, owner, monday):  # noqa: F811
-    from apps.hrms.services.reassignment import reassign_pending_requests
-    owner('boss')
-    request_id = want(people, monday, 1, accept=1, person='boss')
     owner('partner')
-    assert reassign_pending_requests(actor_user_id=people['hr'].id) == 1
-    row = fetch_one('SELECT approver_id FROM leave_requests WHERE id=%s', (request_id,))
-    assert row['approver_id'] == people['ids']['partner']
-    assert reassign_pending_requests(actor_user_id=people['hr'].id) == 0
+    assert browser(boss).get(API + 'leave/approver').json() == {'employee_id': None, 'name': None, 'with_hr': False}
+    sent = send(boss, 'leave/requests', reason='x', from_day=monday, to_day=monday + timedelta(days=2))
+    assert sent.status_code == 201, sent.json()
+    row = sent.json()
+    assert (row['status'], row['approver_id'], row['decided_by']) == ('approved', None, str(boss.id))
+    assert balance_of(people, 'boss') == (7, 0, 0) and nobody_was_told()
+    own, = browser(boss).get(API + 'leave/requests').json()
+    assert (own['status'], own['approver_name']) == ('approved', None)
+    assert browser(people['hr']).get(f"{API}leave/requests/{row['id']}").json()['status'] == 'approved'
+    for name in ('hr', 'partner', 'boss'):
+        assert browser(people[name]).get(API + 'leave/approvals').json() == []
+    ended = send(boss, f"leave/requests/{row['id']}/cancel")
+    assert ended.status_code == 200 and ended.json()['status'] == 'cancelled'
+    assert balance_of(people, 'boss') == (10, 0, 0) and nobody_was_told()
+    assert send(boss, f"leave/requests/{row['id']}/cancel").status_code == 409
 
 
-def test_the_head_of_a_department_does_not_decide_for_a_super_admin(people, owner):  # noqa: F811
+def test_a_super_admin_still_agrees_to_unpaid_days_and_copies_nobody(people, owner, monday):  # noqa: F811
+    boss = owner('boss', days=1)
+    values = {'reason': 'x', 'from_day': monday, 'to_day': monday + timedelta(days=2)}
+    assert send(boss, 'leave/requests', **values).status_code == 422
+    assert send(boss, 'leave/requests', accept_unpaid=2, cc_employee_ids=[str(people['ids']['other'])], **values).status_code == 400
+    assert send(boss, 'leave/requests', accept_unpaid=2, **values).json()['unpaid_days'] == '2.00'
+    assert balance_of(people, 'boss') == (0, 0, 2) and nobody_was_told()
+
+
+def test_only_hr_takes_back_leave_that_has_started(people, owner, monday):  # noqa: F811
+    boss = owner('boss')
+    request_id = want(people, monday, 1, person='boss')
+    refused(409, withdrawals.ask_to_withdraw, boss, request_id=request_id, reason='x')
+    execute('UPDATE leave_requests SET from_day=%s WHERE id=%s', (today_ist(), request_id))
+    refused(409, requests.cancel_leave_request, boss, request_id=request_id)
+    assert requests.cancel_leave_request(people['hr'], request_id=request_id)['status'] == 'cancelled'
+    assert balance_of(people, 'boss') == (10, 0, 0)
+
+
+def test_the_database_lets_only_super_admins_approve_their_own_leave(people, owner, monday, become):  # noqa: F811
+    boss = owner('boss')
+    become('pravi_app')
+    with rls_context(boss.id):
+        request_id = want(people, monday, 2, person='boss')
+        assert balance_of(people, 'boss') == (8, 0, 0)
+        requests.cancel_leave_request(boss, request_id=request_id)
+        assert balance_of(people, 'boss') == (10, 0, 0)
+    insert = """INSERT INTO leave_requests (employee_id,from_day,to_day,days,reason,status,approver_id,decided_by,decided_at)
+        VALUES (%s,%s,%s,1,'x','approved',%s,%s,now())"""
+    for name, approver in (('employee', None), ('employee', 'manager'), ('hr', None)):
+        with rls_context(people[name].id), pytest.raises(DatabaseError, match='row-level security'), transaction.atomic():
+            execute(insert, (people['ids'][name], monday, monday, approver and people['ids'][approver], people[name].id))
+    with rls_context(people['employee'].id):
+        want(people, monday, 1)
+        with pytest.raises(DatabaseError), transaction.atomic():
+            execute('UPDATE leave_requests SET approver_id=NULL')
+
+
+def test_a_request_sent_before_becoming_super_admin_is_still_decided(people, monday):  # noqa: F811
+    request_id = want(people, monday, 1)
+    execute("UPDATE users SET role='super_admin' WHERE id=%s", (people['employee'].id,))
+    refused(403, approvals.approve_leave_request, people['employee'], request_id=request_id)
+    assert approvals.approve_leave_request(people['manager'], request_id=request_id)['status'] == 'approved'
+
+
+def test_undoing_the_migration_stops_while_leave_has_no_approver(people, owner, monday):  # noqa: F811
     owner('boss')
-    team = fetch_one("""WITH d AS (INSERT INTO departments (name,head_id) VALUES ('Work',%s) RETURNING id)
-        INSERT INTO teams (department_id,name,manager_id) SELECT id,'Research',%s FROM d RETURNING id""",
-                     (people['ids']['manager'], people['ids']['manager']))
-    execute('UPDATE employees SET team_id=%s, manager_id=NULL WHERE id=ANY(%s)', (team['id'], [people['ids']['boss'], people['ids']['other']]))
-    assert calendar.describe_approver(people['boss'])['name'] == 'hr'
-    assert calendar.describe_approver(people['other'])['name'] == 'manager'
+    want(people, monday, 1, person='boss')
+    migration = MigrationLoader(None).disk_migrations['database_schema', '0032_super_admin_leave'].operations[0]
+    with pytest.raises(DatabaseError, match='had no approver'), transaction.atomic(), connection.cursor() as cursor:
+        cursor.execute(migration.reverse_sql)
 
 
-def test_with_nobody_to_decide_the_message_says_what_to_do(people, owner):  # noqa: F811
-    owner('boss')
-    execute("DELETE FROM user_permissions WHERE user_id=%s", (people['hr'].id,))
-    answer = browser(people['boss']).get(API + 'leave/approver')
+def test_with_nobody_to_decide_the_message_says_what_to_do(people):  # noqa: F811
+    execute('UPDATE employees SET manager_id=NULL')
+    execute('DELETE FROM user_permissions')
+    answer = browser(people['employee']).get(API + 'leave/approver')
     assert answer.status_code == 422 and 'give someone else the access to approve' in answer.json()['detail']

@@ -88,8 +88,8 @@ class LeaveTypeIn(Schema):
 
 
 class ApproverOut(Schema):
-    employee_id: UUID
-    name: str
+    employee_id: UUID | None  # Null for a super admin, whose leave needs no approval.
+    name: str | None
     with_hr: bool  # Anyone who may approve leave requests can decide.
 
 
@@ -230,7 +230,7 @@ class LeaveRequestSummaryOut(Schema):
     day_part: DayPart
     days: Decimal
     status: str
-    approver_id: UUID
+    approver_id: UUID | None  # Null when the leave needed no approval.
     approver_name: str | None = None
     escalated_at: datetime | None = None
     decided_by: UUID | None = None
@@ -262,9 +262,9 @@ class LeaveRequestDetailOut(Schema):
     days: Decimal
     reason: str | None  # Hidden from people who are only copied.
     status: str
-    approver_id: UUID
-    approver_name: str
-    approver_is_active: bool
+    approver_id: UUID | None  # Null when the leave needed no approval.
+    approver_name: str | None
+    approver_is_active: bool | None
     escalated_at: datetime | None = None
     decided_by: UUID | None = None
     decided_by_name: str | None = None
