@@ -7,6 +7,7 @@ from django.conf import settings
 
 from apps.common.queries import messaging as queries
 from apps.common.services.email_html import PraviEmail, render
+from apps.common.services.formatting import to_text
 from apps.common.services.messaging import web_address
 from apps.hrms.services.email_answers import answer_links
 from apps.recruitment.integrations.http import ProviderError, body, call
@@ -20,6 +21,8 @@ SLACK_RECIPIENT_ERRORS = {'users_not_found', 'user_not_found', 'user_disabled', 
 
 
 def text(message):
+    if message['data'].get('formatted'):
+        return to_text(message['body'])
     link = message['data'].get('link')
     if link and settings.SITE_URL:
         return f"{message['body']}\n\n{web_address(link)}"
@@ -34,7 +37,7 @@ def email_page(message):
     data = message['data']
     link = data.get('link')
     if not (link or data.get('kind')):
-        return render(body=message['body']), ''
+        return render(body=message['body'], formatted=bool(data.get('formatted'))), ''
     answers = [(label, web_address(path)) for label, path in answer_links(data)] if settings.SITE_URL and 'details' in data else []
     buttons = answers or ([('Open in the intranet', web_address(link))] if settings.SITE_URL and link else [])
     page = render(title=message['subject'], body=message['body'], details=data.get('details', ()), buttons=buttons,

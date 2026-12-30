@@ -3,11 +3,14 @@
 Tables and inline styles, because mail programs ignore most other CSS. Gmail and Outlook do not load fonts, so there the
 closest font on the computer is used.
 """
+import re
 from pathlib import Path
 
 from django.core.mail import EmailMultiAlternatives
 from django.utils.html import format_html, format_html_join, linebreaks, urlize
 from django.utils.safestring import mark_safe
+
+from apps.common.services.formatting import to_html
 
 LOGO = (Path(__file__).resolve().parents[1] / "assets" / "pravi-logo.png").read_bytes()
 LOGO_ID = "logo@pravi"
@@ -50,8 +53,25 @@ def _button(address, label):
         background, border, color, address, mark_safe(SANS), label)
 
 
-def render(*, body, title="", details=(), buttons=(), note="", footer="Pravi Research"):
-    """details are (name, value) and buttons (label, full address). Everything is escaped."""
+def _styled(html):
+    """Mail programs need the style on each tag. to_html and linebreaks only give tags without attributes."""
+    text = f"color:{INK};{SANS};font-size:15px;line-height:23px"
+    for tag, style in (("p", f"margin:0 0 16px;{text}"), ("h3", f"margin:0 0 8px;{text};font-weight:600"),
+                       ("li", f"margin:0 0 4px;{text}")):
+        html = html.replace(f"<{tag}>", f'<{tag} style="{style}">')
+    depth = 0
+
+    def list_tag(match):
+        nonlocal depth
+        depth += -1 if match[1] else 1
+        # A list inside a point leaves no gap before the next point.
+        return match[0] if match[1] else f'<{match[2]} style="margin:0 0 {16 if depth == 1 else 0}px;padding:0 0 0 24px">'
+    html = re.sub(r"<(/?)(ul|ol)>", list_tag, html)
+    return html.replace("<a ", '<a style="color:#1a4fbd" ')
+
+
+def render(*, body, title="", details=(), buttons=(), note="", footer="Pravi Research", formatted=False):
+    """details are (name, value) and buttons (label, full address). Everything is escaped, except the formatting of a formatted body."""
     sans, serif = mark_safe(SANS), mark_safe(SERIF)
     parts = []
     if title:
@@ -59,9 +79,7 @@ def render(*, body, title="", details=(), buttons=(), note="", footer="Pravi Res
             '<h1 style="margin:0;color:{};{};font-size:25px;line-height:32px;font-weight:400">{}</h1>'
             '<div style="width:28px;height:3px;margin:10px 0 18px;border-radius:3px;background:{};font-size:0;line-height:0">&nbsp;</div>',
             INK, serif, title, ORANGE))
-    text = linebreaks(urlize(body, autoescape=True))
-    text = text.replace("<a ", '<a style="color:#1a4fbd" ')
-    parts.append(mark_safe(text.replace("<p>", f'<p style="margin:0 0 16px;color:{INK};{SANS};font-size:15px;line-height:23px">')))
+    parts.append(mark_safe(_styled(urlize(to_html(body)) if formatted else linebreaks(urlize(body, autoescape=True)))))
     if details:
         rows = format_html_join("", (
             '<tr><td style="padding:9px 24px 9px 0;border-top:1px solid ' + RULE + ';color:' + SOFT + ';' + SANS + ';font-size:14px">{}</td>'

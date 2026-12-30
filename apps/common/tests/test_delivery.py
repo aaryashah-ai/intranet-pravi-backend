@@ -269,3 +269,15 @@ def test_letters_to_candidates_do_not_mention_the_intranet():
 def test_staff_email_without_a_page_of_its_own_has_no_button():
     _, page = sent_page(subject='Interview feedback pending', body='https://x.example.test/a', data={'kind': 'feedback_digest'})
     assert 'Open in the intranet' not in page and '<h1 ' in page
+
+
+def test_a_letter_to_a_candidate_keeps_its_formatting():
+    queue(body='Dear **Asha**,\n\n- <u>One</u>\n- <b>Two</b>\n\nSee https://pravi.example.test/jobs', data={'formatted': True})
+    queue('two', body='**Not** a letter')
+    call_command('send_messages')
+    letter, other = sorted(mail.outbox, key=lambda message: message.to)
+    assert letter.body == 'Dear Asha,\n\n• One\n• <b>Two</b>\n\nSee https://pravi.example.test/jobs' and 'href="https://pravi.example.test/jobs"' in letter.alternatives[0][0]
+    (page, kind), = letter.alternatives
+    assert kind == 'text/html' and '<strong>Asha</strong>' in page and '><u>One</u></li>' in page and '&lt;b&gt;Two' in page
+    assert 'ntranet' not in page and '<ul style=' in page and '<p style=' in page
+    assert other.body.startswith('**Not** a letter') and '**Not** a letter' in other.alternatives[0][0]

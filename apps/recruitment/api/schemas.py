@@ -44,11 +44,17 @@ class PublicJob(Schema):
     slug: str
     title: str
     location: str
-    description: str
+    description: str  # Plain text, without signs of formatting.
+    description_html: str  # The same with formatting. Safe to show: everything else is escaped.
     department_name: str
 
 
-class JobOut(PublicJob):
+class JobOut(Schema):
+    slug: str
+    title: str
+    location: str
+    description: str  # As it was written, for the editor.
+    department_name: str
     id: UUID
     department_id: UUID
     hiring_manager_id: UUID | None
