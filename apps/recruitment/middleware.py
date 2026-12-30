@@ -3,11 +3,13 @@ from django.http import JsonResponse
 
 MAX_REQUEST_BYTES = 6 * 1024 * 1024
 MAX_LEAVE_REQUEST_BYTES = 26 * 1024 * 1024  # Five documents, and the request itself.
+MAX_ZIP_REQUEST = 26 * 1024 * 1024  # A ZIP of 25 MB and the list of people.
 
 
 class BoundedUpload(FileUploadHandler):
-    def __init__(self, request):
+    def __init__(self, request, limit=5 * 1024 * 1024):
         super().__init__(request)
+        self.limit = limit
         self.received = 0
         self.files = 0
 
@@ -19,7 +21,7 @@ class BoundedUpload(FileUploadHandler):
 
     def receive_data_chunk(self, raw_data, start):
         self.received += len(raw_data)
-        if self.received > 5 * 1024 * 1024:
+        if self.received > self.limit:
             raise StopUpload(connection_reset=True)
         return raw_data
 
@@ -40,6 +42,13 @@ class IntakeProtectionMiddleware:
             if length < 0 or length > 3 * 1024 * 1024:
                 return JsonResponse({'detail': 'Import request exceeds 3 MiB'}, status=413)
             request.upload_handlers.insert(0, BoundedUpload(request))
+        if request.method == 'POST' and request.path.startswith('/api/v1/recruitment/resume-zips/'):
+            length = request.META.get('CONTENT_LENGTH') or ''
+            if not length.isdigit():
+                return JsonResponse({'detail': 'Invalid request length'}, status=400)
+            if int(length) > MAX_ZIP_REQUEST:
+                return JsonResponse({'detail': 'The ZIP file must be smaller than 25 MB'}, status=413)
+            request.upload_handlers.insert(0, BoundedUpload(request, MAX_ZIP_REQUEST))
         if (request.method == 'POST' and request.path.startswith('/api/v1/careers/jobs/')
                 and request.path.endswith('/apply/')):
             from apps.recruitment.services.protection import rate_limit
