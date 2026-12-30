@@ -18,11 +18,12 @@ def with_facts(title, facts):
     return f"{title}: {', '.join(known)}" if known else title
 
 
-def staff_alert(*, key, recipient, application_id, title, actor_id=None, review_id=None, round=None, when=None):
+def staff_alert(*, key, recipient, application_id, title, actor_id=None, review_id=None, round=None, when=None, email=True):
     """Tell one member of staff what happened, for which job and, with an interview, in which round and when.
 
     The portal shows the candidate's name to people who may see them, so the notification does not store it.
     The email names them. It is cleared together with the candidate's details, because it has the application.
+    With email=False only the portal tells them.
     """
     link = f'/recruitment/applications/{application_id}'
     about = queries.about_application(application_id) or {'full_name': None, 'job_title': None}
@@ -31,6 +32,8 @@ def staff_alert(*, key, recipient, application_id, title, actor_id=None, review_
     facts = [about['job_title'], round and f'round {round}', at]
     queries.notify(dedupe_key=key + ':portal', user_id=recipient['user_id'],
                    kind='recruitment', title=with_facts(title, facts), link=link)
+    if not email:
+        return None
     details = [(label, value) for label, value in (('Candidate', about['full_name']), ('Job', about['job_title']),
                ('Round', round and str(round)), ('When', at and f'{at} (IST)')) if value]
     return queries.enqueue(dedupe_key=key + ':email', application_id=application_id,
