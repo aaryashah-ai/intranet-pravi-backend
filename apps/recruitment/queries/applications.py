@@ -35,7 +35,7 @@ HOLDERS = """(CASE WHEN a.step='shortlist_pending' THEN array_remove(ARRAY[rv.re
         ARRAY(SELECT ip.interviewer_id FROM interview_panel ip WHERE ip.interview_id=bk.id ORDER BY ip.interviewer_id)
     ELSE ARRAY(SELECT u.id FROM users u JOIN user_permissions up ON up.user_id=u.id JOIN permissions p ON p.id=up.permission_id
         WHERE u.id=j.hr_owner_id AND u.is_active AND p.key='candidates.manage') END)"""
-SELECT = f"""SELECT a.id,a.candidate_id,a.job_id,a.channel,{STEP} AS step,{SINCE} AS step_since,a.round,a.left_step,
+SELECT = f"""SELECT a.id,a.candidate_id,a.job_id,a.channel,a.referred_by,{STEP} AS step,{SINCE} AS step_since,a.round,a.left_step,
     a.joining_on,a.joined_at,EXISTS(SELECT 1 FROM employees em WHERE em.application_id=a.id) AS has_employee,a.applied_at,a.updated_at,{HOLDERS} AS holder_ids,rv.reviewer_id,
     oc.outcome AS offer_call,oc.called_at AS offer_called_at,
     oe.status AS offer_email,ap.approver_id,ap.status AS approval,ap.reason AS approval_reason,

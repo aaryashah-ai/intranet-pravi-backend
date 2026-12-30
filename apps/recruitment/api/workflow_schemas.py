@@ -251,6 +251,27 @@ class EmailOut(Schema):
     redacted_at: datetime | None  # Set once retention has removed the recipient, subject and body.
 
 
+class ZipResume(Schema):
+    file: str
+    full_name: str
+    email: str
+    phone: str
+    city: str
+    experience_years: float | None
+    notice_period_days: int | None
+    class_10: str
+    class_12: str
+    degree: str
+    masters: str
+    problem: str | None  # Why this file cannot be added.
+    was_read: bool  # False for a scan, or when reading took too long: HR types the details.
+    already_applied: bool
+
+
+class ZipResumes(Schema):
+    resumes: list[ZipResume]
+
+
 class ImportRow(Input):
     full_name: Name
     email: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=254)]
@@ -262,6 +283,19 @@ class ImportRow(Input):
     class_12: ShortText | None = None
     degree: ShortText | None = None
     masters: ShortText | None = None
+
+
+class ReferredPerson(ImportRow):
+    file: Annotated[str, StringConstraints(min_length=1, max_length=1000)]
+    referred_by: UUID | None = None
+
+
+ReferredPeople = Annotated[list[ReferredPerson], Field(min_length=1, max_length=50)]
+
+
+class ReferredResult(Schema):
+    added: int
+    already_applied: list[str]  # Names of the people who already applied for this job.
 
 
 class ImportRowResult(Schema):
