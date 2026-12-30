@@ -32,8 +32,9 @@ class Command(BaseCommand):
             self.stdout.write(
                 self.style.SUCCESS(
                     f"Year {expiry_res.period} expiry: created={expiry_res.created_entries}, "
-                    f"skipped={expiry_res.skipped_entries} | {q1_res.period} credit: "
-                    f"created={q1_res.created_entries}, skipped={q1_res.skipped_entries}"
+                    f"skipped={expiry_res.skipped_entries} | "
+                    + (f"{q1_res.period} credit: created={q1_res.created_entries}, skipped={q1_res.skipped_entries}"
+                       if q1_res else "leave is credited later this month")
                 )
             )
             return

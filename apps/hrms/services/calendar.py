@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
+from decimal import Decimal
 from uuid import UUID
 
 from ninja.errors import HttpError
@@ -12,14 +13,28 @@ from apps.common.db.rls import rls_context
 from apps.hrms.queries import calendar as calendar_queries
 from apps.hrms.queries import employees as employee_queries
 from apps.hrms.queries import holidays as holiday_queries
-from apps.hrms.services.leave_rules import FULL_DAY, calculate_working_days, first_day_back, today_ist
-from apps.hrms.services.requests import attach_details, days_off
+from apps.hrms.services.leave_rules import FULL_DAY, calculate_working_days, first_day_back, today_ist, unpaid_part
+from apps.hrms.services.approver import resolve_approver
+from apps.hrms.services.leave_types import requestable
+from apps.hrms.services.requests import attach_details, days_left, days_off
 
 MAX_CALENDAR_SPAN_DAYS = 366
 
 
-def preview_working_days(actor: AuthenticatedUser, *, from_day: date, to_day: date, day_part: str = FULL_DAY) -> dict:
-    """Compute authoritative IST working-day breakdown for a date range."""
+def describe_approver(actor: AuthenticatedUser) -> dict:
+    """Who will decide this person's next request."""
+    employee = employee_queries.get_employee_by_user_id(actor.id)
+    if employee is None:
+        raise HttpError(403, "Employee profile required")
+    approver_id, moved_at = resolve_approver(employee, today=today_ist())
+    return {"employee_id": approver_id, "name": employee_queries.get_employee_summary_by_id(approver_id)["name"],
+            "with_hr": moved_at is not None}
+
+
+def preview_working_days(
+    actor: AuthenticatedUser, *, from_day: date, to_day: date, day_part: str = FULL_DAY, leave_type_id: UUID | None = None,
+) -> dict:
+    """Compute authoritative IST working-day breakdown for a date range, and how much of it would be unpaid."""
     if to_day < from_day:
         raise HttpError(400, "End date cannot be earlier than start date")
     if (to_day - from_day).days > MAX_CALENDAR_SPAN_DAYS:
@@ -31,7 +46,11 @@ def preview_working_days(actor: AuthenticatedUser, *, from_day: date, to_day: da
     breakdown = calculate_working_days(
         from_day, to_day, days_off(employee["id"] if employee else None, from_day, to_day), day_part)
 
+    requestable(leave_type_id)
+    unpaid = unpaid_part(breakdown.working_days, days_left(employee["id"], leave_type_id)) if employee else Decimal(0)
+
     return {
+        "unpaid_days": unpaid,
         "from_day": breakdown.from_day,
         "to_day": breakdown.to_day,
         "calendar_days": breakdown.calendar_days,

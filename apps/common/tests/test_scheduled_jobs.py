@@ -12,10 +12,10 @@ def leave_jobs(*moment):
     return [job for job in due_jobs(datetime(*moment, tzinfo=IST)) if 'leave' in job[0] and 'pending' not in job[0]]
 
 
-def test_leave_credit_runs_on_the_first_day_of_each_month():
-    assert leave_jobs(2027, 4, 1, 0, 5) == [['credit_leave', '--month', '2027-04']]
-    assert leave_jobs(2027, 12, 1, 0, 5) == [['credit_leave', '--month', '2027-12']]
-    assert leave_jobs(2027, 4, 2, 0, 5) == []
+def test_leave_credit_runs_every_day_because_the_policy_chooses_the_day():
+    for day in (1, 2, 28):
+        assert leave_jobs(2027, 4, day, 0, 6) == leave_jobs(2027, 4, day, 9, 6) == [['credit_leave']]
+    assert leave_jobs(2027, 4, 1, 0, 5) == leave_jobs(2027, 4, 1, 12, 6) == []
 
 
 def test_new_year_closes_the_old_year_and_credits_the_first_quarter():
@@ -41,7 +41,7 @@ def test_retention_reminder_runs_on_the_first_of_the_month():
 def test_a_slow_job_does_not_hide_the_next_ones():
     last = datetime(2027, 4, 1, 0, 3, tzinfo=IST)
     jobs = jobs_between(last, last + timedelta(minutes=5))
-    assert ['credit_leave', '--month', '2027-04'] in jobs
+    assert ['credit_leave'] in jobs
     assert jobs.count(['sync_interviews']) == 1
     assert jobs_between(last, last) == []
 

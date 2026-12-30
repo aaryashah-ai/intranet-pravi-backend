@@ -14,6 +14,7 @@ from apps.common.authorization import has_permission
 from apps.common.db.rls import rls_context
 from apps.common.services.audit import audited_transaction, record_event
 from apps.hrms.queries import employees as employee_queries
+from apps.hrms.queries import leave_types as type_queries
 from apps.hrms.queries import ledger as ledger_queries
 from apps.hrms.queries import requests as request_queries
 from apps.hrms.queries import settings as settings_queries
@@ -29,6 +30,7 @@ from apps.hrms.services.leave_rules import (
     summarize_ledger,
     today_ist,
 )
+from apps.hrms.services.leave_types import requestable
 from apps.hrms.services.special_days import describe_special_days
 from apps.people.queries.team_settings import get_company
 
@@ -77,30 +79,43 @@ def _get_employee_summary_row(employee_id: UUID) -> dict | None:
     )
 
 
-def summarize_balances(actor: AuthenticatedUser, employee_ids: list[UUID]) -> dict[UUID, LedgerSummary]:
-    """The balance of each employee. The caller has checked that the actor may see them."""
+def summarize_balances(
+    actor: AuthenticatedUser, employee_ids: list[UUID], type_ids: list[UUID],
+) -> dict[tuple[UUID, UUID | None], LedgerSummary]:
+    """The balance of each employee for ordinary leave (None) and each type. The caller has checked that the actor may see them."""
     with rls_context(actor.id):
         entries = ledger_queries.sum_ledger_entries(employee_ids)
-        pending = ledger_queries.list_pending_days()
-    by_employee: dict[UUID, list[dict]] = {employee_id: [] for employee_id in employee_ids}
+        days = ledger_queries.list_leave_days()
+    grouped: dict[tuple[UUID, UUID | None], list[dict]] = {
+        (employee_id, type_id): [] for employee_id in employee_ids for type_id in (None, *type_ids)}
     for entry in entries:
-        by_employee[entry["employee_id"]].append(entry)
-    return {employee_id: summarize_ledger(rows, pending_days=pending.get(employee_id, Decimal(0)))
-            for employee_id, rows in by_employee.items()}
+        # Entries of a removed type are only in the list of changes.
+        if (key := (entry["employee_id"], entry["leave_type_id"])) in grouped:
+            grouped[key].append(entry)
+    none = {"pending_days": Decimal(0), "pending_unpaid": Decimal(0), "unpaid_days": Decimal(0)}
+    return {key: summarize_ledger(rows, **{field: days.get(key, none)[field] for field in none}) for key, rows in grouped.items()}
+
+
+def _type_balances(balances: dict, types: list[dict], employee_id: UUID) -> list[dict]:
+    return [{"leave_type_id": row["id"], "name": row["name"], **asdict(balances[employee_id, row["id"]])} for row in types]
 
 
 def list_balances(actor: AuthenticatedUser) -> list[dict]:
     """The balance of everyone who works here now."""
     require_balance_access(actor)
     people = employee_queries.list_current_employees(today_ist())
-    balances = summarize_balances(actor, [person["employee_id"] for person in people])
-    return [{**person, **asdict(balances[person["employee_id"]])} for person in people]
+    types = type_queries.list_types()
+    balances = summarize_balances(actor, [person["employee_id"] for person in people], [row["id"] for row in types])
+    return [{**person, **asdict(balances[person["employee_id"], None]),
+             "types": _type_balances(balances, types, person["employee_id"])} for person in people]
 
 
 def get_balance_summary(actor: AuthenticatedUser, *, employee_id: UUID | None = None) -> dict:
     target = resolve_target_employee(actor, employee_id=employee_id)
     policy = settings_queries.get_employee_leave_settings(target["id"])
-    summary = summarize_balances(actor, [target["id"]])[target["id"]]
+    types = type_queries.list_types()
+    balances = summarize_balances(actor, [target["id"]], [row["id"] for row in types])
+    summary = balances[target["id"], None]
     # These dates are private. Looking at balances does not show them.
     sees_dates = target["user_id"] == actor.id or has_permission(actor, LEAVE_MANAGE_PERMISSION)
 
@@ -119,6 +134,8 @@ def get_balance_summary(actor: AuthenticatedUser, *, employee_id: UUID | None = 
         "total_corrections": summary.total_corrections,
         "pending_days": summary.pending_days,
         "remaining_after_pending": summary.remaining_after_pending,
+        "unpaid_days": summary.unpaid_days,
+        "types": _type_balances(balances, types, target["id"]),
         **(describe_special_days(target["id"]) if sees_dates else {"birthday_leave": None, "anniversary_leave": None}),
     }
 
@@ -157,7 +174,9 @@ def create_correction(
     days: Decimal,
     note: str,
     request_id: UUID | None = None,
+    leave_type_id: UUID | None = None,
 ) -> dict:
+    """Without leave_type_id it changes the balance of ordinary leave."""
     if not has_permission(actor, LEAVE_MANAGE_PERMISSION):
         raise HttpError(403, "Permission denied")
 
@@ -174,20 +193,24 @@ def create_correction(
         raise HttpError(404, "Employee not found")
     if employee["user_id"] == actor.id:
         raise HttpError(403, "Another leave manager must correct your own balance")
+    leave_type = requestable(leave_type_id)
     if request_id is not None:
         request = request_queries.get_leave_request_for_update(request_id)
         if request is None or request["employee_id"] != employee_id:
             raise HttpError(400, "The leave request belongs to another employee")
 
-    old_balance = ledger_queries.get_employee_balance(employee_id)
+    old_balance = ledger_queries.get_employee_balance(employee_id, leave_type_id=leave_type_id)
     entry = ledger_queries.insert_correction_entry(
         employee_id=employee_id,
         days=amount,
         note=cleaned_note,
         created_by=actor.id,
         request_id=request_id,
+        leave_type_id=leave_type_id,
     )
+    entry["leave_type_name"] = leave_type and leave_type["name"]
     new_balance = quantize_days(old_balance + amount)
+    request_queries.recount_unpaid(employee_id)
 
     record_event(
         actor_id=actor.id,
@@ -200,6 +223,7 @@ def create_correction(
             "days": str(amount),
             "balance": str(new_balance),
             "has_note": True,
+            **({"leave_type_id": str(leave_type_id)} if leave_type_id is not None else {}),
         },
     )
     notifications.notify_days_changed(

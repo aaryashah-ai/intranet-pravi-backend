@@ -1,12 +1,11 @@
 """Management command to idempotently credit leave days."""
 
-from datetime import datetime
 from uuid import UUID
 
 from django.core.management.base import BaseCommand, CommandError
 
 from apps.common.db.queries import fetch_one
-from apps.hrms.services.accrual import period_starting, run_leave_credit
+from apps.hrms.services.accrual import credit_due, run_leave_credit
 
 
 def _resolve_system_actor_id(raw_actor_id: str | None) -> UUID:
@@ -40,29 +39,21 @@ class _SystemActor:
 
 
 class Command(BaseCommand):
-    help = "Credit leave to everyone who has not had it yet: --month 2027-04, or --period 2027-Q2."
+    help = "Credit the leave of every type that is given today. --period 2027-Q2 credits ordinary leave for one period."
 
     def add_arguments(self, parser) -> None:
-        which = parser.add_mutually_exclusive_group(required=True)
-        which.add_argument("--month", help="Credit whatever starts in this month (YYYY-MM). Nothing may start in it.")
-        which.add_argument("--period", help="One period: 2027-04, 2027-Q2, 2027-H1 or 2027.")
+        parser.add_argument("--period", help="One period: 2027-04, 2027-Q2, 2027-H1 or 2027.")
         parser.add_argument("--actor-user-id", required=False, help="Audit actor user UUID.")
 
     def handle(self, *args, **options) -> None:
         actor = _SystemActor(_resolve_system_actor_id(options.get("actor_user_id")))
-        period = options["period"]
-        if options["month"]:
-            try:
-                period = period_starting(datetime.strptime(options["month"], "%Y-%m").date())
-            except ValueError as exc:
-                raise CommandError("Write the month as YYYY-MM") from exc
-        if period is None:
-            self.stdout.write(f"No leave is given in {options['month']}")
-            return
-        result = run_leave_credit(actor, period=period, require_authz=False)
-        self.stdout.write(
-            self.style.SUCCESS(
+        if options["period"]:
+            results = [run_leave_credit(actor, period=options["period"], require_authz=False)]
+        else:
+            results = credit_due(actor)
+        for result in results:
+            self.stdout.write(self.style.SUCCESS(
                 f"Period {result.period}: processed={result.processed_employees}, "
-                f"created={result.created_entries}, skipped={result.skipped_entries}"
-            )
-        )
+                f"created={result.created_entries}, skipped={result.skipped_entries}"))
+        if not results:
+            self.stdout.write("No leave is given today")

@@ -265,6 +265,8 @@ ManagerLeaveScope = Literal["reports", "team", "team_and_below"]
 
 
 LeaveEvery = Literal["month", "quarter", "half_year", "year"]
+# The day of the first month of a period. Every month has a 28th.
+CreditDay = Annotated[int, Field(strict=True, ge=1, le=28)]
 
 
 class LeaveNumbersPatch(Input):
@@ -275,6 +277,7 @@ class LeaveNumbersPatch(Input):
 
 class LeavePolicyPatch(LeaveNumbersPatch):
     leave_every: LeaveEvery | None = None
+    leave_credit_day: CreditDay | None = None
 
 
 class TeamSettingsPatch(LeaveNumbersPatch):
@@ -299,6 +302,8 @@ class LeavePolicyOut(Schema):
     leave_days: float  # Given each time.
     leave_every: LeaveEvery
     leave_now: LeaveNowOut | None  # Only while a new schedule is waiting to start.
+    leave_credit_day: int
+    leave_next_credit: date
     leave_carry_limit: int
     escalate_after_days: int
 

@@ -38,9 +38,9 @@ def decide(people, withdrawal_id, how, person='manager', **values):  # noqa: F81
 
 
 def messages(event):
-    """Who was told, by channel. Copied addresses are after the main one."""
+    """Who was told, by channel, and whether someone was copied on it. Copied people get their own message."""
     rows = fetch_all("SELECT channel,to_email,cc_emails::text AS cc FROM email_outbox WHERE data->>'event'=%s", (event,))
-    return sorted((row['channel'], row['to_email'].split('@')[0], 'other@' in row['cc']) for row in rows)
+    return sorted((row['channel'], row['to_email'].split('@')[0], row['cc'] != '[]') for row in rows)
 
 
 def test_leave_stays_approved_until_the_approver_agrees(people, leave):  # noqa: F811
@@ -84,7 +84,8 @@ def test_each_message_reaches_the_right_people_without_reasons(people, leave):  
     decide(people, waiting, 'reject', decision_note='Private refusal')
     withdraw(people, leave)
     assert messages('withdrawal_rejected') == [('email', 'employee', False), ('slack', 'employee', False)]
-    assert messages('withdrawal_approved') == [('email', 'employee', True), ('slack', 'employee', False), ('slack', 'other', False)]
+    assert messages('withdrawal_approved') == [(channel, name, False) for channel in ('email', 'slack')
+                                               for name in ('employee', 'other')]
     text = str(fetch_all('SELECT subject,body,data::text FROM email_outbox')) + str(fetch_all('SELECT title FROM notifications'))
     assert 'Private' not in text
     history = browser(people['manager']).get(f'{API}leave/requests/{leave}').json()['history']
@@ -101,7 +102,7 @@ def test_the_approver_hears_when_a_waiting_request_is_withdrawn_or_hr_takes_leav
                                      ('slack', 'employee', False), ('slack', 'manager', False)]
     waiting = want(people, leave).json()['withdrawal']['id']
     requests.cancel_leave_request(people['hr'], request_id=leave)  # Also answers the waiting withdrawal.
-    assert len(messages('cancelled')) == 9 and balance(people) == 10
+    assert len(messages('cancelled')) == 10 and balance(people) == 10
     row = fetch_one('SELECT status,decided_by FROM leave_withdrawals WHERE id=%s', (waiting,))
     assert (row['status'], row['decided_by']) == ('approved', people['hr'].id)
 

@@ -12,6 +12,7 @@ from apps.common.db.rls import with_rls
 from apps.common.services.files import file_response
 from apps.hrms.api.schemas import (
     AccrualBatchOut,
+    ApproverOut,
     BirthdayOut,
     Day,
     EscalationResultOut,
@@ -21,6 +22,7 @@ from apps.hrms.api.schemas import (
     JobYearEndIn,
     LeaveApprovalDetailOut,
     LeaveApproveIn,
+    LeaveApproveRequestIn,
     LeaveBalanceOut,
     LeaveBalanceRowOut,
     LeaveCalendarOut,
@@ -29,11 +31,16 @@ from apps.hrms.api.schemas import (
     LeaveDashboardOut,
     LeaveLedgerEntryOut,
     LeaveEmailAnswerIn,
+    LeavePartIn,
+    LeavePartOut,
     LeaveRejectIn,
     LeaveRequestCreateIn,
     LeaveRequestDetailOut,
     LeaveRequestSummaryOut,
     LeaveType,
+    LeaveTypeIn,
+    LeaveTypeOut,
+    LeaveTypePatch,
     LeaveWithdrawIn,
     NotificationOut,
     SpecialDayCreditIn,
@@ -50,6 +57,7 @@ from apps.hrms.services import documents as document_service
 from apps.hrms.services import email_answers
 from apps.hrms.services import escalation as escalation_service
 from apps.hrms.services import holidays as holiday_service
+from apps.hrms.services import leave_types as type_service
 from apps.hrms.services import ledger as ledger_service
 from apps.hrms.services import notifications as notification_service
 from apps.hrms.services import requests as request_service
@@ -74,6 +82,34 @@ def get_leave_settings(request):
 def update_leave_settings(request, payload: LeavePolicyPatch):
     """The company's leave numbers. The same values as in /people/team-settings/, without who sees whose leave."""
     return team_settings.patch_leave_numbers(request.auth, payload.model_dump(exclude_unset=True))
+
+
+@router.get("/leave/types", response=list[LeaveTypeOut])
+def list_leave_types(request):
+    """The types that were added. Ordinary leave, birthdays and anniversaries are not among them."""
+    return type_service.list_types()
+
+
+@router.post("/leave/types", response={201: LeaveTypeOut})
+def create_leave_type(request, payload: LeaveTypeIn):
+    return Status(201, type_service.create_type(request.auth, **payload.model_dump()))
+
+
+@router.patch("/leave/types/{type_id}", response=LeaveTypeOut)
+def update_leave_type(request, type_id: UUID, payload: LeaveTypePatch):
+    return type_service.patch_type(request.auth, type_id, payload.model_dump(exclude_unset=True))
+
+
+@router.delete("/leave/types/{type_id}", response={204: None})
+def remove_leave_type(request, type_id: UUID):
+    type_service.remove_type(request.auth, type_id)
+    return Status(204, None)
+
+
+@router.get("/leave/approver", response=ApproverOut)
+def get_leave_approver(request):
+    """Who decides the next request of this person."""
+    return calendar_service.describe_approver(request.auth)
 
 
 @router.get("/leave/dashboard", response=LeaveDashboardOut)
@@ -111,7 +147,8 @@ def list_leave_balances(request):
 @router.post("/leave/calculate-days", response=WorkingDayPreviewOut)
 def calculate_leave_days(request, payload: WorkingDayPreviewIn):
     return calendar_service.preview_working_days(
-        request.auth, from_day=payload.from_day, to_day=payload.to_day, day_part=payload.day_part
+        request.auth, from_day=payload.from_day, to_day=payload.to_day, day_part=payload.day_part,
+        leave_type_id=payload.leave_type_id,
     )
 
 
@@ -214,11 +251,16 @@ def get_leave_approval_detail(request, request_id: UUID):
 
 
 @router.post("/leave/approvals/{request_id}/approve", response=LeaveRequestSummaryOut)
-def approve_leave_request(request, request_id: UUID, payload: LeaveApproveIn | None = None):
-    note = payload.decision_note if payload is not None else None
+def approve_leave_request(request, request_id: UUID, payload: LeaveApproveRequestIn | None = None):
     return approval_service.approve_leave_request(
-        request.auth, request_id=request_id, decision_note=note
-    )
+        request.auth, request_id=request_id, **(payload.model_dump() if payload is not None else {}))
+
+
+@router.post("/leave/approvals/{request_id}/calculate-part", response=LeavePartOut)
+def calculate_leave_part(request, request_id: UUID, payload: LeavePartIn):
+    """The working and unpaid days when only this part of a request is approved."""
+    return approval_service.preview_part(
+        request.auth, request_id=request_id, from_day=payload.from_day, to_day=payload.to_day)
 
 
 @router.post("/leave/approvals/{request_id}/accept-from-email", response=LeaveRequestSummaryOut)
@@ -261,6 +303,7 @@ def create_leave_correction(request, payload: LeaveCorrectionIn):
         days=payload.days,
         note=payload.note,
         request_id=payload.request_id,
+        leave_type_id=payload.leave_type_id,
     )
     return Status(201, entry)
 

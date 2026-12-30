@@ -7,9 +7,13 @@
 
 **Decided on 30 December 2026**
 
+Added after these steps, on the same day: added leave types, the credit day (1st to 28th), unpaid days above the balance, approving part of a
+request, and who decides a super admin's leave. They are described in [LEAVE_API.md](LEAVE_API.md) and [LEAVE_DECISIONS.md](LEAVE_DECISIONS.md),
+and replace what this plan says about them.
+
 | Topic | Decision |
 |---|---|
-| Leave types | Exactly three: leave, birthday and **wedding** anniversary. HR cannot add types |
+| Leave types | Leave, birthday and **wedding** anniversary. Later the same day: a super admin, or whoever they give the access, can add more |
 | Birthday and wedding anniversary | Only on the date itself. On a weekend or holiday there is **no day off that year**, and it never moves to another day |
 | Holidays | **Admins can change them too**, like HR and super admins |
 | Leave policy, and crediting or removing days | Only HR and super admins. Admins can look |

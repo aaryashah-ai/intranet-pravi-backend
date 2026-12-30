@@ -8,7 +8,7 @@ from uuid import UUID
 from ninja import Schema
 from pydantic import Field
 
-from apps.people.api.schemas import LeaveEvery
+from apps.people.api.schemas import CreditDay, LeaveEvery, LeaveNowOut
 
 # Outside this range date arithmetic and SQL can fail. NUL cannot be stored in PostgreSQL text.
 Day = Annotated[date, Field(ge=date(2000, 1, 1), le=date(2100, 12, 31))]
@@ -44,6 +44,55 @@ class BirthdayOut(Schema):
     leave_type: SpecialLeaveType
 
 
+class TypeBalanceOut(Schema):
+    leave_type_id: UUID
+    name: str
+    available_balance: Decimal
+    total_credited: Decimal
+    total_taken: Decimal
+    pending_days: Decimal
+    remaining_after_pending: Decimal
+    unpaid_days: Decimal
+
+
+class LeaveTypeOut(Schema):
+    """A leave type that was added. The numbers mean the same as in the leave policy."""
+
+    id: UUID
+    name: str
+    leave_days: float
+    leave_every: LeaveEvery
+    leave_now: LeaveNowOut | None
+    leave_credit_day: int
+    leave_next_credit: date
+    leave_carry_limit: int
+
+
+class LeaveTypePatch(Schema):
+    model_config = {"extra": "forbid"}
+    name: Annotated[str, Field(max_length=60, pattern=NO_NUL)] | None = None
+    leave_days: Annotated[float, Field(strict=True, ge=0, le=120, multiple_of=0.5)] | None = None
+    leave_every: LeaveEvery | None = None
+    leave_credit_day: CreditDay | None = None
+    leave_carry_limit: Annotated[int, Field(strict=True, ge=0, le=120)] | None = None
+
+
+class LeaveTypeIn(Schema):
+    model_config = {"extra": "forbid"}
+    name: Annotated[str, Field(max_length=60, pattern=NO_NUL)]
+    leave_days: Annotated[float, Field(strict=True, ge=0, le=120, multiple_of=0.5)]
+    leave_every: LeaveEvery
+    leave_credit_day: CreditDay = 1
+    leave_carry_limit: Annotated[int, Field(strict=True, ge=0, le=120)] = 0
+    starts: Literal["now", "next"] = "now"  # Whether everyone gets the days of the current period at once.
+
+
+class ApproverOut(Schema):
+    employee_id: UUID
+    name: str
+    with_hr: bool  # Anyone who may approve leave requests can decide.
+
+
 class LeaveBalanceOut(Schema):
     employee_id: UUID
     available_balance: Decimal
@@ -57,6 +106,8 @@ class LeaveBalanceOut(Schema):
     total_corrections: Decimal
     pending_days: Decimal
     remaining_after_pending: Decimal
+    unpaid_days: Decimal  # Of approved leave.
+    types: list[TypeBalanceOut]  # The numbers above are ordinary leave.
     birthday_leave: SpecialLeaveOut | None  # Null when only the balance may be seen.
     anniversary_leave: SpecialLeaveOut | None
 
@@ -71,6 +122,8 @@ class LeaveBalanceRowOut(Schema):
     total_taken: Decimal
     pending_days: Decimal
     remaining_after_pending: Decimal
+    unpaid_days: Decimal
+    types: list[TypeBalanceOut]
 
 
 class ExcludedDayOut(Schema):
@@ -83,6 +136,17 @@ class WorkingDayPreviewIn(Schema):
     from_day: Day
     to_day: Day
     day_part: DayPart = "full"
+    leave_type_id: UUID | None = None
+
+
+class LeavePartIn(Schema):
+    from_day: Day
+    to_day: Day
+
+
+class LeavePartOut(Schema):
+    working_days: Decimal
+    unpaid_days: Decimal
 
 
 class WorkingDayPreviewOut(Schema):
@@ -90,6 +154,7 @@ class WorkingDayPreviewOut(Schema):
     to_day: date
     calendar_days: int
     working_days: Decimal
+    unpaid_days: Decimal  # What the balance does not cover.
     weekend_days: int
     holiday_days: int
     working_dates: list[date]
@@ -122,7 +187,9 @@ class AuditEventOut(Schema):
 
 
 class LeaveRequestCreateIn(Schema):
-    leave_type: Literal["leave"] = "leave"  # The other types are credited, never requested.
+    leave_type: Literal["leave"] = "leave"  # Birthdays and anniversaries are credited, never requested.
+    leave_type_id: UUID | None = None  # One of /leave/types. Without it, ordinary leave.
+    accept_unpaid: Annotated[Decimal, Field(ge=0, le=400)] = Decimal(0)  # How many unpaid days the applicant agreed to.
     from_day: Day
     to_day: Day
     day_part: DayPart = "full"  # Half a day needs the same first and last day.
@@ -170,6 +237,13 @@ class LeaveRequestSummaryOut(Schema):
     decided_by_name: str | None = None
     requested_at: datetime
     decided_at: datetime | None = None
+    leave_type_id: UUID | None = None
+    leave_type_name: str | None = None  # Null for ordinary leave.
+    unpaid_days: Decimal | None = None
+    # Set when only part was approved. from_day, to_day and days are then that part.
+    asked_from_day: date | None = None
+    asked_to_day: date | None = None
+    asked_days: Decimal | None = None
     # Only in lists. Null after a change, when they are not read again.
     documents: list[LeaveDocumentOut] | None = None
     withdrawal: LeaveWithdrawalOut | None = None  # Also null for people who are only copied.
@@ -197,6 +271,12 @@ class LeaveRequestDetailOut(Schema):
     decision_note: str | None = None
     requested_at: datetime
     decided_at: datetime | None = None
+    leave_type_id: UUID | None = None
+    leave_type_name: str | None = None  # Null for ordinary leave, and for people who are only copied.
+    unpaid_days: Decimal | None = None  # Null for people who are only copied.
+    asked_from_day: date | None = None
+    asked_to_day: date | None = None
+    asked_days: Decimal | None = None
     cc_employees: list[CcEmployeeOut]
     documents: list[LeaveDocumentOut]  # Empty for people who are only copied.
     withdrawal: LeaveWithdrawalOut | None
@@ -219,6 +299,12 @@ class LeaveApproveIn(Schema):
     decision_note: Text | None = None
 
 
+class LeaveApproveRequestIn(LeaveApproveIn):
+    """With both days only that part is approved, and decision_note says why."""
+    from_day: Day | None = None
+    to_day: Day | None = None
+
+
 class LeaveEmailAnswerIn(Schema):
     key: str = Field(max_length=500)
 
@@ -232,6 +318,7 @@ class LeaveLedgerEntryOut(Schema):
     employee_id: UUID
     days: Decimal
     kind: str
+    leave_type_name: str | None = None  # Null for ordinary leave.
     period: str | None = None
     request_id: UUID | None = None
     note: str | None = None
@@ -244,6 +331,7 @@ class LeaveCorrectionIn(Schema):
     days: Annotated[Decimal, Field(ge=-60, le=60, decimal_places=2)]
     note: Text
     request_id: UUID | None = None
+    leave_type_id: UUID | None = None
 
 
 class CalendarLeaveItemOut(Schema):
@@ -254,8 +342,10 @@ class CalendarLeaveItemOut(Schema):
     team_id: UUID | None = None
     # Null when the viewer's team rule hides the value.
     leave_type: LeaveType | None
+    leave_type_name: str | None  # Null for ordinary leave, and for teammates.
     day_part: DayPart | None
     days: Decimal | None
+    unpaid_days: Decimal | None  # Null for teammates.
     # Both are today when the viewer may only know who is away today. `days` is then null.
     from_day: date
     to_day: date

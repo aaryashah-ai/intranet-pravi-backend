@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 from uuid import UUID
 
@@ -16,12 +17,15 @@ from apps.hrms.queries import requests as request_queries
 from apps.hrms.services import notifications as notification_service
 from apps.hrms.services.leave_rules import (
     ALLOWED_LEAVE_STATUSES,
+    FULL_DAY,
     LEAVE_APPROVE_PERMISSION,
+    calculate_working_days,
     can_decide_request,
     quantize_days,
     today_ist,
+    unpaid_part,
 )
-from apps.hrms.services.requests import attach_details
+from apps.hrms.services.requests import attach_details, days_off
 
 
 def _is_approver_active(locked_request: dict) -> bool:
@@ -78,9 +82,29 @@ def get_approval_detail(actor: AuthenticatedUser, *, request_id: UUID) -> dict:
         raise HttpError(403, "Permission denied")
 
     detail, = attach_details(actor, [detail])
-    detail["applicant_available_balance"] = ledger_queries.get_employee_balance(detail["employee_id"])
+    detail["applicant_available_balance"] = ledger_queries.get_employee_balance(
+        detail["employee_id"], leave_type_id=detail["leave_type_id"])
     detail["history"] = request_queries.list_request_audit_history(request_id)
     return detail
+
+
+def _days_of_part(leave: dict, from_day: date, to_day: date) -> Decimal:
+    """The working days when only from_day to to_day of a request are approved."""
+    if leave["day_part"] != FULL_DAY or not leave["from_day"] <= from_day <= to_day <= leave["to_day"]:
+        raise HttpError(400, "Choose days inside this request")
+    days = calculate_working_days(from_day, to_day, days_off(leave["employee_id"], from_day, to_day)).working_days
+    if days <= 0:
+        raise HttpError(400, "There are no working days in that part")
+    return min(days, leave["days"])
+
+
+def preview_part(actor: AuthenticatedUser, *, request_id: UUID, from_day: date, to_day: date) -> dict:
+    leave = get_approval_detail(actor, request_id=request_id)
+    if leave["status"] != "pending":
+        raise HttpError(409, f"Leave request is already {leave['status']}")
+    days = _days_of_part(leave, from_day, to_day)
+    # The balance pays the first days, also when there are fewer of them.
+    return {"working_days": days, "unpaid_days": unpaid_part(days, leave["days"] - leave["unpaid_days"])}
 
 
 @audited_transaction
@@ -89,8 +113,13 @@ def approve_leave_request(
     *,
     request_id: UUID,
     decision_note: str | None = None,
+    from_day: date | None = None,
+    to_day: date | None = None,
 ) -> dict:
-    """Approve a pending leave request atomically, locking employee balance against double-spend."""
+    """Approve a pending leave request atomically, locking employee balance against double-spend.
+
+    With from_day and to_day only that part is approved. The other days are refused, so the note has to say why.
+    """
     locked = request_queries.get_leave_request_for_update(request_id)
     if locked is None:
         raise HttpError(404, "Leave request not found")
@@ -111,31 +140,43 @@ def approve_leave_request(
     ):
         raise HttpError(403, "You are not authorized to approve this leave request")
 
-    requested_days = quantize_days(locked["days"])
-    # Lock the applicant employee row so concurrent approvals serialize on balance check + debit.
-    employee_queries.get_employee_for_update(locked["employee_id"])
-    available_balance = ledger_queries.get_employee_balance(locked["employee_id"])
-    if available_balance < requested_days:
-        raise HttpError(
-            422,
-            f"Insufficient leave balance at approval: available {available_balance}, required {requested_days}",
-        )
+    cleaned_note = (decision_note or "").strip() or None
+    if (from_day is None) != (to_day is None):
+        raise HttpError(400, "Choose the first and the last day to approve")
+    asked = {field: locked[field] for field in ("from_day", "to_day", "days")}
+    part_days = None
+    if from_day is not None and (from_day, to_day) != (locked["from_day"], locked["to_day"]):
+        part_days = _days_of_part(locked, from_day, to_day)
+        if part_days == locked["days"]:
+            raise HttpError(400, "Those are all the working days of this request. Approve all of it instead")
+        if cleaned_note is None:
+            raise HttpError(400, "Say why the other days are not approved")
 
-    cleaned_note = decision_note.strip() if decision_note else None
+    # Lock the applicant employee row so concurrent approvals serialize on the balance and the debit.
+    employee_queries.get_employee_for_update(locked["employee_id"])
+    if part_days is not None:
+        request_queries.keep_part(request_id, from_day=from_day, to_day=to_day, days=part_days)
+    request_queries.recount_unpaid(locked["employee_id"])
+    locked = request_queries.get_leave_request_for_update(request_id)
+    requested_days = quantize_days(locked["days"])
+    paid_days = quantize_days(requested_days - locked["unpaid_days"])
     updated = request_queries.mark_request_approved(
         request_id,
         decided_by=actor.id,
         decision_note=cleaned_note,
     )
 
-    debit_days = quantize_days(-requested_days)
-    ledger_entry = ledger_queries.insert_leave_taken_if_absent(
+    debit_days = quantize_days(-paid_days)
+    # Without paid days nothing leaves the balance.
+    ledger_entry = None if paid_days == 0 else ledger_queries.insert_leave_taken_if_absent(
         employee_id=locked["employee_id"],
         days=debit_days,
         request_id=request_id,
         note=f"Approved leave ({locked['from_day'].isoformat()} to {locked['to_day'].isoformat()})",
         created_by=actor.id,
+        leave_type_id=locked["leave_type_id"],
     )
+    request_queries.recount_unpaid(locked["employee_id"])  # Days that were refused are free for other requests.
 
     record_event(
         actor_id=actor.id,
@@ -146,7 +187,10 @@ def approve_leave_request(
         new_value={
             "status": "approved",
             "days": str(requested_days),
+            "unpaid_days": str(locked["unpaid_days"]),
             "has_note": bool(cleaned_note),
+            **({"asked": {field: str(value) for field, value in asked.items()},
+                "from_day": from_day.isoformat(), "to_day": to_day.isoformat()} if part_days is not None else {}),
         },
     )
     if ledger_entry is not None:
@@ -207,6 +251,8 @@ def reject_leave_request(
         decided_by=actor.id,
         decision_note=cleaned_note,
     )
+    employee_queries.get_employee_for_update(locked["employee_id"])
+    request_queries.recount_unpaid(locked["employee_id"])  # Other waiting requests can use these days.
     record_event(
         actor_id=actor.id,
         action="leave_request.rejected",

@@ -8,7 +8,10 @@ from apps.common.authorization import has_permission
 from apps.common.services.actors import current_actor
 from apps.common.services.audit import record_event
 from apps.hrms.queries.employees import get_employee_by_user_id
-from apps.hrms.services.leave_rules import CREDIT_MONTHS, credit_rule, next_schedule_start, today_ist
+from apps.hrms.queries.ledger import is_period_credited
+from apps.hrms.services.leave_rules import (
+    CREDIT_MONTHS, credit_rule, next_credit_day, next_schedule_start, period_bounds, period_for_date, today_ist,
+)
 from apps.people.queries import organization, team_settings as queries
 from .common import found, nonnull, write_transaction
 
@@ -44,8 +47,11 @@ def check_days(days, every):
 
 
 def company_view(company=None):
-    """Company values as people read them: the schedule chosen last, and the one in use until that starts."""
-    company = company or queries.get_company()
+    return policy_view(company or queries.get_company())
+
+
+def policy_view(company):
+    """The leave policy of the company or of a leave type: the schedule chosen last, and the one in use until that starts."""
     today = today_ist()
     now = credit_rule(company, today)
     waiting = company["leave_next_from"] and company["leave_next_from"] > today
@@ -53,19 +59,31 @@ def company_view(company=None):
             "leave_days": company["leave_next_days"] if waiting else now.days,
             "leave_every": company["leave_next_every"] if waiting else now.every,
             "leave_now": {"days": now.days, "every": now.every,
-                          "until": company["leave_next_from"] - timedelta(days=1)} if waiting else None}
+                          "until": company["leave_next_from"] - timedelta(days=1)} if waiting else None,
+            "leave_next_credit": _next_credit(company, today)}
 
 
-def schedule_changes(company, changes):
+def _next_credit(policy, today):
+    """The next day on which people get days, also when this period was already credited before its day."""
+    # Only a leave type has a first day.
+    type_id = policy["id"] if "starts_on" in policy else None
+    day = next_credit_day(policy, max(today, policy.get("starts_on", today)))
+    period = period_for_date(credit_rule(policy, day).every, day)
+    if is_period_credited(period, leave_type_id=type_id):
+        return next_credit_day(policy, period_bounds(period)[1] + timedelta(days=1))
+    return day
+
+
+def schedule_changes(company, changes, *, teams_follow=True):
     """The columns for a new number or schedule. A new schedule starts when the period already credited is over."""
     today = today_ist()
-    now, chosen = credit_rule(company, today), company_view(company)
+    now, chosen = credit_rule(company, today), policy_view(company)
     days, every = changes.get("leave_days", chosen["leave_days"]), changes.get("leave_every", chosen["leave_every"])
     check_days(days, every)
     none = {"leave_next_days": None, "leave_next_every": None, "leave_next_from": None}
     if every == now.every:
         return {"leave_days": days, "leave_every": every, **none}
-    if every != chosen["leave_every"] and (teams := queries.list_teams_with_own_days()):
+    if teams_follow and every != chosen["leave_every"] and (teams := queries.list_teams_with_own_days()):
         raise HttpError(409, f"These teams have their own number of leave days: {', '.join(teams)}. Remove those first")
     return {"leave_days": now.days, "leave_every": now.every, "leave_next_days": days, "leave_next_every": every,
             "leave_next_from": next_schedule_start(now.every, every, today)}

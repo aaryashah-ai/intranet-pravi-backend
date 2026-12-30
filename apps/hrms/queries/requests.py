@@ -8,6 +8,15 @@ from uuid import UUID
 from apps.common.db.queries import execute, fetch_all, fetch_one
 
 
+TYPE_NAME = "(SELECT name FROM leave_types WHERE id = {}.leave_type_id) AS leave_type_name"
+# What was asked for is only set when part of it was approved.
+RETURNED = f"""id, employee_id, leave_type, leave_type_id, {TYPE_NAME.format("leave_requests")}, from_day, to_day, day_part, days,
+            unpaid_days, asked_from_day, asked_to_day, asked_days, reason, status, approver_id, escalated_at, decided_by,
+            decision_note, requested_at, decided_at"""
+DETAILS = f"""lr.leave_type, lr.leave_type_id, {TYPE_NAME.format("lr")}, lr.unpaid_days, lr.asked_from_day, lr.asked_to_day,
+            lr.asked_days"""
+
+
 def has_overlapping_request(employee_id: UUID, from_day: date, to_day: date, day_part: str = "full") -> bool:
     """The first and the second half of one day do not overlap. Half-day leave is always for one day."""
     row = fetch_one(
@@ -55,15 +64,13 @@ def insert_special_leave(
     *, employee_id: UUID, leave_type: str, reason: str, day: date, approver_id: UUID, credited_by: UUID,
 ) -> dict:
     return fetch_one(
-        """
+        f"""
         INSERT INTO leave_requests (
             employee_id, leave_type, from_day, to_day, days, reason, status, approver_id, decided_by, decided_at
         )
         VALUES (%s, %s, %s, %s, 1, %s, 'approved', %s, %s, now())
         RETURNING
-            id, employee_id, leave_type, from_day, to_day, day_part, days, reason, status,
-            approver_id, escalated_at, decided_by, decision_note,
-            requested_at, decided_at
+            {RETURNED}
         """,
         (employee_id, leave_type, day, day, reason, approver_id, credited_by),
     )
@@ -76,22 +83,22 @@ def insert_leave_request(
     to_day: date,
     day_part: str,
     days: Decimal,
+    unpaid_days: Decimal,
+    leave_type_id: UUID | None,
     reason: str,
     approver_id: UUID,
     escalated_at: datetime | None,
 ) -> dict:
     row = fetch_one(
-        """
+        f"""
         INSERT INTO leave_requests (
-            employee_id, from_day, to_day, day_part, days, reason, status, approver_id, escalated_at
+            employee_id, from_day, to_day, day_part, days, unpaid_days, leave_type_id, reason, status, approver_id, escalated_at
         )
-        VALUES (%s, %s, %s, %s, %s, %s, 'pending', %s, %s)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'pending', %s, %s)
         RETURNING
-            id, employee_id, leave_type, from_day, to_day, day_part, days, reason, status,
-            approver_id, escalated_at, decided_by, decision_note,
-            requested_at, decided_at
+            {RETURNED}
         """,
-        (employee_id, from_day, to_day, day_part, days, reason, approver_id, escalated_at),
+        (employee_id, from_day, to_day, day_part, days, unpaid_days, leave_type_id, reason, approver_id, escalated_at),
     )
     if row is None:
         raise RuntimeError("Failed to insert leave request")
@@ -112,11 +119,11 @@ def insert_leave_request_cc(leave_request_id: UUID, cc_employee_ids: list[UUID])
 
 def get_leave_request_for_update(request_id: UUID) -> dict | None:
     return fetch_one(
-        """
+        f"""
         SELECT
             lr.id,
             lr.employee_id,
-            lr.leave_type,
+            {DETAILS},
             lr.from_day,
             lr.to_day,
             lr.day_part,
@@ -144,14 +151,14 @@ def get_leave_request_for_update(request_id: UUID) -> dict | None:
 def get_leave_request_detail(request_id: UUID) -> dict | None:
     """Fetch request detail with safe employee/approver display names (no personal contact fields)."""
     row = fetch_one(
-        """
+        f"""
         SELECT
             lr.id,
             lr.employee_id,
             emp_user.name AS employee_name,
             emp.job_title AS employee_job_title,
             emp.team_id AS employee_team_id,
-            lr.leave_type,
+            {DETAILS},
             lr.from_day,
             lr.to_day,
             lr.day_part,
@@ -264,7 +271,7 @@ def list_leave_requests(
             lr.id,
             lr.employee_id,
             emp_user.name AS employee_name,
-            lr.leave_type,
+            {DETAILS},
             lr.from_day,
             lr.to_day,
             lr.day_part,
@@ -339,7 +346,7 @@ def list_approval_queue(
             lr.employee_id,
             emp_user.name AS employee_name,
             emp.job_title AS employee_job_title,
-            lr.leave_type,
+            {DETAILS},
             lr.from_day,
             lr.to_day,
             lr.day_part,
@@ -368,6 +375,26 @@ def list_approval_queue(
     )
 
 
+def keep_part(request_id: UUID, *, from_day: date, to_day: date, days: Decimal) -> None:
+    """Shorten a waiting request to what will be approved, and remember what was asked for."""
+    changed = execute(
+        """
+        UPDATE leave_requests
+        SET asked_from_day = from_day, asked_to_day = to_day, asked_days = days, from_day = %s, to_day = %s, days = %s,
+            unpaid_days = LEAST(unpaid_days, %s)
+        WHERE id = %s AND status = 'pending'
+        """,
+        (from_day, to_day, days, days, request_id),
+    )
+    if not changed:
+        raise RuntimeError("Leave request could not be shortened")
+
+
+def recount_unpaid(employee_id: UUID) -> None:
+    """Share the balance among this person's waiting requests again. The caller has locked the employee."""
+    fetch_one("SELECT app_recount_unpaid(%s)", (employee_id,))
+
+
 def mark_request_approved(
     request_id: UUID,
     *,
@@ -375,7 +402,7 @@ def mark_request_approved(
     decision_note: str | None,
 ) -> dict:
     row = fetch_one(
-        """
+        f"""
         UPDATE leave_requests
         SET status = 'approved',
             decided_by = %s,
@@ -384,9 +411,7 @@ def mark_request_approved(
         WHERE id = %s
           AND status = 'pending'
         RETURNING
-            id, employee_id, leave_type, from_day, to_day, day_part, days, reason, status,
-            approver_id, escalated_at, decided_by, decision_note,
-            requested_at, decided_at
+            {RETURNED}
         """,
         (decided_by, decision_note, request_id),
     )
@@ -402,7 +427,7 @@ def mark_request_rejected(
     decision_note: str,
 ) -> dict:
     row = fetch_one(
-        """
+        f"""
         UPDATE leave_requests
         SET status = 'rejected',
             decided_by = %s,
@@ -411,9 +436,7 @@ def mark_request_rejected(
         WHERE id = %s
           AND status = 'pending'
         RETURNING
-            id, employee_id, leave_type, from_day, to_day, day_part, days, reason, status,
-            approver_id, escalated_at, decided_by, decision_note,
-            requested_at, decided_at
+            {RETURNED}
         """,
         (decided_by, decision_note, request_id),
     )
@@ -424,15 +447,13 @@ def mark_request_rejected(
 
 def mark_request_cancelled(request_id: UUID) -> dict:
     row = fetch_one(
-        """
+        f"""
         UPDATE leave_requests
         SET status = 'cancelled'
         WHERE id = %s
           AND status IN ('pending', 'approved')
         RETURNING
-            id, employee_id, leave_type, from_day, to_day, day_part, days, reason, status,
-            approver_id, escalated_at, decided_by, decision_note,
-            requested_at, decided_at
+            {RETURNED}
         """,
         (request_id,),
     )

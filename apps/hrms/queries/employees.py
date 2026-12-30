@@ -107,8 +107,25 @@ def get_employee_summary_by_id(employee_id: UUID) -> dict | None:
     )
 
 
+def find_other_super_admin(employee_id: UUID) -> dict | None:
+    """Who decides for a super admin: another one. None for everyone else, and for the only super admin."""
+    return fetch_one(
+        """
+        SELECT other.id
+        FROM employees AS e
+        JOIN users AS u ON u.id = e.user_id AND u.role = 'super_admin'
+        JOIN users AS other_user ON other_user.role = 'super_admin' AND other_user.is_active AND other_user.id <> u.id
+        JOIN employees AS other ON other.user_id = other_user.id AND other.left_on IS NULL
+        WHERE e.id = %s
+        ORDER BY other_user.created_at, other.id
+        LIMIT 1
+        """,
+        (employee_id,),
+    )
+
+
 def get_department_head_for_employee(employee_id: UUID) -> dict | None:
-    """Return active department head employee for the employee's team, excluding self."""
+    """The head of the department of the employee's team. Nobody below a super admin decides for them because of this."""
     return fetch_one(
         """
         SELECT
@@ -119,6 +136,7 @@ def get_department_head_for_employee(employee_id: UUID) -> dict | None:
         FROM employees AS emp
         JOIN teams AS t ON t.id = emp.team_id
         JOIN departments AS d ON d.id = t.department_id
+        JOIN users AS emp_user ON emp_user.id = emp.user_id AND emp_user.role <> 'super_admin'
         JOIN employees AS head ON head.id = d.head_id
         JOIN users AS u ON u.id = head.user_id
         WHERE emp.id = %s
@@ -154,9 +172,10 @@ def find_fallback_leave_manager(exclude_employee_id: UUID) -> dict | None:
 
 
 def has_regular_approver(employee_id: UUID) -> bool:
-    """Whether a manager or department head decides this person's leave, rather than any leave manager."""
+    """Whether a manager, department head or other super admin decides this person's leave, rather than any leave manager."""
     row = fetch_one("SELECT manager_id FROM employees WHERE id = %s", (employee_id,))
-    return row["manager_id"] is not None or get_department_head_for_employee(employee_id) is not None
+    return row["manager_id"] is not None or find_other_super_admin(employee_id) is not None \
+        or get_department_head_for_employee(employee_id) is not None
 
 
 def is_active_leave_manager(employee_id: UUID) -> bool:

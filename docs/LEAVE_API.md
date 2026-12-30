@@ -33,7 +33,7 @@ Example: `POST /api/v1/hrms/leave/requests` runs `submit_leave_request` in `rout
 
 ## Permissions
 
-HR and super admins have all of these by default. A super admin can give them one by one, to a person or in a
+HR and super admins have all of these by default, except that only super admins have `leave.types`. A super admin can give them one by one, to a person or in a
 [created role](PEOPLE_API.md#created-roles).
 
 | Permission | Allows |
@@ -41,6 +41,7 @@ HR and super admins have all of these by default. A super admin can give them on
 | `leave.requests` | See everyone's requests, reasons, documents and calendar. Decides nothing |
 | `leave.approve` | Decide requests and withdrawals that moved to HR, and take back approved leave. Needs `leave.requests` |
 | `leave.view` | See everyone's balances. Admins have it too |
+| `leave.types` | Add, rename and remove [leave types](#leave-types). Only super admins have it to start with. Needs `leave.manage` |
 | `leave.manage` | Change balances and the leave policy, run the credits, and credit or take back birthday and anniversary days. It shows no requests |
 | `holidays.manage` | Change holidays. Admins have it too |
 
@@ -52,37 +53,60 @@ Managers need none of them: they see and decide the leave of their own people. T
 
 | Method and path | Route | Service | Access |
 |---|---|---|---|
-| `GET /leave/settings` | [get_leave_settings](../apps/hrms/api/routes.py#L69) | None; calls [queries/settings.py:16](../apps/hrms/queries/settings.py#L16) | Any signed-in user |
-| `PATCH /leave/settings` | [update_leave_settings](../apps/hrms/api/routes.py#L74) | [team_settings.py](../apps/people/services/team_settings.py) | `leave.manage` or super admin |
-| `GET /leave/dashboard` | [get_leave_dashboard](../apps/hrms/api/routes.py#L80) | Combines the ledger, requests and holidays services | Employee, own data |
-| `GET /leave/balance` | [get_leave_balance](../apps/hrms/api/routes.py#L101) | [ledger.py](../apps/hrms/services/ledger.py) | Own balance; `leave.view` or `leave.manage` for anyone |
-| `GET /leave/balances` | [list_leave_balances](../apps/hrms/api/routes.py#L106) | [ledger.py](../apps/hrms/services/ledger.py) | `leave.view` or `leave.manage`; everyone who works here |
-| `GET /leave/celebrations` | [list_celebrations](../apps/hrms/api/routes.py#L195) | [special_days.py](../apps/hrms/services/special_days.py) | Any signed-in user; name and day, never the year |
-| `POST /leave/calculate-days` | [calculate_leave_days](../apps/hrms/api/routes.py#L112) | [calendar.py](../apps/hrms/services/calendar.py) | Any signed-in user |
+| `GET /leave/settings` | [get_leave_settings](../apps/hrms/api/routes.py#L77) | None; calls [queries/settings.py:16](../apps/hrms/queries/settings.py#L16) | Any signed-in user |
+| `PATCH /leave/settings` | [update_leave_settings](../apps/hrms/api/routes.py#L82) | [team_settings.py](../apps/people/services/team_settings.py) | `leave.manage` or super admin |
+| `GET /leave/dashboard` | [get_leave_dashboard](../apps/hrms/api/routes.py#L116) | Combines the ledger, requests and holidays services | Employee, own data |
+| `GET /leave/balance` | [get_leave_balance](../apps/hrms/api/routes.py#L137) | [ledger.py](../apps/hrms/services/ledger.py) | Own balance; `leave.view` or `leave.manage` for anyone |
+| `GET /leave/balances` | [list_leave_balances](../apps/hrms/api/routes.py#L142) | [ledger.py](../apps/hrms/services/ledger.py) | `leave.view` or `leave.manage`; everyone who works here |
+| `GET /leave/celebrations` | [list_celebrations](../apps/hrms/api/routes.py#L232) | [special_days.py](../apps/hrms/services/special_days.py) | Any signed-in user; name and day, never the year |
+| `POST /leave/calculate-days` | [calculate_leave_days](../apps/hrms/api/routes.py#L148) | [calendar.py](../apps/hrms/services/calendar.py) | Any signed-in user |
 
 - `settings` returns the company's numbers. `balance` uses the employee's own team, which may have different ones.
   `PATCH` changes the company's numbers: `leave_days`, `leave_every` (`month`, `quarter`, `half_year` or `year`),
-  `leave_carry_limit` and `escalate_after_days`. A new schedule starts when the current period ends; until then `settings`
+  `leave_credit_day`, `leave_carry_limit` and `escalate_after_days`. A new schedule starts when the current period ends; until then `settings`
   shows it as the next one. It returns 409 while a team has its own number of days.
+- `leave_credit_day` is 1 to 28, in the first month of each period. `leave_next_credit` is the next date. If the day is moved to one
+  that has passed, days not given yet come with the next daily run in that month. After that month they wait for the next period.
 - `balance` takes an optional `employee_id` query parameter. It and `dashboard` include `birthday_leave` and
   `anniversary_leave`: whether this year's day was credited, and the day or `null`.
+- `unpaid_days` in a balance counts the unpaid days of approved leave. `types` has the same numbers for each added leave type; the
+  other numbers are ordinary leave.
 - `total_taken` leaves out approved leave that was withdrawn later.
-- `calculate-days` takes `from_day`, `to_day` and optionally `day_part` in the body. It returns working days and lists the
+- `calculate-days` takes `from_day`, `to_day` and optionally `day_part` and `leave_type_id` in the body. It returns working days, how many
+  of them would be [unpaid](#unpaid-days), and lists the
   weekends, holidays and the employee's own credited days it excluded. It saves nothing. The range can be at most 366 days.
+
+### Leave types
+
+| Method and path | Route | Service | Access |
+|---|---|---|---|
+| `GET /leave/types` | [list_leave_types](../apps/hrms/api/routes.py#L88) | [leave_types.py](../apps/hrms/services/leave_types.py) | Any signed-in user |
+| `POST /leave/types` | [create_leave_type](../apps/hrms/api/routes.py#L94) | [leave_types.py](../apps/hrms/services/leave_types.py) | `leave.types` |
+| `PATCH /leave/types/{type_id}` | [update_leave_type](../apps/hrms/api/routes.py#L99) | [leave_types.py](../apps/hrms/services/leave_types.py) | `leave.types` for the name; `leave.manage` is enough for the numbers |
+| `DELETE /leave/types/{type_id}` | [remove_leave_type](../apps/hrms/api/routes.py#L104) | [leave_types.py](../apps/hrms/services/leave_types.py) | `leave.types` |
+
+- These are the types that were added, such as sick leave. Ordinary leave, birthdays and anniversaries are not in the list.
+- `POST` takes `name`, `leave_days`, `leave_every`, `leave_credit_day`, `leave_carry_limit` and `starts`. With `now` everyone gets the
+  days of the current period at once; with `next` they come with the next period.
+- Each type has its own balance and credits, and is requested and approved like ordinary leave.
+- After `DELETE` nobody can ask for the type or gets days for it. Earlier requests stay, and waiting ones are still decided.
+- In requests `leave_type` stays `leave`. `leave_type_id` and `leave_type_name` say which added type it is, and are `null` for ordinary
+  leave. Copied people and teammates always get `null`, and messages never name the type.
+- A name that is in use returns 409.
 
 ## Leave requests
 
 | Method and path | Route | Service | Access |
 |---|---|---|---|
-| `GET /leave/requests` | [list_leave_requests](../apps/hrms/api/routes.py#L119) | [requests.py](../apps/hrms/services/requests.py) | Own requests; a manager's own people for `scope=team`; `leave.requests` for `scope=all` |
-| `POST /leave/requests` | [submit_leave_request](../apps/hrms/api/routes.py#L144) | [requests.py](../apps/hrms/services/requests.py) | Active employee |
+| `GET /leave/requests` | [list_leave_requests](../apps/hrms/api/routes.py#L156) | [requests.py](../apps/hrms/services/requests.py) | Own requests; a manager's own people for `scope=team`; `leave.requests` for `scope=all` |
+| `POST /leave/requests` | [submit_leave_request](../apps/hrms/api/routes.py#L181) | [requests.py](../apps/hrms/services/requests.py) | Active employee |
 | `POST /leave/requests/with-documents` | [routes.py](../apps/hrms/api/routes.py) | [requests.py](../apps/hrms/services/requests.py) | Active employee |
-| `GET /leave/requests/{request_id}` | [get_leave_request_detail](../apps/hrms/api/routes.py#L156) | [requests.py](../apps/hrms/services/requests.py) | Applicant, assigned approver, the applicant's manager or team manager, CC recipient or `leave.requests` |
-| `POST /leave/requests/{request_id}/cancel` | [cancel_leave_request](../apps/hrms/api/routes.py#L161) | [requests.py](../apps/hrms/services/requests.py) | The applicant while it waits; `leave.approve` for approved leave of others |
+| `GET /leave/requests/{request_id}` | [get_leave_request_detail](../apps/hrms/api/routes.py#L193) | [requests.py](../apps/hrms/services/requests.py) | Applicant, assigned approver, the applicant's manager or team manager, CC recipient or `leave.requests` |
+| `POST /leave/requests/{request_id}/cancel` | [cancel_leave_request](../apps/hrms/api/routes.py#L198) | [requests.py](../apps/hrms/services/requests.py) | The applicant while it waits; `leave.approve` for approved leave of others |
 | `POST /leave/requests/{request_id}/withdrawals` | [routes.py](../apps/hrms/api/routes.py) | [withdrawals.py](../apps/hrms/services/withdrawals.py) | Applicant, for approved leave that has not started |
-| `POST /leave/withdrawals/{withdrawal_id}/approve` | [approve_leave_withdrawal](../apps/hrms/api/routes.py#L172) | [withdrawals.py](../apps/hrms/services/withdrawals.py) | The approver; `leave.approve` if it moved to HR |
-| `POST /leave/withdrawals/{withdrawal_id}/reject` | [reject_leave_withdrawal](../apps/hrms/api/routes.py#L178) | [withdrawals.py](../apps/hrms/services/withdrawals.py) | Same as approve |
-| `GET /leave/documents/{document_id}/content` | [get_leave_document](../apps/hrms/api/routes.py#L183) | [documents.py](../apps/hrms/services/documents.py) | As for the request, without CC recipients |
+| `POST /leave/withdrawals/{withdrawal_id}/approve` | [approve_leave_withdrawal](../apps/hrms/api/routes.py#L209) | [withdrawals.py](../apps/hrms/services/withdrawals.py) | The approver; `leave.approve` if it moved to HR |
+| `POST /leave/withdrawals/{withdrawal_id}/reject` | [reject_leave_withdrawal](../apps/hrms/api/routes.py#L215) | [withdrawals.py](../apps/hrms/services/withdrawals.py) | Same as approve |
+| `GET /leave/documents/{document_id}/content` | [get_leave_document](../apps/hrms/api/routes.py#L220) | [documents.py](../apps/hrms/services/documents.py) | As for the request, without CC recipients |
 | `POST /leave/birthdays` | [routes.py](../apps/hrms/api/routes.py) | [special_days.py](../apps/hrms/services/special_days.py) | `leave.manage`, never for themselves |
 
 - **List filters:** `scope` (`mine`, `team` or `all`), `employee_id` (with `team` or `all`), `status`, `leave_type`, `from_day`, `to_day`, `limit`, `offset`.
@@ -99,14 +123,19 @@ Managers need none of them: they see and decide the leave of their own people. T
     "to_day": "2027-01-12",
     "day_part": "full",
     "reason": "Family event",
-    "cc_employee_ids": []
+    "cc_employee_ids": [],
+    "leave_type_id": null,
+    "accept_unpaid": 0
   }
   ```
 
 - **Half days:** `day_part` is `full` (default), `first_half` or `second_half`. Half a day needs the same `from_day` and
   `to_day`, or it returns 400, and counts as 0.5 days. Both halves of one day can be asked for separately. An approver who is
   away for half a day still counts as available. Birthday leave is always a full day.
-- **Submit errors:** 409 if the dates overlap another request; 422 if the balance is too low.
+- **Submit errors:** 409 if the dates overlap another request; 422 if more days would be unpaid than `accept_unpaid` says.
+- **Who decides:** `GET /leave/approver` returns `employee_id`, `name` and `with_hr` for the next request of the signed-in employee, or
+  422 when nobody can. It is the manager, then the head of the department, then HR. For a super admin without a manager it is another
+  super admin, and HR if there is none. Nobody ever decides their own leave.
 - **Birthday and anniversary leave** cannot be requested. See [below](#birthday-leave).
 - **Limits:** `reason` and notes up to 1,000 characters, 10 CC recipients, 366 days.
 - **Detail for CC recipients** has `reason` and `decision_note` as `null`, and empty `documents` and `history`.
@@ -114,6 +143,17 @@ Managers need none of them: they see and decide the leave of their own people. T
 - **Withdrawing approved leave** needs an answer. The applicant sends a `reason`; the leave stays approved until the
   approver decides, and the days come back when they approve. Only one withdrawal can wait at a time. It moves to HR after
   the same number of working days as a request. Requests include `withdrawal`, the latest one.
+
+### Unpaid days
+
+Days that the balance does not cover are unpaid. This works the same for every leave type.
+
+- `unpaid_days` of a request says how many. The applicant agrees by sending that number as `accept_unpaid`; otherwise the answer is 422,
+  for example "2 of these 5 days would be unpaid".
+- Waiting requests use the balance in the order they were sent. They are counted again after every credit, correction, decision or
+  cancellation. Approval fixes the number.
+- Only the paid days leave the balance, and only those come back when the leave is withdrawn.
+- The applicant, their manager and HR see the number, also in emails. Copied people and teammates do not.
 
 ### Documents
 
@@ -159,18 +199,22 @@ this year if left out. It returns 201 with the approved leave.
 
 | Method and path | Route | Service | Access |
 |---|---|---|---|
-| `GET /leave/approvals` | [list_leave_approvals](../apps/hrms/api/routes.py#L200) | [approvals.py](../apps/hrms/services/approvals.py) | Assigned approver; `leave.approve` also sees what moved to HR |
-| `GET /leave/approvals/{request_id}` | [get_leave_approval_detail](../apps/hrms/api/routes.py#L212) | [approvals.py](../apps/hrms/services/approvals.py) | Assigned approver or `leave.approve` |
-| `POST /leave/approvals/{request_id}/approve` | [approve_leave_request](../apps/hrms/api/routes.py#L217) | [approvals.py](../apps/hrms/services/approvals.py) | Assigned approver; `leave.approve` if escalated or the approver is inactive |
-| `POST /leave/approvals/{request_id}/accept-from-email` | [accept_leave_from_email](../apps/hrms/api/routes.py#L225) | [email_answers.py](../apps/hrms/services/email_answers.py) | Same as approve, and only the person the email was sent to |
-| `POST /leave/approvals/{request_id}/reject` | [reject_leave_request](../apps/hrms/api/routes.py#L231) | [approvals.py](../apps/hrms/services/approvals.py) | Same as approve |
+| `GET /leave/approvals` | [list_leave_approvals](../apps/hrms/api/routes.py#L237) | [approvals.py](../apps/hrms/services/approvals.py) | Assigned approver; `leave.approve` also sees what moved to HR |
+| `GET /leave/approvals/{request_id}` | [get_leave_approval_detail](../apps/hrms/api/routes.py#L249) | [approvals.py](../apps/hrms/services/approvals.py) | Assigned approver or `leave.approve` |
+| `POST /leave/approvals/{request_id}/approve` | [approve_leave_request](../apps/hrms/api/routes.py#L254) | [approvals.py](../apps/hrms/services/approvals.py) | Assigned approver; `leave.approve` if escalated or the approver is inactive |
+| `POST /leave/approvals/{request_id}/accept-from-email` | [accept_leave_from_email](../apps/hrms/api/routes.py#L267) | [email_answers.py](../apps/hrms/services/email_answers.py) | Same as approve, and only the person the email was sent to |
+| `POST /leave/approvals/{request_id}/reject` | [reject_leave_request](../apps/hrms/api/routes.py#L273) | [approvals.py](../apps/hrms/services/approvals.py) | Same as approve |
 
 - The list shows `pending` requests by default, together with waiting withdrawals. It accepts `status`, `limit` and `offset`.
-- `decision_note` is optional when approving and required when rejecting.
+- **Part of a request:** `approve` takes `from_day` and `to_day` inside the request, together or not at all. Those days are approved, the
+  others are refused, and `decision_note` is required. The request then has the new dates, and `asked_from_day`, `asked_to_day` and
+  `asked_days` keep what was asked for. `POST /leave/approvals/{request_id}/calculate-part` returns `working_days` and `unpaid_days`
+  for a part without saving. Half a day cannot be split.
+- `decision_note` is optional when approving everything and required when rejecting.
 - Nobody can approve or reject their own leave, including HR.
 - When an employee gets a new manager or department head, their pending requests move to that person, who is
   notified. The earlier manager can no longer open or decide them. Decided requests do not change.
-- Deciding a request that is no longer pending returns 409. Approving without enough balance returns 422.
+- Deciding a request that is no longer pending returns 409.
 
 The decision rules are `can_decide_request` and `can_cancel_request` in [leave_rules.py](../apps/hrms/services/leave_rules.py).
 
@@ -178,7 +222,7 @@ The decision rules are `can_decide_request` and `can_cancel_request` in [leave_r
 
 Emails that ask for a decision have two buttons, for requests, withdrawals, and both after they moved to HR or to a new manager.
 
-- **Accept** opens `/leave/approvals/{id}?answer=accept&key=…`. The page sends the `key` to `accept-from-email`, which approves, and the
+- **Accept** approves everything that was asked for. It opens `/leave/approvals/{id}?answer=accept&key=…`. The page sends the `key` to `accept-from-email`, which approves, and the
   applicant gets the usual email.
 - **Reject** opens the same page with the box for the reason, which is required.
 - The approver has to be signed in. Someone who is not signs in first and then continues.
@@ -197,25 +241,25 @@ Emails that ask for a decision have two buttons, for requests, withdrawals, and 
 
 | Method and path | Route | Service | Access |
 |---|---|---|---|
-| `GET /leave/ledger` | [list_leave_ledger](../apps/hrms/api/routes.py#L238) | [ledger.py](../apps/hrms/services/ledger.py) | Own ledger; `leave.view` or `leave.manage` for anyone |
-| `POST /leave/ledger/corrections` | [create_leave_correction](../apps/hrms/api/routes.py#L257) | [ledger.py](../apps/hrms/services/ledger.py) | `leave.manage` |
+| `GET /leave/ledger` | [list_leave_ledger](../apps/hrms/api/routes.py#L280) | [ledger.py](../apps/hrms/services/ledger.py) | Own ledger; `leave.view` or `leave.manage` for anyone |
+| `POST /leave/ledger/corrections` | [create_leave_correction](../apps/hrms/api/routes.py#L299) | [ledger.py](../apps/hrms/services/ledger.py) | `leave.manage` |
 
 - **List filters:** `employee_id`, `year`, `kind`, `limit`, `offset`. `kind` is `quarter_credit`,
   `leave_taken`, `year_end_expiry` or `correction`.
 - **Corrections** return 201. The body needs `employee_id`, a non-zero `days` and a `note`; `request_id`
-  is optional and must belong to the same employee. `days` is from -60 to 60. Nobody corrects their own
+  is optional and must belong to the same employee. `leave_type_id` changes the balance of an added type. `days` is from -60 to 60. Nobody corrects their own
   balance; someone else with `leave.manage` must do it. The employee is told. Entries cannot be edited or deleted, so fix a mistake with another correction.
 
 ## Calendar and holidays
 
 | Method and path | Route | Service | Access |
 |---|---|---|---|
-| `GET /leave/calendar` | [get_leave_calendar](../apps/hrms/api/routes.py#L269) | [calendar.py](../apps/hrms/services/calendar.py) | Own leave and what the [team rules](#who-sees-whose-leave) allow; `leave.requests` sees everyone |
-| `GET /leave/team-today` | [get_team_today](../apps/hrms/api/routes.py#L281) | [calendar.py](../apps/hrms/services/calendar.py) | Same rules as the calendar |
-| `GET /holidays` | [list_holidays](../apps/hrms/api/routes.py#L286) | [holidays.py](../apps/hrms/services/holidays.py) | Any signed-in user |
-| `POST /holidays` | [create_holiday](../apps/hrms/api/routes.py#L296) | [holidays.py](../apps/hrms/services/holidays.py) | `holidays.manage` |
-| `PATCH /holidays/{holiday_id}` | [update_holiday](../apps/hrms/api/routes.py#L302) | [holidays.py](../apps/hrms/services/holidays.py) | `holidays.manage` |
-| `DELETE /holidays/{holiday_id}` | [delete_holiday](../apps/hrms/api/routes.py#L309) | [holidays.py](../apps/hrms/services/holidays.py) | `holidays.manage` |
+| `GET /leave/calendar` | [get_leave_calendar](../apps/hrms/api/routes.py#L312) | [calendar.py](../apps/hrms/services/calendar.py) | Own leave and what the [team rules](#who-sees-whose-leave) allow; `leave.requests` sees everyone |
+| `GET /leave/team-today` | [get_team_today](../apps/hrms/api/routes.py#L324) | [calendar.py](../apps/hrms/services/calendar.py) | Same rules as the calendar |
+| `GET /holidays` | [list_holidays](../apps/hrms/api/routes.py#L329) | [holidays.py](../apps/hrms/services/holidays.py) | Any signed-in user |
+| `POST /holidays` | [create_holiday](../apps/hrms/api/routes.py#L339) | [holidays.py](../apps/hrms/services/holidays.py) | `holidays.manage` |
+| `PATCH /holidays/{holiday_id}` | [update_holiday](../apps/hrms/api/routes.py#L345) | [holidays.py](../apps/hrms/services/holidays.py) | `holidays.manage` |
+| `DELETE /holidays/{holiday_id}` | [delete_holiday](../apps/hrms/api/routes.py#L352) | [holidays.py](../apps/hrms/services/holidays.py) | `holidays.manage` |
 
 - The calendar requires `from_day` and `to_day`, at most 366 days apart; `team_id` is optional. It never
   returns reasons.
@@ -257,15 +301,15 @@ their own rules. Seeing leave never allows deciding it. The rules are applied in
 [0013_team_settings.sql](../apps/common/db/schema/0013_team_settings.sql) and
 [0014_birthday_credit.sql](../apps/common/db/schema/0014_birthday_credit.sql). `app_birthdays` is in
 [0017_private_leave.sql](../apps/common/db/schema/0017_private_leave.sql). The current `app_visible_leave` is in
-[0018_half_days_and_documents.sql](../apps/common/db/schema/0018_half_days_and_documents.sql), and `app_leave_access` in
+[0026_leave_types_and_unpaid.sql](../apps/common/db/schema/0026_leave_types_and_unpaid.sql), and `app_leave_access` in
 [0024_leave_request_access.sql](../apps/common/db/schema/0024_leave_request_access.sql).
 
 ## Notifications
 
 | Method and path | Route | Service | Access |
 |---|---|---|---|
-| `GET /notifications` | [list_notifications](../apps/hrms/api/routes.py#L315) | [notifications.py](../apps/hrms/services/notifications.py) | Own notifications |
-| `POST /notifications/{notification_id}/read` | [mark_notification_read](../apps/hrms/api/routes.py#L327) | [notifications.py](../apps/hrms/services/notifications.py) | Own notifications |
+| `GET /notifications` | [list_notifications](../apps/hrms/api/routes.py#L358) | [notifications.py](../apps/hrms/services/notifications.py) | Own notifications |
+| `POST /notifications/{notification_id}/read` | [mark_notification_read](../apps/hrms/api/routes.py#L370) | [notifications.py](../apps/hrms/services/notifications.py) | Own notifications |
 
 The list accepts `unread_only`, `limit` and `offset`.
 
@@ -278,12 +322,13 @@ Their paths, filters and response shapes differ from these. The frontend uses th
 | Method and path | Route | Service | Access |
 |---|---|---|---|
 | `POST /leave/jobs/credits` | [routes.py](../apps/hrms/api/routes.py) | [accrual.py](../apps/hrms/services/accrual.py) | `leave.manage` |
-| `POST /leave/jobs/year-end` | [trigger_year_end](../apps/hrms/api/routes.py#L345) | [accrual.py](../apps/hrms/services/accrual.py) | `leave.manage` |
-| `POST /leave/jobs/escalate` | [trigger_escalation](../apps/hrms/api/routes.py#L378) | [escalation.py](../apps/hrms/services/escalation.py) | `leave.approve` |
+| `POST /leave/jobs/year-end` | [trigger_year_end](../apps/hrms/api/routes.py#L388) | [accrual.py](../apps/hrms/services/accrual.py) | `leave.manage` |
+| `POST /leave/jobs/escalate` | [trigger_escalation](../apps/hrms/api/routes.py#L421) | [escalation.py](../apps/hrms/services/escalation.py) | `leave.approve` |
 
 - `credits` takes `{"period": "2027-Q1"}`, or `2027-04`, `2027-H1` or `2027` for the other schedules. The period must have started
-  within the last year.
-- `year-end` takes `{"year": 2026, "with_q1": true}`. `with_q1` also credits the next year's first quarter.
+  within the last year, and its credit day must have come.
+- `year-end` takes `{"year": 2026, "with_q1": true}`. `with_q1` also credits the next year's first period, unless the
+  credit day is later; then the daily job does it.
   The year must have ended.
 - `escalate` takes no body. It also moves pending requests left with an earlier manager.
 
@@ -300,7 +345,7 @@ These affect all eligible employees or pending requests. Scheduled runs use the 
 | 403 | Not allowed, no employee record, or a missing CSRF token |
 | 404 | The record does not exist |
 | 409 | Conflict: overlapping dates, a duplicate holiday, or a request already decided |
-| 422 | Wrong body format, a value outside its limits, not enough balance, or no approver available |
+| 422 | Wrong body format, a value outside its limits, unpaid days that were not accepted, or no approver available |
 
 Lists return a plain array with no total count. Where `limit` is accepted it defaults to 50, with a maximum of 200.
 
@@ -315,3 +360,5 @@ and documents, [test_withdrawals.py](../apps/hrms/tests/test_withdrawals.py) wit
 [test_leave_schedule.py](../apps/hrms/tests/test_leave_schedule.py) the schedules,
 [test_leave_request_access.py](../apps/hrms/tests/test_leave_request_access.py) the separate permissions, and
 [test_email_answers.py](../apps/hrms/tests/test_email_answers.py) the buttons in emails.
+[test_unpaid_and_part_approval.py](../apps/hrms/tests/test_unpaid_and_part_approval.py) covers unpaid days, partial approval and the
+approver of a super admin, and [test_added_leave_types.py](../apps/hrms/tests/test_added_leave_types.py) added types and the credit day.

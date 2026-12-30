@@ -13,10 +13,13 @@ from apps.common.authentication import AuthenticatedUser
 from apps.common.authorization import require_permission
 from apps.common.services.audit import audited_transaction, record_event
 from apps.hrms.queries import employees as employee_queries
+from apps.hrms.queries import leave_types as type_queries
 from apps.hrms.queries import ledger as ledger_queries
+from apps.hrms.queries import requests as request_queries
 from apps.hrms.services.leave_rules import (
     LEAVE_MANAGE_PERMISSION,
     calculate_year_end_expiry,
+    credit_day_of,
     credit_rule,
     overlapping_periods,
     period_bounds,
@@ -39,15 +42,28 @@ class AccrualBatchResult:
     skipped_entries: int
 
 
+def _policy(leave_type_id: UUID | None) -> dict:
+    """The days and schedule of ordinary leave, or of one leave type. Both have the same fields."""
+    policy = get_company() if leave_type_id is None else type_queries.get_type(leave_type_id)
+    if policy is None or not policy.get("is_active", True):
+        raise HttpError(404, "Leave type not found")
+    return policy
+
+
 @audited_transaction
 def run_leave_credit(
     actor: AuthenticatedUser,
     *,
     period: str,
+    leave_type_id: UUID | None = None,
+    early: bool = False,
     require_authz: bool = True,
     today: date | None = None,
 ) -> AccrualBatchResult:
-    """Credit each eligible employee their days for one period idempotently: 2027-04, 2027-Q2, 2027-H1 or 2027."""
+    """Credit each eligible employee their days for one period idempotently: 2027-04, 2027-Q2, 2027-H1 or 2027.
+
+    early gives the days of a new leave type before the day of the month on which they are usually given.
+    """
     if require_authz:
         require_permission(actor, LEAVE_MANAGE_PERMISSION)
 
@@ -60,15 +76,20 @@ def run_leave_credit(
         raise HttpError(400, "This period has not started yet")
     if period_start < today - MAX_CREDIT_DELAY:
         raise HttpError(400, "This period is too old to credit. Use a correction instead")
-    rule = credit_rule(get_company(), period_start)
+    policy = _policy(leave_type_id)
+    rule = credit_rule(policy, period_start)
     expected = period_for_date(rule.every, period_start)
     if period != expected:
         raise HttpError(400, f"This does not match how often leave is given. Use {expected}")
+    credit_day = credit_day_of(period, policy["leave_credit_day"])
+    if credit_day > today and not early:
+        raise HttpError(400, f"The days for this period are given on {credit_day.day} {credit_day:%B %Y}")
 
-    # The ledger forbids zero-day rows, so people whose team earns nothing are left out.
+    # The ledger forbids zero-day rows, so people whose team earns nothing are left out. A team's own number is for
+    # ordinary leave only.
     eligible = [
         {**emp, "days": days} for emp in employee_queries.list_eligible_employees_for_period(period_start, period_end)
-        if (days := rule.days if emp["team_leave_days"] is None else emp["team_leave_days"]) > 0
+        if (days := rule.days if leave_type_id is not None or emp["team_leave_days"] is None else emp["team_leave_days"]) > 0
     ]
     overlapping = overlapping_periods(period)
     created = 0
@@ -86,11 +107,13 @@ def run_leave_credit(
             overlapping=overlapping,
             note=f"Leave credit ({period})",
             created_by=actor.id,
+            leave_type_id=leave_type_id,
         )
         if inserted is None:
             skipped += 1
             continue
         created += 1
+        request_queries.recount_unpaid(emp["id"])
         record_event(
             actor_id=actor.id,
             action="leave_entry.credited",
@@ -101,6 +124,7 @@ def run_leave_credit(
                 "employee_id": str(emp["id"]),
                 "period": period,
                 "days": str(credit_days),
+                **({"leave_type_id": str(leave_type_id)} if leave_type_id is not None else {}),
             },
         )
 
@@ -112,10 +136,27 @@ def run_leave_credit(
     )
 
 
-def period_starting(day: date) -> str | None:
-    """The period that leave is credited for on this day, if one starts then."""
-    period = period_for_date(credit_rule(get_company(), day).every, day)
-    return period if period_bounds(period)[0] == day else None
+def _policies() -> list[tuple[UUID | None, dict]]:
+    return [(None, get_company()), *((row["id"], row) for row in type_queries.list_types())]
+
+
+def credit_due(actor: AuthenticatedUser, *, today: date | None = None) -> list[AccrualBatchResult]:
+    """Everything that is given today, for the daily job. Safe to repeat.
+
+    It also makes up for a day that was missed, or that the policy moved to an earlier one, until the end of that month.
+    Somebody who joined after the others got their days still waits for the next period.
+    """
+    today = today or today_ist()
+    results = []
+    for type_id, policy in _policies():
+        period = period_for_date(credit_rule(policy, today).every, today)
+        first, credit_day = period_bounds(period)[0], credit_day_of(period, policy["leave_credit_day"])
+        if credit_day > today or today.month != first.month or policy.get("starts_on", first) > first:
+            continue
+        if credit_day < today and ledger_queries.is_period_credited(period, leave_type_id=type_id):
+            continue
+        results.append(run_leave_credit(actor, period=period, leave_type_id=type_id, require_authz=False, today=today))
+    return results
 
 
 @audited_transaction
@@ -145,13 +186,16 @@ def run_year_end_expiry(
 
     created = 0
     skipped = 0
+    # Days left of a removed type end too.
+    kinds = [None, *type_queries.list_types(removed=True)]
 
-    for emp in eligible:
+    for emp, kind in ((emp, kind) for emp in eligible for kind in kinds):
         locked = employee_queries.get_employee_for_update(emp["id"])
         if locked is None:
             continue
-        carry_limit = emp["leave_carry_limit"]
-        closing_balance = ledger_queries.get_employee_balance(emp["id"], before_utc=cutoff_utc)
+        type_id = kind and kind["id"]
+        carry_limit = kind["leave_carry_limit"] if kind else emp["leave_carry_limit"]
+        closing_balance = ledger_queries.get_employee_balance(emp["id"], leave_type_id=type_id, before_utc=cutoff_utc)
         expiry_delta = calculate_year_end_expiry(closing_balance, carry_limit)
         if expiry_delta == Decimal("0.00"):
             skipped += 1
@@ -163,11 +207,13 @@ def run_year_end_expiry(
             period=period,
             note=f"Year-end expiry above carry limit ({carry_limit} days)",
             created_by=actor.id,
+            leave_type_id=type_id,
         )
         if inserted is None:
             skipped += 1
             continue
         created += 1
+        request_queries.recount_unpaid(emp["id"])
         record_event(
             actor_id=actor.id,
             action="leave_entry.year_end_expired",
@@ -179,6 +225,7 @@ def run_year_end_expiry(
                 "period": period,
                 "days": str(expiry_delta),
                 "carry_limit": carry_limit,
+                **({"leave_type_id": str(type_id)} if type_id is not None else {}),
             },
         )
 
@@ -197,10 +244,21 @@ def run_year_start_rollover(
     closing_year: int,
     require_authz: bool = True,
     today: date | None = None,
-) -> tuple[AccrualBatchResult, AccrualBatchResult]:
-    """Run closing-year expiry BEFORE the first credit of the next year."""
+) -> tuple[AccrualBatchResult, AccrualBatchResult | None]:
+    """Run closing-year expiry BEFORE the first credit of the next year.
+
+    The credit is None when ordinary leave is given on a later day of January. The daily job gives it then.
+    """
     if require_authz:
         require_permission(actor, LEAVE_MANAGE_PERMISSION)
     expiry_result = run_year_end_expiry(actor, year=closing_year, require_authz=False, today=today)
-    q1_result = run_leave_credit(actor, period=period_starting(date(closing_year + 1, 1, 1)), require_authz=False, today=today)
-    return expiry_result, q1_result
+    today = today or today_ist()
+    new_year = date(closing_year + 1, 1, 1)
+    credited = None
+    for type_id, policy in _policies():
+        period = period_for_date(credit_rule(policy, new_year).every, new_year)
+        if credit_day_of(period, policy["leave_credit_day"]) > today or policy.get("starts_on", new_year) > new_year:
+            continue
+        result = run_leave_credit(actor, period=period, leave_type_id=type_id, require_authz=False, today=today)
+        credited = result if type_id is None else credited
+    return expiry_result, credited

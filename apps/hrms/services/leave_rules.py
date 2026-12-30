@@ -21,6 +21,7 @@ LEAVE_MANAGE_PERMISSION = "leave.manage"
 LEAVE_VIEW_PERMISSION = "leave.view"
 LEAVE_REQUESTS_PERMISSION = "leave.requests"  # See everyone's requests. leave.approve decides them.
 LEAVE_APPROVE_PERMISSION = "leave.approve"
+LEAVE_TYPES_PERMISSION = "leave.types"
 HOLIDAYS_MANAGE_PERMISSION = "holidays.manage"
 
 TWO_DP = Decimal("0.01")
@@ -208,6 +209,21 @@ def period_bounds(period: str) -> tuple[date, date]:
             date(int(match[1]), last_month, monthrange(int(match[1]), last_month)[1]))
 
 
+def credit_day_of(period: str, credit_day: int) -> date:
+    """The day on which the days of this period are given: in its first month."""
+    return period_bounds(period)[0].replace(day=credit_day)
+
+
+def next_credit_day(policy: Mapping[str, object], today: date) -> date:
+    """The next day on which leave is given, today included."""
+    period = period_for_date(credit_rule(policy, today).every, today)
+    day = credit_day_of(period, policy["leave_credit_day"])
+    if day >= today:
+        return day
+    after = period_bounds(period)[1] + timedelta(days=1)  # A new schedule also starts on the first day of a period.
+    return after.replace(day=policy["leave_credit_day"])
+
+
 def overlapping_periods(period: str) -> list[str]:
     """Every period, of any length, that shares a day with this one. Nobody gets days for two of them."""
     start, end = period_bounds(period)
@@ -220,6 +236,11 @@ def next_schedule_start(old: str, new: str, today: date) -> date:
     months = max(CREDIT_MONTHS[old], CREDIT_MONTHS[new])
     month = (today.month - 1) // months * months + months + 1
     return date(today.year + 1, 1, 1) if month > 12 else date(today.year, month, 1)
+
+
+def unpaid_part(days: Decimal, left: Decimal) -> Decimal:
+    """The days that the balance does not cover. app_recount_unpaid in migration 0026 does the same for waiting requests."""
+    return quantize_days(days - min(days, max(left, Decimal(0))))
 
 
 def validate_year_period(period: str) -> int:
@@ -252,14 +273,17 @@ class LedgerSummary:
     total_taken: Decimal
     total_expired: Decimal
     total_corrections: Decimal
-    pending_days: Decimal
+    pending_days: Decimal  # Waiting requests, unpaid days included.
     remaining_after_pending: Decimal
+    unpaid_days: Decimal  # Of approved leave.
 
 
 def summarize_ledger(
     entries: Iterable[Mapping[str, object]],
     *,
     pending_days: Decimal = Decimal("0.00"),
+    pending_unpaid: Decimal = Decimal("0.00"),
+    unpaid_days: Decimal = Decimal("0.00"),
 ) -> LedgerSummary:
     """Summarize append-only ledger entries matching 0001_initial.sql sign conventions."""
     credited = Decimal("0.00")
@@ -294,7 +318,8 @@ def summarize_ledger(
         total_expired=quantize_days(expired),
         total_corrections=quantize_days(corrections),
         pending_days=pending,
-        remaining_after_pending=quantize_days(available - pending),
+        remaining_after_pending=quantize_days(available - pending + pending_unpaid),
+        unpaid_days=quantize_days(unpaid_days),
     )
 
 

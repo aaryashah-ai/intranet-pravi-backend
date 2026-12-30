@@ -12,7 +12,7 @@ from apps.common.services.audit import audited_transaction, record_event
 
 ASSIGNABLE_ROLES = frozenset({"employee", "hr", "admin", "super_admin"})
 # Access that is of no use, or misleading, without the other one.
-NEEDS = {"calls.log": "pay.view", "leave.approve": "leave.requests"}
+NEEDS = {"calls.log": "pay.view", "leave.approve": "leave.requests", "leave.types": "leave.manage"}
 
 
 def require_account_manager(actor: AuthenticatedUser, target_role: str | None = None) -> None:

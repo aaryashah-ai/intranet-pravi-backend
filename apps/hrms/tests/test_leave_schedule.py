@@ -33,7 +33,7 @@ def run_months(on, year, months):
     for month in months:
         on(date(year, month, 1))
         for _ in range(2):  # The job repeats every hour of that day.
-            call_command('credit_leave', month=f'{year}-{month:02}', verbosity=0)
+            call_command('credit_leave', verbosity=0)
 
 
 def credits(people):  # noqa: F811

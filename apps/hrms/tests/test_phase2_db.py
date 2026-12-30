@@ -196,6 +196,7 @@ def test_manager_away_triggers_immediate_hr_escalation_and_reject_requires_reaso
 
 @pytest.mark.django_db(transaction=True)
 def test_concurrent_approvals_cannot_overspend_balance():
+    """What the balance does not cover is unpaid, whichever is approved first."""
     hr = _make_user(email=f"hr-{uuid4()}@pravi.test", name="HR", role="hr", grant_leave_manage=True)
     mgr_user = _make_user(email=f"mgr-{uuid4()}@pravi.test", name="Mgr", role="employee")
     emp_user = _make_user(email=f"emp-{uuid4()}@pravi.test", name="Emp", role="employee")
@@ -235,5 +236,6 @@ def test_concurrent_approvals_cannot_overspend_balance():
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = sorted(pool.map(_approve, [r1["id"], r2["id"]]))
 
-    assert results == ["err:422", "ok"]
-    assert ledger_service.get_balance_summary(emp_user)["available_balance"] == Decimal("2.00")
+    assert results == ["ok", "ok"]
+    summary = ledger_service.get_balance_summary(emp_user)
+    assert (summary["available_balance"], summary["total_taken"], summary["unpaid_days"]) == (0, 5, 1)

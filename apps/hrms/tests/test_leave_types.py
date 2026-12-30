@@ -13,6 +13,7 @@ from apps.hrms.queries import settings as settings_queries
 from apps.hrms.services import approvals, calendar, holidays, ledger, requests, special_days
 from apps.hrms.services.leave_rules import date_in_year, first_day_back, today_ist
 from apps.people.services import employees as people_service
+from apps.people.services import team_settings
 from .test_phase3_db import _make_user
 from .test_protections import API, GRANT, admin, ask, browser, people, refused, send  # noqa: F401
 
@@ -170,19 +171,22 @@ def test_leave_type_filter(people, born, day):  # noqa: F811
     assert client.get(API + 'leave/dashboard').status_code == 200
 
 
-def test_company_leave_numbers_can_be_changed_at_the_leave_address(people, admin):  # noqa: F811
+def test_company_leave_numbers_can_be_changed_at_the_leave_address(people, admin, monkeypatch):  # noqa: F811
     execute('INSERT INTO google_identities (user_id,subject,hosted_domain) VALUES (%s,%s,%s)', (admin.id, str(admin.id), 'example.test'))
-    values = {'leave_days': 6.5, 'leave_every': 'quarter', 'leave_carry_limit': 10, 'escalate_after_days': 3}
+    values = {'leave_days': 6.5, 'leave_every': 'quarter', 'leave_credit_day': 5, 'leave_carry_limit': 10, 'escalate_after_days': 3}
+    monkeypatch.setattr(team_settings, 'today_ist', lambda: date(2028, 2, 10))
+    now = {'leave_now': None, 'leave_next_credit': '2028-04-05'}
 
     def save(user, **changes):
         return browser(user).patch(API + 'leave/settings', data=changes, content_type='application/json')
     assert save(people['manager'], **values).status_code == 403
-    assert save(people['hr'], **values).json() == {**values, 'leave_now': None}
-    assert save(admin, **{**values, 'leave_carry_limit': 12}).json() == {**values, 'leave_carry_limit': 12, 'leave_now': None}
+    assert save(people['hr'], **values).json() == {**values, **now}
+    assert save(admin, **{**values, 'leave_carry_limit': 12}).json() == {**values, 'leave_carry_limit': 12, **now}
     values['leave_carry_limit'] = 12
-    assert browser(people['employee']).get(API + 'leave/settings').json() == {**values, 'leave_now': None}
+    assert browser(people['employee']).get(API + 'leave/settings').json() == {**values, **now}
     assert save(admin, leave_days=99).status_code == 400
     assert save(admin, leave_days=6.3).status_code == save(admin, leave_every='week').status_code == 422
+    assert [save(admin, leave_credit_day=day).status_code for day in (0, 29, 1.5, 28)] == [422, 422, 422, 200]
 
 
 def test_approver_email_reaches_the_testers(people, settings):  # noqa: F811
@@ -200,9 +204,9 @@ def test_copied_people_get_no_buttons(people):  # noqa: F811
     request_id = ask(people, cc_employee_ids=[people['ids']['other']])
     approvals.approve_leave_request(people['manager'], request_id=request_id)
     emails = fetch_all("SELECT to_email,cc_emails::text AS cc FROM email_outbox WHERE channel='email'")
-    by_person = {row['to_email']: row['cc'] for row in emails}
-    assert set(by_person) == {people[name].email for name in ('manager', 'employee', 'other')} and len(emails) == 3
-    assert by_person[people['manager'].email] == '[]' and people['other'].email in by_person[people['employee'].email]
+    # One about the request and one about the answer. The applicant's has unpaid days in it, so nobody is copied on it.
+    assert sorted(row['to_email'].split('@')[0] for row in emails) == ['employee', 'manager', 'other', 'other']
+    assert {row['cc'] for row in emails} == {'[]'}
 
 
 def test_migration_stops_while_a_birthday_request_waits(people, born, day):  # noqa: F811

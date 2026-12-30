@@ -20,6 +20,7 @@ from apps.hrms.queries import requests as request_queries
 from apps.hrms.queries import withdrawals as withdrawal_queries
 from apps.hrms.services import notifications as notification_service
 from apps.hrms.services.approver import resolve_approver
+from apps.hrms.services.leave_types import requestable
 from apps.hrms.services.documents import attach_documents, inspect_documents, save_documents, viewer_of
 from apps.hrms.services.leave_rules import (
     ALLOWED_LEAVE_STATUSES,
@@ -32,6 +33,7 @@ from apps.hrms.services.leave_rules import (
     earliest_leave_start,
     quantize_days,
     today_ist,
+    unpaid_part,
 )
 
 MAX_REQUEST_SPAN_DAYS = 366
@@ -46,6 +48,12 @@ def days_off(employee_id: UUID | None, from_day: date, to_day: date) -> dict[dat
     return names
 
 
+def days_left(employee_id: UUID, leave_type_id: UUID | None) -> Decimal:
+    """What a new request can still use: the balance without what waiting requests will take."""
+    return quantize_days(ledger_queries.get_employee_balance(employee_id, leave_type_id=leave_type_id)
+                         - ledger_queries.get_employee_pending_days(employee_id, leave_type_id=leave_type_id))
+
+
 def submit_leave_request(actor: AuthenticatedUser, *, uploads: Sequence = (), **values) -> dict:
     """Send a request with its documents: all of it, or nothing. The files are checked before anything is locked."""
     return _submit(actor, documents=inspect_documents(uploads), **values)
@@ -58,11 +66,16 @@ def _submit(
     from_day: date,
     to_day: date,
     day_part: str = FULL_DAY,
+    leave_type_id: UUID | None = None,
+    accept_unpaid: Decimal = Decimal(0),
     reason: str,
     cc_employee_ids: Sequence[UUID] = (),
     documents: list[tuple[str, str, bytes]],
 ) -> dict:
-    """Validate and submit a leave request atomically with per-employee locking."""
+    """Validate and submit a leave request atomically with per-employee locking.
+
+    Days that the balance does not cover are unpaid. accept_unpaid is how many of those the applicant has agreed to.
+    """
     emp_summary = employee_queries.get_employee_by_user_id(actor.id)
     if emp_summary is None:
         raise HttpError(403, "Employee profile required")
@@ -95,14 +108,11 @@ def _submit(
     if request_queries.has_overlapping_request(employee["id"], from_day, to_day, day_part):
         raise HttpError(409, "Leave request overlaps an existing pending or approved request")
 
-    available = ledger_queries.get_employee_balance(employee["id"])
-    pending = ledger_queries.get_employee_pending_days(employee["id"])
-    usable = quantize_days(available - pending)
-    if breakdown.working_days > usable:
+    requestable(leave_type_id)
+    unpaid = unpaid_part(breakdown.working_days, days_left(employee["id"], leave_type_id))
+    if unpaid > accept_unpaid:
         raise HttpError(
-            422,
-            f"Insufficient leave balance: requested {breakdown.working_days} days, available {usable} days",
-        )
+            422, f"Insufficient leave balance: {unpaid.normalize():f} of these {breakdown.working_days.normalize():f} days would be unpaid")
 
     deduped_cc: list[UUID] = []
     seen_cc: set[UUID] = {employee["id"]}
@@ -123,6 +133,8 @@ def _submit(
         to_day=to_day,
         day_part=day_part,
         days=breakdown.working_days,
+        unpaid_days=unpaid,
+        leave_type_id=leave_type_id,
         reason=cleaned_reason,
         approver_id=approver_id,
         escalated_at=escalated_at,
@@ -144,6 +156,8 @@ def _submit(
             "to_day": to_day.isoformat(),
             "day_part": day_part,
             "days": str(breakdown.working_days),
+            "unpaid_days": str(unpaid),
+            **({"leave_type_id": str(leave_type_id)} if leave_type_id is not None else {}),
             "status": "pending",
             "escalated": escalated_at is not None,
             "cc_count": len(deduped_cc),
@@ -231,7 +245,9 @@ def get_request_detail(actor: AuthenticatedUser, *, request_id: UUID) -> dict:
     detail, = attach_details(actor, [detail])
     if not (is_owner or is_approver or is_admin or is_manager):
         # Copied colleagues need the dates and status. Reasons can hold health or family details.
-        return {**detail, "reason": None, "decision_note": None, "history": []}
+        # So can the type of leave.
+        return {**detail, "reason": None, "decision_note": None, "history": [],
+                "leave_type_id": None, "leave_type_name": None, "unpaid_days": None}
     detail["history"] = request_queries.list_request_audit_history(request_id)
     return detail
 
@@ -239,12 +255,13 @@ def get_request_detail(actor: AuthenticatedUser, *, request_id: UUID) -> dict:
 def take_back(actor: AuthenticatedUser, leave: dict, *, note: str | None = None) -> dict:
     """End locked leave and return its days once. The caller has checked who may do this."""
     request_id, old_status = leave["id"], leave["status"]
-    refund = old_status == "approved" and leave["leave_type"] == ANNUAL_LEAVE
-    if refund:
+    uses_balance = leave["leave_type"] == ANNUAL_LEAVE
+    if uses_balance:
         employee_queries.get_employee_for_update(leave["employee_id"])
     updated = request_queries.mark_request_cancelled(request_id)
+    days = quantize_days(leave["days"] - leave["unpaid_days"])  # Unpaid days never came from the balance.
+    refund = uses_balance and old_status == "approved" and days > 0
     if refund:
-        days = quantize_days(leave["days"])
         # The row lock and the final 'cancelled' status allow this once; a unique index backs that up.
         reversal = ledger_queries.insert_correction_entry(
             reversal_of=request_id,
@@ -253,6 +270,7 @@ def take_back(actor: AuthenticatedUser, leave: dict, *, note: str | None = None)
             note="Cancellation reversal",
             created_by=actor.id,
             request_id=request_id,
+            leave_type_id=leave["leave_type_id"],
         )
         record_event(
             actor_id=actor.id,
@@ -262,6 +280,8 @@ def take_back(actor: AuthenticatedUser, leave: dict, *, note: str | None = None)
             old_value={},
             new_value={"employee_id": str(leave["employee_id"]), "request_id": str(request_id), "days": str(days)},
         )
+    if uses_balance:
+        request_queries.recount_unpaid(leave["employee_id"])  # Other waiting requests can use what came free.
     record_event(
         actor_id=actor.id,
         action="leave_request.cancelled",

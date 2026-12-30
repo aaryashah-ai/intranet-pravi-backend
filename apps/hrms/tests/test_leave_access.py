@@ -82,12 +82,14 @@ def test_holidays_are_only_added_for_this_year_and_the_next(people):  # noqa: F8
 
 
 def test_the_migration_gives_existing_accounts_the_new_access(people):  # noqa: F811
-    migration = import_module('apps.common.db.migrations.0019_leave_access').Migration.operations[0]
+    migration, later = (import_module(f'apps.common.db.migrations.{name}').Migration.operations[0]
+                        for name in ('0019_leave_access', '0026_leave_types_and_unpaid'))
     accounts = {role: _make_user(email=f'old-{role}@example.test', name=role, role=role) for role in ('admin', 'hr', 'super_admin', 'employee')}
     # Someone who is no HR but was given leave.manage could already change holidays.
     execute("""INSERT INTO user_permissions (user_id,permission_id,granted_by)
         SELECT %s,id,%s FROM permissions WHERE key='leave.manage'""", (people['other'].id, people['hr'].id))
     with connection.cursor() as cursor:
+        cursor.execute(later.reverse_sql)  # It replaced a function that 0019 made.
         cursor.execute(migration.reverse_sql)
         cursor.execute(migration.sql)
 

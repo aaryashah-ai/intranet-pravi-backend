@@ -10,8 +10,8 @@ def list_visible_leave(*, from_day: date, to_day: date, team_id: UUID | None = N
     """Needs rls_context. Values the viewer may not see are already NULL."""
     return fetch_all(
         """
-        SELECT id, employee_id, employee_name, job_title, team_id, leave_type, from_day, to_day, day_part, days,
-            status, access
+        SELECT id, employee_id, employee_name, job_title, team_id, leave_type, leave_type_name, from_day, to_day, day_part,
+            days, unpaid_days, status, access
         FROM app_visible_leave(%s, %s)
         WHERE %s::uuid IS NULL OR team_id = %s
         ORDER BY from_day ASC NULLS FIRST, employee_name ASC, id ASC

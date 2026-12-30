@@ -36,7 +36,7 @@ example on HR accounts created before migration `0016`. A `PATCH` without `role`
 otherwise). A power that comes with the role cannot be removed on its own (400); change the role instead.
 Additional access stays when the role changes. If the new role already comes with it, it counts as role access
 from then on, and a later role change removes it. Reserved settings/skip/admin-creation privileges are not in
-the catalog. `calls.log` is HR-only and requires `pay.view`, and `leave.approve` requires `leave.requests`. Giving one without
+the catalog. `calls.log` is HR-only and requires `pay.view`, `leave.approve` requires `leave.requests`, and `leave.types` requires `leave.manage`. Giving one without
 the other, or taking away the needed one alone, returns 400. Batches handle the order themselves.
 
 Someone whose own role is `employee` cannot give the HR role, even with `people.manage`. Otherwise they could make an account
@@ -158,6 +158,7 @@ employee assignments. No hard-delete endpoint is exposed, preserving jobs and hi
 | `manager_leave_scope` | `reports`, `team`, `team_and_below` |
 | `leave_days` | Days given each time, whole or half. At most 10 for each month covered |
 | `leave_every` | `month`, `quarter`, `half_year`, `year`. Company only |
+| `leave_credit_day` | 1 to 28, the day of the first month of a period. Company only |
 | `leave_carry_limit` | 0 to 120 |
 | `escalate_after_days` | 1 to 30 working days |
 

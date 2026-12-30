@@ -6,16 +6,22 @@
 ---
 
 ## 0. Confirmed by PRD v2 (No Longer Ambiguous)
-- **Three leave types**, `leave`, `birthday` and wedding `anniversary`, decided on 30 December 2026. Nobody can add others.
+- **Leave types:** `leave`, `birthday` and wedding `anniversary`, and since 30 December 2026 the ones that someone with `leave.types`
+  adds. That is a super admin, or whoever they give it to. Each added type has its own days, schedule and balance.
   Birthday and anniversary days are given automatically on the date itself, once a year, with no effect on the balance. On a
   weekend or holiday there is no day off that year. See [LEAVE_API.md](LEAVE_API.md#birthday-leave).
 - **Visibility:** employees see only their own leave. Managers see their team and direct reports, and
   `leave.requests` sees everyone. On the dashboard everyone sees everyone's birthdays and anniversaries, never the year. Decided on 30 December 2026; it replaces teammates seeing approved dates. A super admin
   can open leave, but not birthdays, to teammates for the company or a team. See [LEAVE_API.md](LEAVE_API.md#who-sees-whose-leave).
-- **Entitlement & carry-forward (H3, A4):** 7 days each quarter to start with, up to 14 days carry over, excess expires. HR and super admins change the number and the schedule (monthly, quarterly, half-yearly or yearly) in the leave policy. A super admin can set other numbers for a team.
+- **Entitlement & carry-forward (H3, A4):** 7 days each quarter to start with, up to 14 days carry over, excess expires. HR and super admins change the number and the schedule (monthly, quarterly, half-yearly or yearly) in the leave policy, and the day it is added, from the 1st to the 28th. A super admin can set other numbers for a team.
+- **Unpaid leave:** days above the balance can be asked for and count as unpaid. The applicant agrees when sending. Decided on
+  30 December 2026; it replaces refusing such requests, in 1.1 below.
+- **Partial approval:** the approver can approve one run of days inside a request, and says why the others are refused.
+- **Leave of a super admin** without a manager: another super admin decides, and HR if there is none. It replaces the order in 3.2 below for
+  super admins. Nobody decides their own leave.
 - **Holidays & corrections (H6):** Holidays are changed with `holidays.manage` (admins, HR, super admins), for this year and the next. Balance corrections need `leave.manage`, and show who made them and why.
 - **Approval & escalation (H4):** Manager approves; escalates to HR (`leave.approve`) if manager is on leave or misses the `settings.escalate_after_days` (default 2 working days) deadline. Self-approval is always forbidden. *(Note: PRD v2 flags MJ confirmation for H4 HR approval.)*
-- **Notifications (H7, H8):** Apply notifies manager; decision notifies applicant; chosen CC people get both; HR is not auto-copied. Portal + Email + Slack DM; alerts never carry private notes or PII.
+- **Notifications (H7, H8):** Apply notifies manager; decision notifies applicant; chosen CC people get both; HR is not auto-copied. Portal + Email + Slack DM; alerts never carry private notes, the type of leave or PII.
 - **Authorization (A6):** Check `user_permissions`, never role names. Seeing requests (`leave.requests`), deciding them
   (`leave.approve`) and changing balances (`leave.manage`) are separate, decided on 30 December 2026. Where older text below
   says that `leave.manage` sees or decides requests, these replace it. See [LEAVE_API.md](LEAVE_API.md#permissions).

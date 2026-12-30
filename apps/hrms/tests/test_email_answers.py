@@ -57,7 +57,7 @@ def test_accept_in_the_email_approves_and_tells_the_applicant(people):  # noqa: 
     answer = accept(people['manager'], request_id, key_of(message))
     assert (answer.status_code, answer.json()['status']) == (200, 'approved')
     told = emails()
-    assert set(told) == {'employee'} and told['employee'].subject.startswith('Leave request approved')
+    assert set(told) == {'employee', 'other'} and told['employee'].subject.startswith('Leave request approved')
     assert accept(people['manager'], request_id, key_of(message)).status_code == 409  # Pressed twice.
 
 

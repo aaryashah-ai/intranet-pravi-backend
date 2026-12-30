@@ -34,9 +34,25 @@ def _date_span_label(ctx: dict) -> str:
     return f"{dates}, {half}" if half else dates
 
 
-def _details(ctx: dict) -> list[tuple[str, str]]:
-    """The facts shown in an email. Never the reason, which can hold health or family details."""
-    return [("Employee", ctx["applicant_name"]), ("Dates", _date_span_label(ctx)), ("Working days", _number(ctx["days"]))]
+def _details(ctx: dict, *, copied: bool = False) -> list[tuple[str, str]]:
+    """The facts shown in an email. Never the reason or the type of leave, which can say something about health or family.
+
+    Unpaid days are only for the applicant and whoever decides, so copied people do not get them.
+    """
+    rows = [("Employee", ctx["applicant_name"]), ("Dates", _date_span_label(ctx)), ("Working days", _number(ctx["days"]))]
+    if ctx["asked_from_day"] is not None:
+        rows.insert(1, ("Asked for", _date_span_label({**ctx, "from_day": ctx["asked_from_day"], "to_day": ctx["asked_to_day"]})))
+    if ctx["unpaid_days"] and not copied:
+        rows.append(("Of these unpaid", _number(ctx["unpaid_days"])))
+    return rows
+
+
+def _unpaid(ctx: dict) -> str:
+    """A sentence about unpaid days, only for the applicant and whoever decides."""
+    if not ctx["unpaid_days"]:
+        return ""
+    return f" {_number(ctx['unpaid_days'])} of the {_number(ctx['days'])} working days {'is' if ctx['unpaid_days'] == 1 else 'are'} unpaid." \
+        if ctx["unpaid_days"] < ctx["days"] else " All of it is unpaid."
 
 
 def _requested(ctx: dict) -> str:
@@ -47,7 +63,7 @@ def _requested(ctx: dict) -> str:
 
 def _notify_copied(ctx: dict, *, created_by: UUID, event: str, exclude: UUID, title: str, subject: str, body: str,
                    metadata: dict, email: bool = False) -> None:
-    """Portal and Slack. They are on the main email too, except when that one has buttons for the approver only."""
+    """Portal, Slack and an email of their own, because the main one has buttons or unpaid days in it."""
     link = f"/leave/requests/{ctx['id']}"
     for person in ctx["cc_recipients"]:
         if person["user_id"] == exclude:
@@ -58,7 +74,7 @@ def _notify_copied(ctx: dict, *, created_by: UUID, event: str, exclude: UUID, ti
             notification_queries.insert_outbox_if_absent(
                 dedupe_key=f"leave:{ctx['id']}:{event}:{channel}:{person['user_id']}",
                 created_by=created_by, channel=channel, to_email=person["email"], cc_emails=[],
-                subject=subject, body=body, data={**metadata, "details": _details(ctx), "link": link, "role": "cc"},
+                subject=subject, body=body, data={**metadata, "details": _details(ctx, copied=True), "link": link, "role": "cc"},
             )
 
 
@@ -133,7 +149,7 @@ def notify_leave_submitted(*, actor_user_id: UUID, request_id: UUID) -> None:
         title=f"{ctx['applicant_name']} requested {_requested(ctx)} ({span})",
         link=f"/leave/approvals/{request_id}",
         subject=f"Leave approval needed: {ctx['applicant_name']} ({span})",
-        body=f"{ctx['applicant_name']} requested {_requested(ctx)} for {span}.",
+        body=f"{ctx['applicant_name']} requested {_requested(ctx)} for {span}.{_unpaid(ctx)}",
         metadata=metadata,
         ctx=ctx,
         asks=True,
@@ -216,7 +232,7 @@ def notify_leave_reassigned(*, actor_user_id: UUID, request_id: UUID, withdrawal
         title=f"{ctx['applicant_name']}'s leave request ({span}) now needs your approval",
         link=f"/leave/approvals/{request_id}",
         subject=f"Leave approval needed: {ctx['applicant_name']} ({span})",
-        body=f"{ctx['applicant_name']}'s request for {_requested(ctx)} ({span}) now needs your approval.",
+        body=f"{ctx['applicant_name']}'s request for {_requested(ctx)} ({span}) now needs your approval.{_unpaid(ctx)}",
         metadata={"request_id": str(request_id), "event": "reassigned"},
         ctx=ctx,
         asks=True,
@@ -231,6 +247,9 @@ def notify_leave_decision(*, actor_user_id: UUID, request_id: UUID, decision: st
 
     span = _date_span_label(ctx)
     days = str(ctx["days"])
+    in_part = decision == "approved" and ctx["asked_from_day"] is not None
+    answer = "approved in part" if in_part else decision
+    rest = " The other days you asked for were not approved. The reason is in the intranet." if in_part else ""
     metadata = {
         "request_id": str(request_id),
         "event": decision,
@@ -245,11 +264,12 @@ def notify_leave_decision(*, actor_user_id: UUID, request_id: UUID, decision: st
         created_by=actor_user_id,
         recipient_user_id=ctx["applicant_user_id"],
         recipient_email=ctx["applicant_email"],
-        cc_emails=[row["email"] for row in ctx["cc_recipients"]],
-        title=f"Your leave request ({span}) was {decision}",
+        cc_emails=[],
+        title=f"Your leave request ({span}) was {answer}",
         link=f"/leave/requests/{request_id}",
-        subject=f"Leave request {decision}: {span}",
-        body=f"{ctx['applicant_name']}'s request for {_requested(ctx)} ({span}) was {decision}.",
+        subject=f"Leave request {answer}: {span}",
+        body=f"{ctx['applicant_name']}'s request for {_requested(ctx)} ({span}) was {answer}."
+             + rest + (_unpaid(ctx) if decision == "approved" else ""),
         metadata=metadata,
         ctx=ctx,
     )
@@ -260,6 +280,7 @@ def notify_leave_decision(*, actor_user_id: UUID, request_id: UUID, decision: st
         subject=f"CC: Leave request {decision}",
         body=f"{ctx['applicant_name']}'s leave request ({span}) was {decision}.",
         metadata=metadata,
+        email=True,
     )
     if decision == "cancelled" and ctx["approver_user_id"] not in (actor_user_id, ctx["applicant_user_id"]):
         # The approver was asked to decide, or had approved. Now there is nothing left for them to plan around.
@@ -318,11 +339,11 @@ def notify_withdrawal_decided(*, actor_user_id: UUID, request_id: UUID, withdraw
         created_by=actor_user_id,
         recipient_user_id=ctx["applicant_user_id"],
         recipient_email=ctx["applicant_email"],
-        cc_emails=[row["email"] for row in ctx["cc_recipients"]] if approved else [],
+        cc_emails=[],
         title=f"Your leave ({span}) was withdrawn" if approved else f"Your leave ({span}) stays: the withdrawal was rejected",
         link=f"/leave/requests/{request_id}",
         subject=f"Leave withdrawal {decision}: {span}",
-        body=(f"{ctx['applicant_name']}'s leave ({span}) was withdrawn, and the days went back to the leave balance."
+        body=(f"{ctx['applicant_name']}'s leave ({span}) was withdrawn, and {'the paid days' if ctx['unpaid_days'] else 'the days'} went back to the leave balance."
               if approved else f"{ctx['applicant_name']}'s request to withdraw leave ({span}) was rejected. The leave stays approved."),
         metadata=metadata,
         ctx=ctx,
@@ -334,6 +355,7 @@ def notify_withdrawal_decided(*, actor_user_id: UUID, request_id: UUID, withdraw
             subject="CC: Leave withdrawn",
             body=f"{ctx['applicant_name']}'s leave ({span}) was withdrawn.",
             metadata=metadata,
+            email=True,
         )
 
 
@@ -398,7 +420,7 @@ def notify_leave_escalated(*, actor_user_id: UUID | None, request_id: UUID, with
             title=f"Escalated {noun}: {ctx['applicant_name']} ({span})",
             link=f"/leave/approvals/{request_id}",
             subject=f"Escalated {noun} needs a decision: {ctx['applicant_name']} ({span})",
-            body=f"{ctx['applicant_name']}'s {noun} ({span}, {_requested(ctx)}) has been escalated to HR.",
+            body=f"{ctx['applicant_name']}'s {noun} ({span}, {_requested(ctx)}) has been escalated to HR.{_unpaid(ctx)}",
             metadata=metadata,
             ctx=ctx,
             asks=True,
