@@ -3,6 +3,7 @@
 Tables and inline styles, because mail programs ignore most other CSS. Gmail and Outlook do not load fonts, so there the
 closest font on the computer is used.
 """
+import re
 from pathlib import Path
 
 from django.core.mail import EmailMultiAlternatives
@@ -56,9 +57,16 @@ def _styled(html):
     """Mail programs need the style on each tag. to_html and linebreaks only give tags without attributes."""
     text = f"color:{INK};{SANS};font-size:15px;line-height:23px"
     for tag, style in (("p", f"margin:0 0 16px;{text}"), ("h3", f"margin:0 0 8px;{text};font-weight:600"),
-                       ("ul", "margin:0 0 16px;padding:0 0 0 24px"), ("ol", "margin:0 0 16px;padding:0 0 0 24px"),
                        ("li", f"margin:0 0 4px;{text}")):
         html = html.replace(f"<{tag}>", f'<{tag} style="{style}">')
+    depth = 0
+
+    def list_tag(match):
+        nonlocal depth
+        depth += -1 if match[1] else 1
+        # A list inside a point leaves no gap before the next point.
+        return match[0] if match[1] else f'<{match[2]} style="margin:0 0 {16 if depth == 1 else 0}px;padding:0 0 0 24px">'
+    html = re.sub(r"<(/?)(ul|ol)>", list_tag, html)
     return html.replace("<a ", '<a style="color:#1a4fbd" ')
 
 
