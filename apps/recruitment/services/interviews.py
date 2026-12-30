@@ -18,6 +18,8 @@ from apps.recruitment.services.workflow import audit, transition
 
 LOCAL = ZoneInfo('Asia/Kolkata')
 AGREEMENT = ('Strongly Agree', 'Agree', 'Disagree', 'Strongly Disagree', 'Skipped')
+# The third answer to a yes or no question. Yes and No themselves are saved as true and false.
+CLARIFIED = 'Clarified, yes'
 
 
 def super_admin(actor):
@@ -268,7 +270,7 @@ def feedback_finished(interview, actor_id):
 
 def validate_answer(question,value):
     valid = {'rating':type(value) is int and 1<=value<=5,
-             'yes_no':type(value) is bool,'agreement':value in AGREEMENT,
+             'yes_no':type(value) is bool or value==CLARIFIED,'agreement':value in AGREEMENT,
              'written':isinstance(value,str) and bool(value.strip())}
     if not valid[question['kind']]:
         raise HttpError(400,'Answer does not match the question type (ratings are 1 to 5)')
