@@ -124,11 +124,28 @@ Every push to `main` runs [the checks](../.github/workflows/backend-tests.yml). 
 
 1. builds the backend image and stores it in AWS, named after the commit;
 2. builds the frontend image the same way, unless AWS already has that frontend version;
-3. asks the server to run [server/deploy.sh](server/deploy.sh), which backs up the database, stops the old version,
-   runs migrations, sets the database permissions and starts the new one. The site is unavailable for about 30 seconds.
+3. asks the server to run [server/deploy.sh](server/deploy.sh), which backs up the database, runs migrations, sets the
+   database permissions, and starts the new version beside the old one. When the new one answers, the proxy sends everybody
+   there, and the old one finishes its last requests and stops. **The site stays online.**
 
-If the new backend or frontend does not start, the previous version of both is started again and the GitHub run fails.
-**Database changes are not undone.** If the old version cannot use the changed database, restore the backup.
+If the new backend or frontend does not start, the old one simply stays and the GitHub run fails. **Database changes are not
+undone.** If the old version cannot use the changed database, restore the backup.
+
+The checks include [tests/release.sh](tests/release.sh): real releases, also one that does not start, while visitors use the
+site. It fails when one of their requests fails.
+
+### Database changes without a pause
+
+For a moment the old version works with the changed database. [release.py](../apps/common/db/release.py) reads the waiting
+migrations. If they only add something (tables, columns that may be empty or have a default, indexes, rows), the site stays
+online. **With any other change the site pauses for about half a minute**, as every release did before, and the log says why.
+
+To avoid the pause:
+
+- **Remove or rename in two releases.** First add the new column and use it. Remove the old one in a later release, when no
+  running version reads it any more.
+- **Say that you checked it.** If the old version also works with the change, for example an `UPDATE` of a few settings, add
+  `keeps_old_version_working = True` to the migration class. With `False` the site always pauses.
 
 GitHub holds no AWS keys. It gets temporary access that can only store images and run that one deploy command.
 
@@ -163,10 +180,10 @@ sudo -i
 | Task | Command |
 |---|---|
 | See what is running | `docker ps` |
-| Backend logs | `docker logs --tail 100 -f pravi-backend-1` |
-| Frontend logs | `docker logs --tail 100 -f pravi-frontend-1` |
+| Backend logs | `docker logs --tail 100 -f $(docker ps -qf name=pravi-backend)` |
+| Frontend logs | `docker logs --tail 100 -f $(docker ps -qf name=pravi-frontend)` |
 | Scheduled job logs | `docker logs --tail 100 -f pravi-jobs-1` |
-| Create the first administrator | `docker exec pravi-backend-1 python manage.py bootstrap_super_admin --email you@praviresearch.com --name "Your Name"` |
+| Create the first administrator | `docker exec $(docker ps -qf name=pravi-backend) python manage.py bootstrap_super_admin --email you@praviresearch.com --name "Your Name"` |
 | Go back to an older version | `bash /opt/pravi/current/deployment/server/deploy.sh <image>:<commit>`, for the previous version only |
 | Back up now | `bash /opt/pravi/current/deployment/server/backup.sh manual` |
 

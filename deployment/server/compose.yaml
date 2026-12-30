@@ -1,4 +1,5 @@
 # Staging server only. deploy.sh starts this; for a local setup use deployment/compose.yaml.
+# During a release there are two containers of the backend and of the frontend for a moment. The proxy uses one of each.
 name: pravi
 
 x-app-env: &app-env
@@ -111,17 +112,13 @@ services:
     environment:
       DOMAIN: ${DOMAIN}
     volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # deploy.sh writes the Caddyfile here. The path stays the same, so a release does not replace the proxy.
+      - /opt/pravi/proxy:/etc/caddy:ro
       - caddy-data:/data
     networks:
       default:
         aliases:
           - ${DOMAIN}
-    depends_on:
-      backend:
-        condition: service_healthy
-      frontend:
-        condition: service_healthy
 
 volumes:
   db-data:

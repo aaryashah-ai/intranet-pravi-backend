@@ -14,13 +14,14 @@ BEGIN
     END LOOP;
 
     -- An owner can switch off its own protections, so the runtime roles must never own anything.
+    -- Only what is owned by someone else: changing an owner locks the table for everybody who uses the site.
     FOR item IN SELECT c.oid::regclass AS name FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-        WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
+        WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND c.relowner <> 'pravi_migrator'::regrole
     LOOP
         EXECUTE format('ALTER TABLE %s OWNER TO pravi_migrator', item.name);
     END LOOP;
     FOR item IN SELECT p.oid::regprocedure AS name FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-        WHERE n.nspname = 'public'
+        WHERE n.nspname = 'public' AND p.proowner <> 'pravi_migrator'::regrole
             AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e')
     LOOP
         EXECUTE format('ALTER FUNCTION %s OWNER TO pravi_migrator', item.name);
