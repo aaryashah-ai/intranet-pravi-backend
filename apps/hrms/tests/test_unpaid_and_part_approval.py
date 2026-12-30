@@ -29,6 +29,15 @@ def want(people, start, days, accept=0, person='employee', **values):  # noqa: F
         accept_unpaid=Decimal(accept), **values)['id']
 
 
+def one_after_another(*asked):
+    """Sends requests at different times. A test is one transaction, so without this they all have the same time."""
+    sent = []
+    for ask_for in asked:
+        execute("UPDATE leave_requests SET requested_at = requested_at - interval '1 minute'")
+        sent.append(ask_for())
+    return sent
+
+
 def unpaid(request_id):
     return fetch_one('SELECT unpaid_days FROM leave_requests WHERE id=%s', (request_id,))['unpaid_days']
 
@@ -81,8 +90,9 @@ def test_leave_without_any_balance_is_all_unpaid(people, monday):  # noqa: F811
 
 
 def test_unpaid_days_follow_every_change_of_the_balance(people, monday):  # noqa: F811
-    first, second = want(people, monday, 4), want(people, monday + timedelta(days=7), 5)
-    third = want(people, monday + timedelta(days=14), 3, accept=2)
+    first, second, third = one_after_another(
+        lambda: want(people, monday, 4), lambda: want(people, monday + timedelta(days=7), 5),
+        lambda: want(people, monday + timedelta(days=14), 3, accept=2))
     assert [unpaid(r) for r in (first, second, third)] == [0, 0, 2]
     correct(people, -3)  # 7 left for 12.
     assert [unpaid(r) for r in (first, second, third)] == [0, 2, 3]
@@ -139,7 +149,8 @@ def test_part_of_a_request_can_be_approved(people, monday):  # noqa: F811
 
 def test_a_part_uses_the_paid_days_first(people, monday):  # noqa: F811
     correct(people, -8)
-    request_id, later = want(people, monday, 5, accept=3), want(people, monday + timedelta(days=7), 1, accept=1)
+    request_id, later = one_after_another(
+        lambda: want(people, monday, 5, accept=3), lambda: want(people, monday + timedelta(days=7), 1, accept=1))
     part = {'from_day': monday + timedelta(days=4), 'to_day': monday + timedelta(days=4)}
     assert approvals.preview_part(people['manager'], request_id=request_id, **part) == {'working_days': 1, 'unpaid_days': 0}
     approvals.approve_leave_request(people['manager'], request_id=request_id, decision_note='x', **part)
