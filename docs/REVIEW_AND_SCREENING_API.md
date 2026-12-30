@@ -26,11 +26,12 @@ The OpenAPI schema describes exact fields and response types.
 | `GET /applications/{id}/calls/` | `pay.view` plus existing application read scope; paginated call history |
 | `GET /screening-callbacks/` | `pay.view`; scoped latest callbacks, through the end of today in Asia/Kolkata by default |
 | `POST /imports/` | `candidates.manage`; CSV/XLSX preview or import with row-level reports |
-| `GET /email-templates/` | `candidates.manage` sees active rejection and offer templates; `templates.edit` also sees retired ones |
-| `POST /email-templates/` | `templates.edit`; create rejection or offer wording |
+| `GET /email-templates/` | `candidates.manage` sees active rejection, on-hold and offer templates; `templates.edit` also sees retired ones |
+| `POST /email-templates/` | `templates.edit`; create rejection, on-hold or offer wording |
 | `PATCH /email-templates/{id}/` | `templates.edit`; edit or retire wording, no hard delete |
 | `POST /applications/{id}/rejection-email/` | `candidates.manage`; explicitly queue rejection email for a rejected application |
-| `GET /applications/{id}/emails/` | `candidates.manage`; paginated rejection and offer messages with exact queued text and delivery status. Once `redacted_at` is set, retention has removed the recipient, subject and body: show "content removed" |
+| `POST /applications/{id}/on-hold-email/` | `candidates.manage`; explicitly queue on-hold email for an application on hold |
+| `GET /applications/{id}/emails/` | `candidates.manage`; paginated rejection, on-hold and offer messages (`kind`) with exact queued text and delivery status. Once `redacted_at` is set, retention has removed the recipient, subject and body: show "content removed" |
 
 Shared portal notification routes are `GET /api/v1/notifications/?unread=true` and
 `POST /api/v1/notifications/{id}/read/`. Only the signed-in recipient can list or mark
@@ -113,18 +114,21 @@ three years from import. A database/audit failure rolls back all successful rows
 request. The original spreadsheet is not stored. Row reports can contain the supplied
 email for HR to resolve duplicates, but audit/idempotency records retain no spreadsheet PII.
 
-## Rejection templates and explicit email queueing
+## Candidate email templates and explicit email queueing
 
-Template keys are `candidate_rejection` or `offer`, optionally with `_<suffix>`. Body is plain
+Template keys are `candidate_rejection`, `candidate_on_hold` or `offer`, optionally with `_<suffix>`. Body is plain
 text; the only placeholders are `{{candidate_name}}` and `{{job_title}}`, with optional
 whitespace. Unknown placeholders and template expressions are rejected. Subjects cannot
-contain CR/LF, including after placeholder substitution. No template copy is seeded:
-HR/product must supply approved wording through an authorized editor.
+contain CR/LF, including after placeholder substitution. One rejection and one
+on-hold template come with the system (migration `0031`), in the wording HR approved. `updated_by` is null until someone
+edits them. Offer wording has to be written first.
 
 Request rejection email with `{request_id, template_id}`. Nothing sends or queues a
 rejection merely because a review, call or move rejects an application.
 The explicit operation snapshots recipient, final subject/body, template ID and actual
 requesting user into the outbox. Later template edits never rewrite the snapshot.
+The on-hold email works the same way through `on-hold-email/`: only while the application is on hold, with an on-hold
+template, and once each time somebody is put on hold.
 
 One outbox message is allowed per rejection stage event, even when two people click with
 different request IDs. Another rejection episode after reconsideration permits another

@@ -54,8 +54,8 @@ def test_template_permissions_retirement_and_validation(template, admin, staff, 
     assert patch(admin[1], f"email-templates/{template['id']}/", {'name':None}).status_code == 400
     assert patch(admin[1], f'email-templates/{uuid4()}/', {'name':'Missing'}).status_code == 404
     assert patch(admin[1], f"email-templates/{template['id']}/", {'is_active':False}).status_code == 200
-    assert hr.get(BASE + 'email-templates/').json() == []
-    assert len(admin[1].get(BASE + 'email-templates/').json()) == 1
+    assert template['id'] not in [row['id'] for row in hr.get(BASE + 'email-templates/').json()]
+    assert template['id'] in [row['id'] for row in admin[1].get(BASE + 'email-templates/').json()]
     _, application = submit()
     move(admin[1], application, 'applied', 'rejected')
     assert post(hr, f"applications/{application['id']}/rejection-email/", {'template_id':template['id']}).status_code == 400
@@ -73,3 +73,51 @@ def test_new_rejection_episode_allows_one_new_message(template, submit, admin):
             execute("UPDATE stage_events SET changed_at=now()+interval '1 day' WHERE application_id=%s AND to_stage='rejected'",(application['id'],))
             assert move(admin[1], application, 'rejected', 'back').status_code == 200
     assert fetch_one('SELECT COUNT(*) AS n FROM email_outbox')['n'] == 2
+
+
+def shipped(client, key):
+    return next(row for row in client.get(BASE + 'email-templates/').json() if row['key'] == key)
+
+
+def test_shipped_templates_carry_the_approved_wording(staff):
+    _, hr = staff(role='hr')
+    rejection, on_hold = shipped(hr, 'candidate_rejection_next_round'), shipped(hr, 'candidate_on_hold_default')
+    for row in (rejection, on_hold):
+        assert row['updated_by'] is None
+        assert row['body'].startswith('Dear Candidate,\n\nThank you for your interest in Pravi Research')
+        assert row['body'].endswith('Regards,\nHR Team\nPravi Research')
+    assert 'has not been shortlisted for the next round' in rejection['body']
+    assert 'has currently been kept on hold' in on_hold['body']
+
+
+def put_at(application, step):
+    """Straight to a step, with its history: the way there is tested elsewhere."""
+    execute('UPDATE applications SET step=%s,round=1,step_since=now() WHERE id=%s', (step, application['id']))
+    execute('INSERT INTO stage_events (application_id,to_stage) VALUES (%s,%s)', (application['id'], step))
+
+
+def test_on_hold_email_needs_the_step_and_an_on_hold_template(submit, admin, staff):
+    _, application = submit()
+    _, hr = staff(role='hr')
+    _, none = staff(role='employee', permissions=set())
+    path = f"applications/{application['id']}/on-hold-email/"
+    on_hold = {'template_id': shipped(hr, 'candidate_on_hold_default')['id']}
+    rejection = {'template_id': shipped(hr, 'candidate_rejection_next_round')['id']}
+    assert post(hr, path, on_hold).status_code == 409
+    put_at(application, 'on_hold')
+    assert post(none, path, on_hold).status_code in (403, 404)
+    assert post(hr, path, rejection).status_code == 400
+    assert fetch_one('SELECT COUNT(*) AS n FROM email_outbox')['n'] == 0  # Nothing is sent on its own.
+    sent = post(hr, path, on_hold)
+    assert (sent.status_code, sent.json()['kind'], sent.json()['status']) == (202, 'on_hold', 'queued')
+    assert sent.json()['subject'].startswith('Update on your application for ') and '{{' not in sent.json()['subject'] + sent.json()['body']
+    assert post(hr, path, on_hold).json()['id'] == sent.json()['id']  # Once each time somebody is put on hold.
+    put_at(application, 'on_hold')
+    assert post(hr, path, on_hold).json()['id'] != sent.json()['id']
+
+    assert move(admin[1], application, 'on_hold', 'rejected', reason='Synthetic').status_code == 200
+    rejected_path = f"applications/{application['id']}/rejection-email/"
+    assert post(hr, rejected_path, on_hold).status_code == 400
+    assert post(hr, rejected_path, rejection).json()['kind'] == 'rejection'
+    items = hr.get(BASE + f"applications/{application['id']}/emails/").json()['items']
+    assert sorted(item['kind'] for item in items) == ['on_hold', 'on_hold', 'rejection']

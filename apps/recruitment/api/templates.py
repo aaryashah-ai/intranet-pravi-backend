@@ -30,6 +30,11 @@ def request_rejection_email(request, application_id: UUID, payload: RejectionReq
     return Status(202, templates.queue_rejection(request.auth, application_id, payload))
 
 
+@router.post('/applications/{application_id}/on-hold-email/', response={202: EmailOut})
+def request_on_hold_email(request, application_id: UUID, payload: RejectionRequest):
+    return Status(202, templates.queue_on_hold(request.auth, application_id, payload))
+
+
 @router.get('/applications/{application_id}/emails/', response=Page[EmailOut])
 def email_history(request, application_id: UUID, limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
     require_permission(request.auth, 'candidates.manage')
