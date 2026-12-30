@@ -38,8 +38,8 @@ def test_manual_rejection_queue_snapshots_and_deduplication(template, submit, ad
     assert 'Synthetic Applicant' not in json.dumps(fetch_all('SELECT new_value FROM audit_events'))
 
 
-@pytest.mark.parametrize('values', [{'body':'{{current_pay}}'}, {'subject':'{{feedback}}'},
-    {'body':'{{resume_text}}'}, {'body':'{% include "file" %}'}, {'body':'{{candidate_name'}, {'subject':'Bad\nHeader'}])
+@pytest.mark.parametrize('values', [{'body':'{{Current Pay}}'}, {'subject':'{{9lives}}'},
+    {'body':'{{ }}'}, {'body':'{% include "file" %}'}, {'body':'{{candidate_name'}, {'subject':'Bad\nHeader'}])
 def test_template_placeholder_and_header_validation(template, admin, values):
     assert patch(admin[1], f"email-templates/{template['id']}/", values).status_code == 400
 
@@ -121,3 +121,36 @@ def test_on_hold_email_needs_the_step_and_an_on_hold_template(submit, admin, sta
     assert post(hr, rejected_path, rejection).json()['kind'] == 'rejection'
     items = hr.get(BASE + f"applications/{application['id']}/emails/").json()['items']
     assert sorted(item['kind'] for item in items) == ['on_hold', 'on_hold', 'rejection']
+
+
+def test_variables_are_filled_in_or_asked_for(template, submit, admin, staff):
+    _, application = submit()
+    hr, client = staff(role='hr')
+    text = 'Dear {{first_name}} ({{candidate_name}}), {{job_title}} in {{ department }}, {{job_location}}. Come on **{{joining_date}}**. {{sender_name}}'
+    assert patch(admin[1], f"email-templates/{template['id']}/", {'subject': '{{joining_date}}', 'body': text}).status_code == 200
+    assert move(admin[1], application, 'applied', 'rejected').status_code == 200
+    path = f"applications/{application['id']}/rejection-email/"
+
+    def ask(**values):
+        return post(client, path, {'template_id': template['id'], 'values': values})
+    missing = ask()
+    assert missing.status_code == 400 and missing.json()['detail'] == 'Fill in: joining date'
+    # A secret is never looked up because someone wrote its name, and automatic ones cannot be changed.
+    assert ask(joining_date='4 January', candidate_name='Someone else').status_code == 400
+    assert ask(joining_date='').status_code == 422 and ask(joining_date='a\nBcc: x').status_code == 422
+    assert fetch_one('SELECT COUNT(*) AS n FROM email_outbox')['n'] == 0
+    sent = ask(joining_date='4 *January*').json()
+    row = fetch_one("""SELECT c.full_name,j.title,j.location,d.name FROM applications a JOIN candidates c ON c.id=a.candidate_id
+        JOIN jobs j ON j.id=a.job_id JOIN departments d ON d.id=j.department_id WHERE a.id=%s""", (application['id'],))
+    sender = fetch_one('SELECT name FROM users WHERE id=%s', (hr.id,))['name']
+    assert sent['subject'] == '4 *January*'
+    assert sent['body'] == (f"Dear {row['full_name'].split()[0]} ({row['full_name']}), {row['title']} in {row['name']}, {row['location']}. "
+                            f"Come on **4 \\*January\\***. {sender}")
+
+
+def test_a_name_that_looks_private_only_asks_for_a_value(template, submit, admin):
+    _, application = submit()
+    assert patch(admin[1], f"email-templates/{template['id']}/", {'body': '{{current_pay}} {{resume_text}}'}).status_code == 200
+    assert move(admin[1], application, 'applied', 'rejected').status_code == 200
+    answer = post(admin[1], f"applications/{application['id']}/rejection-email/", {'template_id': template['id']})
+    assert answer.status_code == 400 and answer.json()['detail'] == 'Fill in: current pay, resume text'

@@ -9,8 +9,9 @@ from apps.people.services.common import found, nonnull, write_transaction
 from apps.recruitment.queries import applications, templates as queries, workflow
 from apps.recruitment.services.commands import once
 
-TOKEN = re.compile(r'{{\s*([a-z_]+)\s*}}')
-ALLOWED = {'candidate_name', 'job_title'}
+TOKEN = re.compile(r'{{\s*([a-z][a-z0-9_]{0,39})\s*}}')
+# Filled in for each candidate. HR types the value of every other name when they send the email.
+KNOWN = ('candidate_name', 'first_name', 'job_title', 'department', 'job_location', 'sender_name')
 # Emails about a step: the step, the kind of template, and the answer at any other step.
 KINDS = {
     'rejection': ('rejected', 'candidate_rejection', 'Only rejected applications can receive a rejection email'),
@@ -22,10 +23,23 @@ def validate_text(subject, body):
     if '\n' in subject or '\r' in subject:
         raise HttpError(400, 'Email subjects cannot contain newlines')
     for text in (subject, body):
-        fields = set(TOKEN.findall(text))
         remainder = TOKEN.sub('', text)
-        if fields - ALLOWED or '{' in remainder or '}' in remainder:
-            raise HttpError(400, 'Only candidate_name and job_title placeholders are allowed')
+        if '{' in remainder or '}' in remainder:
+            raise HttpError(400, 'Write a variable like {{joining_date}}, with small letters, numbers and _ only')
+
+
+def values_for(actor, application, subject, body, given):
+    """The value of each variable in one email. Nothing leaves with a variable still open."""
+    if known := sorted(set(given) & set(KNOWN)):
+        raise HttpError(400, f"These are filled in automatically: {', '.join(known)}")
+    values = {
+        'candidate_name': application['full_name'], 'first_name': (application['full_name'].split() or [''])[0],
+        'job_title': application['job_title'], 'department': application['department_name'],
+        'job_location': application['job_location'], 'sender_name': actor.name, **given}
+    used = dict.fromkeys(TOKEN.findall(subject) + TOKEN.findall(body))
+    if missing := [name for name in used if not values.get(name)]:
+        raise HttpError(400, f"Fill in: {', '.join(name.replace('_', ' ') for name in missing)}")
+    return {name: values[name] for name in used}
 
 
 def catalog(actor):
@@ -71,10 +85,10 @@ def active_template(template_id, kind):
     return template
 
 
-def send(actor, application, key, subject, body, template_id=None):
-    """Fill in the placeholders and queue one email to a candidate. The body has formatting, the subject does not."""
+def send(actor, application, key, subject, body, template_id=None, given=None):
+    """Fill in the variables and queue one email to a candidate. The body has formatting, the subject does not."""
     validate_text(subject, body)
-    values = {'candidate_name': application['full_name'], 'job_title': application['job_title']}
+    values = values_for(actor, application, subject, body, given or {})
     subject = TOKEN.sub(lambda match: values[match.group(1)], subject)
     body = TOKEN.sub(lambda match: as_plain(values[match.group(1)]), body)
     if '\n' in subject or '\r' in subject:
@@ -110,7 +124,7 @@ def _queue(kind, actor, application_id, payload):
         if application['email'] is None:
             raise HttpError(409, 'This candidate has been anonymized')
         template = active_template(payload.template_id, template_kind)
-        result = send(actor, application, key, template['subject'], template['body'], template['id'])
+        result = send(actor, application, key, template['subject'], template['body'], template['id'], payload.values)
         record_event(actor_id=actor.id, action=f'{kind}_email.queued', entity='applications', entity_id=application_id,
                      old_value={}, new_value={'outbox_id': str(result['id']), 'template_id': str(template['id'])})
         return {'message_id': str(result['id'])}

@@ -10,6 +10,11 @@ from apps.recruitment.steps import Step
 
 Note = Annotated[str, StringConstraints(strip_whitespace=True, max_length=4000)]
 Subject = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+# What HR typed for the variables that are not filled in automatically, on one line each.
+Variables = Annotated[dict[
+    Annotated[str, StringConstraints(pattern=r'^[a-z][a-z0-9_]{0,39}$')],
+    Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300, pattern=r'^[^\r\n\x00]+$')],
+], Field(max_length=30)]
 Body = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=10000)]
 ReviewStatus = Literal['pending', 'done', 'withdrawn']
 
@@ -115,6 +120,7 @@ class OfferEmail(Input):
     template_id: UUID | None = None
     subject: Subject
     body: Body
+    values: Variables = {}
 
 
 class OfferAnswer(Input):
@@ -227,6 +233,7 @@ class TemplateOut(Schema):
 class RejectionRequest(Input):
     request_id: UUID
     template_id: UUID
+    values: Variables = {}
 
 
 class EmailOut(Schema):

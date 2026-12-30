@@ -117,8 +117,10 @@ email for HR to resolve duplicates, but audit/idempotency records retain no spre
 ## Candidate email templates and explicit email queueing
 
 Template keys are `candidate_rejection`, `candidate_on_hold` or `offer`, optionally with `_<suffix>`. Body is plain
-text; the only placeholders are `{{candidate_name}}` and `{{job_title}}`, with optional
-whitespace. Unknown placeholders and template expressions are rejected. Subjects cannot
+text with markdown for bold, italic, `<u>` and lists. Variables are written `{{joining_date}}`: small letters, numbers and `_`.
+`candidate_name`, `first_name`, `job_title`, `department`, `job_location` and `sender_name` are filled in for each candidate. Any other name
+is one that HR fills in while sending: pass `values`, for example `{"joining_date": "4 January 2027"}`, or it returns 400 with the names that
+are missing. No other data of the candidate is ever looked up. Other braces are rejected. Subjects cannot
 contain CR/LF, including after placeholder substitution. One rejection and one
 on-hold template come with the system (migration `0031`), in the wording HR approved. `updated_by` is null until someone
 edits them. Offer wording has to be written first.

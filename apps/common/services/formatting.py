@@ -58,7 +58,8 @@ def as_plain(value):
 
 
 def to_html(text):
-    return MARKDOWN.renderer.render(_tokens(text), MARKDOWN.options, {}).strip()
+    # Without the new line after a break, which pages that keep new lines would show as a second one.
+    return MARKDOWN.renderer.render(_tokens(text), MARKDOWN.options, {}).strip().replace('<br />\n', '<br />')
 
 
 def to_text(text):
