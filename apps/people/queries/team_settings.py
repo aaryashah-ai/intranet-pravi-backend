@@ -6,7 +6,8 @@ FIELDS = ("member_leave_view", "manager_leave_scope", "leave_days", "leave_carry
           "escalate_after_days")
 COLUMNS = ", ".join(FIELDS)
 # How often days are given is the same for every team. leave_next_* is a new schedule that has not started yet.
-COMPANY_FIELDS = (*FIELDS, "leave_every", "leave_credit_day", "leave_next_days", "leave_next_every", "leave_next_from")
+COMPANY_FIELDS = (*FIELDS, "leave_every", "leave_credit_day", "leave_next_days", "leave_next_every", "leave_next_from",
+                  "leave_is_active")
 
 
 def get_company():

@@ -56,15 +56,18 @@ class TypeBalanceOut(Schema):
 
 
 class LeaveTypeOut(Schema):
-    """A leave type that was added. The numbers mean the same as in the leave policy."""
+    """A leave type next to ordinary leave. The numbers mean the same as in the leave policy."""
 
     id: UUID
     name: str
+    special: SpecialLeaveType | None  # Set for birthday and wedding anniversary.
+    on_date: bool  # One day off on the date itself. The numbers below are for when that is switched off.
+    other_way_until: date | None  # on_date was changed, and what was chosen before counts until this day.
     leave_days: float
     leave_every: LeaveEvery
     leave_now: LeaveNowOut | None
     leave_credit_day: int
-    leave_next_credit: date
+    leave_next_credit: date | None  # Null with on_date, because everyone has their own date.
     leave_carry_limit: int
 
 
@@ -75,6 +78,7 @@ class LeaveTypePatch(Schema):
     leave_every: LeaveEvery | None = None
     leave_credit_day: CreditDay | None = None
     leave_carry_limit: Annotated[int, Field(strict=True, ge=0, le=120)] | None = None
+    on_date: Annotated[bool, Field(strict=True)] | None = None  # Only for birthday and wedding anniversary.
 
 
 class LeaveTypeIn(Schema):
@@ -95,6 +99,7 @@ class ApproverOut(Schema):
 
 class LeaveBalanceOut(Schema):
     employee_id: UUID
+    leave_is_active: bool  # False when ordinary leave was removed, and only types counts.
     available_balance: Decimal
     annual_entitlement: Decimal
     credit_days: Decimal  # Given each month, quarter, half year or year, as credit_every says.
@@ -108,7 +113,8 @@ class LeaveBalanceOut(Schema):
     remaining_after_pending: Decimal
     unpaid_days: Decimal  # Of approved leave.
     types: list[TypeBalanceOut]  # The numbers above are ordinary leave.
-    birthday_leave: SpecialLeaveOut | None  # Null when only the balance may be seen.
+    # Null when only the balance may be seen, or when it is not given on the date itself this year.
+    birthday_leave: SpecialLeaveOut | None
     anniversary_leave: SpecialLeaveOut | None
 
 
@@ -118,6 +124,7 @@ class LeaveBalanceRowOut(Schema):
     job_title: str
     team_id: UUID | None
     team_name: str | None
+    leave_is_active: bool
     available_balance: Decimal
     total_taken: Decimal
     pending_days: Decimal

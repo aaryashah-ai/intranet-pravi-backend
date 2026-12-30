@@ -60,7 +60,9 @@ def policy_view(company):
             "leave_every": company["leave_next_every"] if waiting else now.every,
             "leave_now": {"days": now.days, "every": now.every,
                           "until": company["leave_next_from"] - timedelta(days=1)} if waiting else None,
-            "leave_next_credit": _next_credit(company, today)}
+            "leave_next_credit": None if company.get("on_date") else _next_credit(company, today),
+            "other_way_until": company["starts_on"] - timedelta(days=1)
+            if company.get("special") and company["starts_on"] > today else None}
 
 
 def _next_credit(policy, today):

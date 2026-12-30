@@ -175,7 +175,7 @@ def test_company_leave_numbers_can_be_changed_at_the_leave_address(people, admin
     execute('INSERT INTO google_identities (user_id,subject,hosted_domain) VALUES (%s,%s,%s)', (admin.id, str(admin.id), 'example.test'))
     values = {'leave_days': 6.5, 'leave_every': 'quarter', 'leave_credit_day': 5, 'leave_carry_limit': 10, 'escalate_after_days': 3}
     monkeypatch.setattr(team_settings, 'today_ist', lambda: date(2028, 2, 10))
-    now = {'leave_now': None, 'leave_next_credit': '2028-04-05'}
+    now = {'leave_is_active': True, 'leave_now': None, 'leave_next_credit': '2028-04-05'}
 
     def save(user, **changes):
         return browser(user).patch(API + 'leave/settings', data=changes, content_type='application/json')

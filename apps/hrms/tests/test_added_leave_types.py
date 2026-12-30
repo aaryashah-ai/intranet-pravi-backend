@@ -76,7 +76,7 @@ def test_only_someone_with_the_access_adds_renames_and_removes(people, boss):  #
     assert browser(people['hr']).delete(address).status_code == 403
     execute(GRANT, (people['hr'].id, boss.id, 'leave.types'))  # Passed on.
     assert browser(people['hr']).delete(address).status_code == 204
-    assert browser(people['employee']).get(API + 'leave/types').json() == []
+    assert [row['name'] for row in browser(people['employee']).get(API + 'leave/types').json() if not row['special']] == []
     actions = {row['action'] for row in fetch_all("SELECT action FROM audit_events WHERE entity='leave_types'")}
     assert actions == {'leave_type.created', 'leave_types.updated', 'leave_type.removed'}
 
@@ -147,7 +147,7 @@ def test_the_first_days_come_now_or_with_the_next_period(people, boss, on):  # n
     daily(on, (2028, 4, 11), (2028, 7, 1), (2028, 7, 2))
     assert credits(people, now['id']) == [('2028-Q2', 6), ('2028-Q3', 6)]
     assert credits(people, later['id']) == [('2028-Q3', 6)]
-    shown = {row['name']: row['leave_next_credit'] for row in leave_types.list_types()}
+    shown = {row['name']: row['leave_next_credit'] for row in leave_types.list_types() if not row['special']}
     assert shown == {'Now': date(2028, 10, 1), 'Later': date(2028, 10, 1)}
 
 
@@ -235,4 +235,4 @@ def test_undoing_the_migration_never_loses_an_added_type(people, boss):  # noqa:
     add(boss)
     with pytest.raises(DatabaseError, match='added leave types'), transaction.atomic(), connection.cursor() as cursor:
         cursor.execute(migration.reverse_sql)
-    assert len(leave_types.list_types()) == 1
+    assert 'Sick leave' in {row['name'] for row in leave_types.list_types()}

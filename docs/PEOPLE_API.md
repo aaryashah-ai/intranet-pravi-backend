@@ -119,6 +119,9 @@ Every tree has the same shape: a super admin, the team's manager under them, and
 - **Everyone else:** by reporting line below the manager. Whoever reports to someone outside that line stands under the manager.
 - `reports_to` names a person's own manager where that is not who they stand under. That person still approves their leave.
 
+**For everyone in a team:** `GET /my-teams/` returns the trees of the open teams a person is in or manages, cut off at the person
+directly above them. They see that person, everyone under that person, and nobody higher up. `reports_to` is only filled for themselves.
+
 Each person has `under_id`, `level` (`super_admin`, `manager` or `member`) and `in_team`. To keep this shape:
 
 - A team needs a manager, who cannot be a super admin (400). Teams from before this rule can still be changed otherwise, and
@@ -182,6 +185,7 @@ Child teams do not inherit from their parent. [What the two visibility rules mea
 | `PATCH /employees/{employee_id}/` | `people.manage`; update work/personal record within administration scope |
 | `PATCH /employees/me/meeting-preference/` | Own meeting provider only |
 | `GET /colleagues/` | Any signed-in user; current staff with name, title, team, department, manager, whether they manage a team (`leads_team`) and group (`hr`, `admin`, `manager`, `employee`). No contact details |
+| `GET /my-teams/` | Any signed-in user; the [trees](#team-tree) of their own teams, from the person above them down |
 | `GET /directory/` | Active employee work metadata for authorized selectors |
 | `GET /direct-reports/` | Current user's active direct reports, using employees.manager_id |
 | `GET /reporting-tree/` | Work metadata and manager IDs for people/department/leave administrators |

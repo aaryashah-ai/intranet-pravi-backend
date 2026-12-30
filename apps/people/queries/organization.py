@@ -69,3 +69,10 @@ def subtree(team_id):
         SELECT t.id, t.name, t.department_id, t.manager_id, t.parent_team_id, t.is_active
         FROM teams t JOIN descendants d ON t.parent_team_id = d.id
     ) SELECT * FROM descendants ORDER BY id""", (team_id,))
+
+
+def teams_of(user_id):
+    """The open teams this person is in or manages, their own first."""
+    return fetch_all("""SELECT t.id, t.name, t.manager_id, e.id AS employee_id FROM employees e
+        JOIN teams t ON t.id = e.team_id OR t.manager_id = e.id
+        WHERE e.user_id = %s AND t.is_active ORDER BY t.id IS DISTINCT FROM e.team_id, lower(t.name), t.id""", (user_id,))

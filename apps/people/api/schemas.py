@@ -184,6 +184,12 @@ class TeamTreeOut(Schema):
     people: list[TreePerson]
 
 
+class OwnTeamOut(Schema):
+    team_id: UUID
+    team_name: str
+    people: list[TreePerson]
+
+
 class WorkEmployee(Schema):
     id: UUID
     user_id: UUID
@@ -300,6 +306,7 @@ class LeaveNowOut(Schema):
 
 
 class LeavePolicyOut(Schema):
+    leave_is_active: bool  # False when ordinary leave was removed.
     leave_days: float  # Given each time.
     leave_every: LeaveEvery
     leave_now: LeaveNowOut | None  # Only while a new schedule is waiting to start.

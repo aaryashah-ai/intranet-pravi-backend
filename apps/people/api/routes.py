@@ -12,10 +12,10 @@ from apps.people.services import roles as role_services
 from apps.people.services import team_settings as team_settings_services
 from apps.people.services import users as user_services
 from apps.people.services.common import found, today
-from apps.people.services.team_tree import team_tree
+from apps.people.services.team_tree import own_teams, team_tree
 from .schemas import (
     ColleagueOut, CompanySettingsOut, CompanySettingsPatch, DepartmentCreate, DepartmentOut, DepartmentPatch, EmployeeCreate, EmployeeOut,
-    EmployeePatch, MeetingPreference, OwnRecordPatch, Page, PermissionChanges, PermissionOut,
+    EmployeePatch, MeetingPreference, OwnRecordPatch, OwnTeamOut, Page, PermissionChanges, PermissionOut,
     BuiltInRole, BuiltInRoleOut, Role, RoleCreate, RoleOut, RolePatch, TeamCreate, TeamListOut, TeamOut, TeamPatch,
     TeamSettingsOut, TeamSettingsPatch, TeamTreeOut, UserCreate, UserDetail, UserPatch,
     UserSummary, WorkEmployee,
@@ -141,6 +141,11 @@ def team_detail(request, team_id: UUID):
 @router.get("/teams/{team_id}/tree/", response=TeamTreeOut)
 def team_people(request, team_id: UUID):
     return team_tree(request.auth, team_id)
+
+
+@router.get("/my-teams/", response=list[OwnTeamOut])
+def my_teams(request):
+    return own_teams(request.auth)
 
 
 @router.patch("/teams/{team_id}/", response=TeamOut)
