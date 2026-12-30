@@ -16,6 +16,11 @@ def notify(*, dedupe_key, user_id, kind, title, link):
         ON CONFLICT DO NOTHING""", (dedupe_key, user_id, kind, title, link))
 
 
+def about_application(application_id):
+    return fetch_one("""SELECT c.full_name,j.title AS job_title FROM applications a
+        JOIN candidates c ON c.id=a.candidate_id JOIN jobs j ON j.id=a.job_id WHERE a.id=%s""", (application_id,))
+
+
 def inbox(user_id, unread, limit, offset):
     where = ' WHERE user_id=%s AND (NOT %s OR read_at IS NULL)'
     total = fetch_one('SELECT COUNT(*) AS n FROM notifications' + where, (user_id, unread))['n']

@@ -25,7 +25,7 @@
 - **Authorization (A6):** Check `user_permissions`, never role names. Seeing requests (`leave.requests`), deciding them
   (`leave.approve`) and changing balances (`leave.manage`) are separate, decided on 30 December 2026. Where older text below
   says that `leave.manage` sees or decides requests, these replace it. See [LEAVE_API.md](LEAVE_API.md#permissions).
-- **Emails to the approver** have Accept and Reject buttons, decided on 30 December 2026. Reject asks for the reason in the intranet.
+- **Emails to the approver** have Approve and Reject buttons, decided on 30 December 2026. Reject asks for the reason in the intranet.
 - **Documents** can only be added while sending the request.
 
 ---

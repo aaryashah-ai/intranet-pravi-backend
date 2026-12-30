@@ -65,7 +65,7 @@ def assign(application, reviewer, actor_id, batch_id, hours):
         transition(application, 'shortlist_pending', actor_id, restore=application['step'] in CLOSED)
     audit(actor_id, 'reviews.assigned', application['id'], review_id=review['id'], reviewer_id=reviewer['id'], batch_id=batch_id)
     staff_alert(key=f"review:{review['id']}:assigned", recipient=reviewer, application_id=application['id'],
-                title='Resume review assigned', actor_id=actor_id, review_id=review['id'])
+                title='Resume to review', actor_id=actor_id, review_id=review['id'])
     return True
 
 
@@ -283,7 +283,7 @@ def remind_overdue(limit=100):
             continue
         for recipient in recipients.values():
             staff_alert(key=f"review:{review['id']}:late:{recipient['user_id']}", recipient=recipient,
-                        application_id=review['application_id'], title='Resume review overdue', review_id=review['id'])
+                        application_id=review['application_id'], title='Resume review is late', review_id=review['id'])
         queries.mark_reminded(review['id'])
         processed += 1
     return processed

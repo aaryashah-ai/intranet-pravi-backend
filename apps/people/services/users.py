@@ -42,9 +42,12 @@ def check_role(actor, *, role, custom_role_id, old=None):
 
 
 @write_transaction
-def create_person(actor, *, email, name, role, permissions, employee=None, custom_role_id=None):
+def create_person(actor, *, email, name, role, permissions, employee=None, custom_role_id=None,
+                  application_id=None):
     require_account_manager(actor, role)
     check_role(actor, role=role, custom_role_id=custom_role_id)
+    if application_id is not None and employee is None:
+        raise HttpError(400, "A candidate who joined needs an employee record")
     email = email.strip().lower()
     try:
         validate_email(email)
@@ -58,7 +61,7 @@ def create_person(actor, *, email, name, role, permissions, employee=None, custo
     user_id = create_account(actor, email=email, name=name, role=role, custom_role_id=custom_role_id)
     apply_permissions(actor, user_id, permissions)
     if employee is not None:
-        create_employee(actor, user_id=user_id, values=employee)
+        create_employee(actor, user_id=user_id, values=employee, application_id=application_id)
     return detail(actor, user_id)
 
 

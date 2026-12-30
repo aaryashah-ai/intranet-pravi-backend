@@ -121,7 +121,8 @@ def queue_change(interview, actor, action):
         recipients[scheduler['user_id']] = scheduler
     for recipient in recipients.values():
         staff_alert(key=f"{key}:{recipient['user_id']}", recipient=recipient,application_id=interview['application_id'],
-                    title=f'Interview {action}',actor_id=actor.id)
+                    title=f'Interview {action}',actor_id=actor.id,
+                    round=interview['round'],when=interview['starts_at'])
     # The saved row is also the calendar work item: sync_interviews applies its latest revision
     # to the same provider event, and Google then emails the candidate and staff.
 
@@ -223,7 +224,8 @@ def update_time(actor, interview_id, payload, cancel=False):
         queue_change(new,actor,action)
         for person in removed:
             staff_alert(key=f"interview:{interview_id}:{new['revision']}:{person['user_id']}",recipient=person,
-                        application_id=interview['application_id'],title='You no longer take this interview',actor_id=actor.id)
+                        application_id=interview['application_id'],title='You no longer take this interview',actor_id=actor.id,
+                        round=interview['round'],when=interview['starts_at'])
         return {'id':str(interview_id)}
     once(actor,f'interview.change:{interview_id}',payload.request_id,payload.model_dump(),run,interview['application_id'])
     return detail(actor,interview_id)
@@ -345,7 +347,8 @@ def request_skip(actor, interview_id, payload):
         result = q.request_skip(interview_id,actor.id,payload.reason)
         for recipient in q.decision_recipients(super_only=True):
             staff_alert(key=f"skip:{result['id']}:{recipient['user_id']}",recipient=recipient,
-                        application_id=interview['application_id'],title='Feedback skip approval requested',actor_id=actor.id)
+                        application_id=interview['application_id'],title=f'{actor.name} asks to skip feedback',actor_id=actor.id,
+                        round=interview['round'],when=interview['starts_at'])
         audit(actor.id,'feedback.skip_requested',interview['application_id'],skip_id=result['id'])
         return {'id':str(result['id'])}
     return once(actor,f'skip.request:{interview_id}',payload.request_id,payload.model_dump(),run,interview['application_id'])
@@ -371,7 +374,9 @@ def decide_skip(actor, skip_id, payload):
             feedback_finished(interview,actor.id)
         for recipient in q.panel(interview['id']):
             staff_alert(key=f"skip:{skip_id}:decided:{recipient['user_id']}",recipient=recipient,
-                        application_id=interview['application_id'],title='Feedback skip decision available',actor_id=actor.id)
+                        application_id=interview['application_id'],actor_id=actor.id,
+                        title='You can skip the feedback' if payload.approve else 'Your feedback is still needed',
+                        round=interview['round'],when=interview['starts_at'])
         return {'id':str(skip_id)}
     once(actor,f'skip.decide:{skip_id}',payload.request_id,payload.model_dump(),run,interview['application_id'])
     return q.skip(skip_id)
@@ -432,7 +437,8 @@ def access(actor, interview_id, payload=None):
     if not payload:
         for recipient in q.decision_recipients():
             staff_alert(key=f"access:{result['id']}:{recipient['user_id']}:{old['status'] if old else 'new'}",recipient=recipient,
-                        application_id=interview['application_id'],title='Confidential feedback access requested',actor_id=actor.id)
+                        application_id=interview['application_id'],title=f'{actor.name} asks to read confidential feedback',actor_id=actor.id,
+                        round=interview['round'],when=interview['starts_at'])
     audit(actor.id,'feedback.access_changed',interview['application_id'],feedback_id=feedback['id'],manager_id=manager_id,status=status)
     return result
 
@@ -461,7 +467,8 @@ def request_extra(actor, interview_id, payload):
         result = q.request_extra(feedback['id'],payload.question,actor.id)
         for recipient in q.panel(interview_id):
             staff_alert(key=f"feedback.extra:{result['id']}:{recipient['user_id']}",recipient=recipient,
-                        application_id=interview['application_id'],title='Additional feedback answer requested',actor_id=actor.id)
+                        application_id=interview['application_id'],title='One more feedback question for you',actor_id=actor.id,
+                        round=interview['round'],when=interview['starts_at'])
         audit(actor.id,'feedback.extra_requested',interview['application_id'],extra_id=result['id'])
         return {'id':str(result['id'])}
     return once(actor,f'feedback.extra:{interview_id}',payload.request_id,payload.model_dump(),run,interview['application_id'])
@@ -499,7 +506,9 @@ def remind_missing():
     for (user_id,email), rows in grouped.items():
         result = messaging.enqueue(dedupe_key=f'feedback.digest:{now.date()}:{user_id}',application_id=None,
             created_by=None,channel='email',to_email=email,subject='Interview feedback pending',
-            body='Feedback is pending. Open each form:\n'+'\n'.join(web_address(f"/recruitment/interviews/{r['id']}/feedback") for r in rows),
+            body='Your feedback is still needed for:\n'+'\n'.join(
+                f"{r['full_name']}, {r['job_title']}, round {r['round']} on {r['starts_at'].astimezone(LOCAL):%d %b}: "
+                +web_address(f"/recruitment/interviews/{r['id']}/feedback") for r in rows),
             data={'kind':'feedback_digest','user_id':str(user_id),'interview_ids':[str(r['id']) for r in rows]})
         count += result is not None
     return count

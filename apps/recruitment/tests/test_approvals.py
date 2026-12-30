@@ -55,7 +55,7 @@ def test_yes_sends_the_candidate_to_be_scheduled(screened, hr, reviewers):  # no
     assert answer(person[1], screened).status_code == 409
     assert shown(hr[1], screened) == ('schedule_pending', 1, str(person[2]), 'approved', None)
     assert lines(person[1]) == []
-    titles = {row['subject'] for row in fetch_all('SELECT subject FROM email_outbox WHERE application_id=%s', (screened['id'],))}
+    titles = {row['subject'].split(':')[0] for row in fetch_all('SELECT subject FROM email_outbox WHERE application_id=%s', (screened['id'],))}
     assert titles >= {'Interview approval needed', 'Interview approved'}
 
 

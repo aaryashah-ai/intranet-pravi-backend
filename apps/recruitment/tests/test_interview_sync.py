@@ -144,7 +144,7 @@ def cancel(admin, interview, revision=1):
 
 
 def alerts():
-    return fetch_one("SELECT COUNT(*) AS n FROM notifications WHERE title='Interview calendar booking failed'")['n']
+    return fetch_one("SELECT COUNT(*) AS n FROM notifications WHERE title LIKE 'The calendar invitation could not be sent%%'")['n']
 
 
 def test_meet_event_invites_everyone_once_without_private_data(setup_interviews, admin, providers):
