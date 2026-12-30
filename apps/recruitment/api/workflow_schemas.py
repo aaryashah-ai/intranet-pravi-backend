@@ -244,6 +244,48 @@ class EmailOut(Schema):
     redacted_at: datetime | None  # Set once retention has removed the recipient, subject and body.
 
 
+# Gmail cuts off emails that are longer than about this.
+Html = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100000)]
+
+
+class EmailDraft(Input):
+    subject: Subject
+    html: Html
+
+
+class AutomaticEmailIn(EmailDraft):
+    is_active: StrictBool = True
+
+
+class PlaceholderOut(Schema):
+    name: str
+    label: str
+    in_subject: bool
+
+
+class AutomaticEmailOut(Schema):
+    key: str
+    name: str
+    reader: Literal['candidate', 'interviewer', 'hr']
+    subject: str
+    html: str
+    is_active: bool
+    is_custom: bool
+    updated_at: datetime | None
+    default_subject: str
+    default_html: str
+    placeholders: list[PlaceholderOut]
+
+
+class PreviewOut(Schema):
+    subject: str
+    html: str
+
+
+class TestSentOut(Schema):
+    sent_to: str
+
+
 class ImportRow(Input):
     full_name: Name
     email: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=254)]

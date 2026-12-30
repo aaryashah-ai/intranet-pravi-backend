@@ -66,7 +66,8 @@ class GoogleCalendar:
         }
         if location:
             values['location'] = location
-        params = {'sendUpdates': 'all', 'conferenceDataVersion': 1}
+        # Our own email tells everybody. Google writes only to guests without Google Calendar, who get the event from that email.
+        params = {'sendUpdates': 'externalOnly', 'conferenceDataVersion': 1}
         event = self.get(key) if interview['calendar_event_id'] else None
         if event is None:
             create = {**values, 'id': key, **({'conferenceData': meet_request()} if meet else {})}
@@ -86,4 +87,4 @@ class GoogleCalendar:
     def cancel(self, interview, *, notify):
         # Attempted even without a saved ID: a worker may have stopped just after creating the event.
         self.send('DELETE', '/' + event_id(interview), allow=(404, 410),
-                  params={'sendUpdates': 'all' if notify else 'none'})
+                  params={'sendUpdates': 'externalOnly' if notify else 'none'})

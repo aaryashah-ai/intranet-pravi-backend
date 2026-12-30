@@ -1,0 +1,199 @@
+"""The emails the system sends by itself: their readers, placeholders, built-in design and the version an admin wrote."""
+from datetime import timedelta
+from uuid import uuid4
+from zoneinfo import ZoneInfo
+
+from django.utils import timezone
+from django.utils.html import format_html, format_html_join
+from django.utils.safestring import mark_safe
+
+from apps.common.authorization import require_permission
+from apps.common.queries.messaging import enqueue
+from apps.common.services.actors import current_actor
+from apps.common.services.audit import record_event
+from apps.common.services.email_html import button, paragraphs, render, RULE, INK, SOFT, SANS
+from apps.common.services.messaging import web_address
+from apps.people.services.common import found, write_transaction
+from apps.recruitment.queries import automatic_emails as queries
+from apps.recruitment.services.email_design import check, fill
+
+LOCAL = ZoneInfo('Asia/Kolkata')
+JOIN = {'google_meet': 'Join with Google Meet', 'zoom': 'Join on Zoom'}
+
+LABELS = {
+    'recipient_name': "Reader's name", 'candidate_name': "Candidate's name", 'job_title': 'Job title', 'round_name': 'Interview round',
+    'date': 'Date', 'start_time': 'Start time', 'end_time': 'End time', 'old_date': 'Date before', 'old_start_time': 'Time before',
+    'meeting_details': 'Join button', 'meeting_link': 'Meeting address', 'interviewer_names': 'Interviewers', 'hr_name': 'HR person',
+    'reason': 'Reason for the change', 'notice': 'What happened', 'portal_link': 'Address in the intranet',
+    'feedback_list': 'List of pending forms', 'pending_count': 'Number of pending forms',
+}
+# Whole pieces of HTML, so they cannot stand in a subject.
+BLOCKS = {'meeting_details', 'feedback_list'}
+ABOUT = {'recipient_name', 'candidate_name', 'job_title', 'round_name', 'date', 'start_time', 'end_time', 'interviewer_names', 'hr_name'}
+MEETING = {'meeting_details', 'meeting_link'}
+BEFORE = {'old_date', 'old_start_time'}
+# Never for candidates: reasons are written for colleagues, and candidates have no account.
+STAFF = {'portal_link'}
+
+WHEN = (('Date', '{{date}}'), ('Time', '{{start_time}} to {{end_time}} IST'))
+WAS = (('Before', '{{old_date}}, {{old_start_time}} IST'),)
+WHO = (('Candidate', '{{candidate_name}}'), ('Job', '{{job_title}}'), ('Round', '{{round_name}}'))
+SIGNED = 'Regards,\nHR Team\nPravi Research'
+
+
+def design(title, body, details=(), block='', closing='', footer='Pravi Research · Sent by the Pravi Intranet'):
+    return str(render(title=title, body=body, details=details, after=mark_safe(block + paragraphs(closing) if closing else block), footer=footer))
+
+
+def letter(title, body, details, block, closing):
+    return design(title, 'Dear {{recipient_name}},\n\n' + body, details, block, closing + '\n\n' + SIGNED, 'Pravi Research')
+
+
+def portal(label='Open in the intranet'):
+    return button('{{portal_link}}', label)
+
+
+ROUND = (('Job', '{{job_title}}'), ('Round', '{{round_name}}'))
+# Key: (name, reader, placeholders, subject, HTML)
+EMAILS = {
+    'scheduled_candidate': ('Interview scheduled', 'candidate', ABOUT | MEETING, 'Your interview for {{job_title}} on {{date}}',
+        letter('Your interview is scheduled', 'Thank you for your interest in Pravi Research. We would like to invite you to an interview.',
+               ROUND + WHEN, '{{meeting_details}}', 'Please join a few minutes early. If the time does not suit you, reply to this email.')),
+    'scheduled_interviewer': ('Interview scheduled', 'interviewer', ABOUT | MEETING | STAFF,
+        'Interview with {{candidate_name}} on {{date}}, {{start_time}}',
+        design('You have an interview', 'Hi {{recipient_name}},\n\nYou are interviewing {{candidate_name}}. It is in your Google Calendar.',
+               WHO + WHEN, '{{meeting_details}}' + portal('See the candidate'))),
+    'scheduled_hr': ('Interview scheduled', 'hr', ABOUT | MEETING | STAFF, 'Interview booked: {{candidate_name}}, {{date}}',
+        design('Interview booked', 'Hi {{recipient_name}},\n\nThe candidate and the interviewers have been told.',
+               WHO + (('Interviewers', '{{interviewer_names}}'),) + WHEN, '{{meeting_details}}' + portal())),
+    'rescheduled_candidate': ('Interview moved', 'candidate', ABOUT | MEETING | BEFORE, 'New time for your interview: {{date}}, {{start_time}}',
+        letter('Your interview has a new time', 'Your interview with Pravi Research has moved. Please use the details below.',
+               ROUND + WHEN + WAS, '{{meeting_details}}', 'We are sorry for the change. If the new time does not suit you, reply to this email.')),
+    'rescheduled_interviewer': ('Interview moved', 'interviewer', ABOUT | MEETING | BEFORE | STAFF | {'reason'},
+        'New time: interview with {{candidate_name}}, {{date}}, {{start_time}}',
+        design('An interview has a new time', 'Hi {{recipient_name}},\n\nYour interview with {{candidate_name}} has moved. Your calendar is up to date.',
+               WHO + WHEN + WAS + (('Reason', '{{reason}}'),), '{{meeting_details}}' + portal('See the candidate'))),
+    'rescheduled_hr': ('Interview moved', 'hr', ABOUT | MEETING | BEFORE | STAFF | {'reason'}, 'Interview moved: {{candidate_name}}, {{date}}',
+        design('Interview moved', 'Hi {{recipient_name}},\n\nThe candidate and the interviewers have been told the new time.',
+               WHO + (('Interviewers', '{{interviewer_names}}'),) + WHEN + WAS + (('Reason', '{{reason}}'),), '{{meeting_details}}' + portal())),
+    'cancelled_candidate': ('Interview cancelled', 'candidate', ABOUT, 'Your interview on {{date}} is cancelled',
+        letter('Your interview is cancelled', 'We are sorry, but the interview below will not take place.', ROUND + WHEN, '',
+               'We will contact you if there is a new time. If you have a question, reply to this email.')),
+    'cancelled_interviewer': ('Interview cancelled', 'interviewer', ABOUT | STAFF | {'reason', 'notice'},
+        'No longer needed: interview with {{candidate_name}} on {{date}}',
+        design('You no longer have this interview', 'Hi {{recipient_name}},\n\n{{notice}} It has been removed from your calendar.',
+               WHO + WHEN + (('Reason', '{{reason}}'),))),
+    'cancelled_hr': ('Interview cancelled', 'hr', ABOUT | STAFF | {'reason'}, 'Interview cancelled: {{candidate_name}}, {{date}}',
+        design('Interview cancelled', 'Hi {{recipient_name}},\n\nThe candidate and the interviewers have been told.',
+               WHO + WHEN + (('Reason', '{{reason}}'),), portal())),
+    'feedback_interviewer': ('Feedback pending', 'interviewer', {'recipient_name', 'pending_count', 'feedback_list', 'portal_link'},
+        'Interview feedback pending: {{pending_count}}',
+        design('Your feedback is needed', 'Hi {{recipient_name}},\n\nThese candidates are waiting for your feedback. HR decides once you have given it.',
+               (), '{{feedback_list}}')),
+}
+
+
+def day(moment):
+    local = moment.astimezone(LOCAL)
+    return f'{local:%A}, {local.day} {local:%B %Y}'
+
+
+def clock(moment):
+    local = moment.astimezone(LOCAL)
+    return f'{local.hour % 12 or 12}:{local:%M %p}'
+
+
+def meeting_block(provider, link):
+    if provider == 'in_person' or not link:
+        return paragraphs('This interview is in person. HR will confirm the venue.')
+    return button(link, JOIN[provider]) + paragraphs(link)
+
+
+def feedback_block(rows):
+    """rows are (candidate, job and round, when, full address of the form)."""
+    line = ('<tr><td style="padding:12px 16px 12px 0;border-top:1px solid ' + RULE + ';' + SANS + ';font-size:14px;line-height:20px;color:' + SOFT + '">'
+            '<b style="color:' + INK + '">{}</b><br>{}<br>{}</td><td align="right" style="padding:12px 0;border-top:1px solid ' + RULE + '">{}</td></tr>')
+    return format_html('<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:4px 0 24px">{}</table>',
+                       format_html_join('', line, ((name, job, when, button(link, 'Give feedback')) for name, job, when, link in rows)))
+
+
+def sample(key, name):
+    """Invented details for the preview and for tests."""
+    start = (timezone.now().astimezone(LOCAL) + timedelta(days=3)).replace(hour=11, minute=0)
+    link = 'https://meet.google.com/abc-defg-hij'
+    form = web_address('/recruitment')
+    return {
+        'recipient_name': 'Asha Sharma' if key.endswith('_candidate') else name, 'candidate_name': 'Asha Sharma', 'job_title': 'Research Associate',
+        'round_name': 'Round 1', 'date': day(start), 'start_time': clock(start), 'end_time': clock(start + timedelta(hours=1)),
+        'old_date': day(start - timedelta(days=1)), 'old_start_time': clock(start + timedelta(hours=4)),
+        'meeting_details': meeting_block('google_meet', link), 'meeting_link': link, 'interviewer_names': 'Rohan Mehta and Neha Patel',
+        'hr_name': 'Kavya Joshi', 'reason': 'The interviewer is travelling', 'notice': 'This interview has been cancelled.', 'portal_link': form,
+        'pending_count': '2', 'feedback_list': feedback_block([
+            ('Asha Sharma', 'Research Associate, Round 1', day(start - timedelta(days=4)), form),
+            ('Vikram Rao', 'Campaign Analyst, Round 2', day(start - timedelta(days=5)), form)]),
+    }
+
+
+def current(key, saved):
+    """What is sent now: the admin's version, or the built-in one."""
+    _, _, _, subject, html = EMAILS[key]
+    custom = saved is not None and saved['html'] is not None
+    return {'subject': saved['subject'] if custom else subject, 'html': saved['html'] if custom else html, 'is_custom': custom,
+            'is_active': saved is None or saved['is_active'], 'updated_at': saved and saved['updated_at'], 'id': saved and saved['id']}
+
+
+def compose(key, values):
+    """One finished email, or None when an admin switched this one off."""
+    template = current(key, queries.get(key))
+    if not template['is_active']:
+        return None
+    return fill(template['subject'], template['html'], values) | {'template_id': template['id']}
+
+
+def describe(key, saved):
+    name, reader, fields, subject, html = EMAILS[key]
+    return {**current(key, saved), 'key': key, 'name': name, 'reader': reader, 'default_subject': subject, 'default_html': html,
+            'placeholders': [{'name': field, 'label': label, 'in_subject': field not in BLOCKS} for field, label in LABELS.items() if field in fields]}
+
+
+def validated(key, subject, html):
+    fields = found(EMAILS.get(key), 'Email')[2]
+    check(subject, html, fields=fields, blocks=BLOCKS, needs=MEETING & fields)
+
+
+def catalog(actor):
+    require_permission(actor, 'templates.edit')
+    saved = queries.saved()
+    return [describe(key, saved.get(key)) for key in EMAILS]
+
+
+@write_transaction
+def save(actor, key, payload):
+    actor = current_actor(actor)
+    require_permission(actor, 'templates.edit')
+    validated(key, payload.subject, payload.html)
+    name, reader, _, subject, html = EMAILS[key]
+    # Nothing is stored for the built-in design, so later improvements to it still arrive.
+    custom = (payload.subject, payload.html) != (subject, html)
+    row = queries.save(key, name=f'{name} ({reader})', subject=payload.subject, html=payload.html if custom else None,
+                       is_active=payload.is_active, actor_id=actor.id)
+    record_event(actor_id=actor.id, action='email_templates.changed', entity='email_templates', entity_id=row['id'],
+                 old_value={}, new_value={'email': key, 'custom': custom, 'is_active': payload.is_active})
+    return describe(key, row)
+
+
+def preview(actor, key, payload):
+    require_permission(actor, 'templates.edit')
+    validated(key, payload.subject, payload.html)
+    page = fill(payload.subject, payload.html, sample(key, actor.name))
+    return {'subject': page['subject'], 'html': page['body_html']}
+
+
+def send_test(actor, key, payload):
+    """Only ever to the person who asks for it."""
+    require_permission(actor, 'templates.edit')
+    validated(key, payload.subject, payload.html)
+    page = fill(payload.subject, payload.html, sample(key, actor.name))
+    enqueue(dedupe_key=f'template_test:{uuid4()}', application_id=None, created_by=actor.id, channel='email', to_email=actor.email,
+            subject=f"[Test] {page['subject']}", body=page['body'], body_html=page['body_html'], data={'kind': 'template_test'})
+    return {'sent_to': actor.email}

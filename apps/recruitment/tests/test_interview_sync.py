@@ -70,7 +70,7 @@ class Providers:
                 return Reply(200, event)
             if event['status'] == 'cancelled' and method == 'DELETE':
                 return Reply(410, {})
-        if params['sendUpdates'] == 'all':
+        if params['sendUpdates'] == 'externalOnly':
             self.emails.append((method, key))
         if method == 'DELETE':
             event['status'] = 'cancelled'

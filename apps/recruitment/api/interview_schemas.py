@@ -141,6 +141,17 @@ class ChangeOut(Schema):
     changed_at: datetime
 
 
+class InterviewEmailOut(Schema):
+    id: UUID
+    kind: Literal['scheduled','rescheduled','cancelled']
+    recipient: str
+    status: Literal['queued','sent','failed']
+    error: str | None
+    created_at: datetime
+    sent_at: datetime | None
+    can_resend: bool
+
+
 class InterviewOut(Schema):
     id: UUID
     application_id: UUID
@@ -162,6 +173,7 @@ class InterviewOut(Schema):
     panel_ids: list[UUID]
     feedback_complete: bool
     history: list[ChangeOut]
+    emails: list[InterviewEmailOut]  # Only for people who see every interview.
 
 
 class ExtraOut(Schema):

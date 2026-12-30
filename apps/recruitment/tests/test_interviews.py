@@ -317,6 +317,7 @@ def test_daily_working_day_digest_dedup_both_panel_members_and_stop(setup_interv
     data=setup_interviews
     interview=schedule(admin,data)
     finish(interview)
+    execute("UPDATE interviews SET starts_at='2026-12-25T05:00Z',ends_at='2026-12-25T06:00Z' WHERE id=%s",(interview['id'],))
     # Monday, 11:00 Kolkata, after configured reminder time.
     real_now=timezone.now
     monday=datetime(2026,12,28,5,30,tzinfo=dt_timezone.utc)

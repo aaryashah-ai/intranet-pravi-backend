@@ -5,6 +5,7 @@ transaction, then records the result only if nobody changed the interview meanwh
 """
 import logging
 
+from django.conf import settings
 from django.utils import timezone
 from ninja.errors import HttpError
 
@@ -15,7 +16,8 @@ from apps.common.services.messaging import staff_alert
 from apps.people.services.common import write_transaction
 from apps.recruitment.integrations import google_calendar, zoom
 from apps.recruitment.integrations.http import ProviderError
-from apps.recruitment.queries import interview_sync as q, interviews
+from apps.recruitment.queries import automatic_emails, interview_sync as q, interviews
+from apps.recruitment.services import interview_emails
 from apps.recruitment.services.interviews import detail, scoped
 from apps.recruitment.services.workflow import audit
 
@@ -33,9 +35,11 @@ def deliver(interview, calendar, meetings):
         return
     invitation = q.invitation(interview['application_id'])
     title = f"Interview: {invitation['job_title']} - {interview['round_name']}"
-    people = [*interviews.panel(interview['id']), interviews.scheduler(interview['scheduled_by']), invitation]
+    people = [*interviews.panel(interview['id']), *automatic_emails.hr(interview['id']), invitation]
     # The same person can be both HR and interviewer; a deactivated scheduler is absent.
     attendees = list(dict.fromkeys(person['email'].lower() for person in people if person and person['email']))
+    if settings.EMAIL_REDIRECT_TO:  # Like email, invitations from staging reach only the testers.
+        attendees = [address.lower() for address in settings.EMAIL_REDIRECT_TO]
     link = None
     if interview['provider'] == 'zoom':
         meeting_id, link = meetings.save(interview, title=title)
@@ -55,6 +59,8 @@ def record_success(interview):
     if q.complete(interview):
         audit(None, 'interviews.calendar_synced', interview['application_id'],
               interview_id=interview['id'], revision=interview['revision'])
+        # The link was saved while the event was booked, after this copy of the interview was read.
+        interview_emails.tell(interviews.get(interview['id']))
     q.release(interview)
 
 

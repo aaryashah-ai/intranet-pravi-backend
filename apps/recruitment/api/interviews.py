@@ -4,9 +4,10 @@ from apps.recruitment.api.interview_schemas import (
     Configuration, QuestionSet, Schedule, Reschedule, Cancel, Submission, Confidential,
     Reason, SkipDecision, AccessDecision, ExtraQuestion, ExtraAnswer, Confirmation,
     ConfigurationOut, InterviewOut, FeedbackOut, SkipOut, AccessOut, AccessRecord, Identifier, ConfidentialOut,
+    InterviewEmailOut,
 )
 from apps.recruitment.queries import interviews as queries
-from apps.recruitment.services import interview_sync, interviews as service
+from apps.recruitment.services import interview_emails, interview_sync, interviews as service
 from apps.recruitment.services.access_log import record_open
 
 router = Router(tags=['interviews and feedback'])
@@ -65,6 +66,11 @@ def confirm(request, interview_id: UUID, payload: Confirmation):
 @router.post('/interviews/{interview_id}/retry-sync/', response=InterviewOut)
 def retry_sync(request, interview_id: UUID):
     return interview_sync.retry(request.auth,interview_id)
+
+
+@router.post('/interviews/{interview_id}/emails/{message_id}/send-again/', response=list[InterviewEmailOut])
+def send_email_again(request, interview_id: UUID, message_id: UUID):
+    return interview_emails.send_again(request.auth,interview_id,message_id)
 
 
 @router.get('/interviews/{interview_id}/feedback/', response=FeedbackOut)

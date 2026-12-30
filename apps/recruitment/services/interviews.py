@@ -1,6 +1,6 @@
 """Interview workflow. Every write uses the same graph lock as people and accounts."""
 from collections import defaultdict
-from datetime import timedelta
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from django.conf import settings
 from django.utils import timezone
@@ -12,7 +12,8 @@ from apps.common.services.audit import record_event
 from apps.common.services.messaging import staff_alert, web_address
 from apps.people.services.common import found, write_transaction
 from apps.recruitment.integrations import zoom
-from apps.recruitment.queries import interview_sync, interviews as q, workflow
+from apps.recruitment.queries import automatic_emails, interview_sync, interviews as q, workflow
+from apps.recruitment.services.automatic_emails import compose, day, feedback_block
 from apps.recruitment.services.commands import once
 from apps.recruitment.services.workflow import audit, transition
 
@@ -121,9 +122,9 @@ def queue_change(interview, actor, action):
         recipients[scheduler['user_id']] = scheduler
     for recipient in recipients.values():
         staff_alert(key=f"{key}:{recipient['user_id']}", recipient=recipient,application_id=interview['application_id'],
-                    title=f'Interview {action}',actor_id=actor.id)
-    # The saved row is also the calendar work item: sync_interviews applies its latest revision
-    # to the same provider event, and Google then emails the candidate and staff.
+                    title=f'Interview {action}',actor_id=actor.id,email=False)
+    # The saved row is also the calendar work item: sync_interviews applies its latest revision to the same
+    # provider event. Only then do the emails go out (interview_emails.tell), so they always have the link.
 
 
 def round_form(position):
@@ -165,7 +166,8 @@ def detail(actor, interview_id):
     # Provider IDs stay private to integration workers.
     return {key:value for key,value in interview.items() if key not in ('calendar_event_id','zoom_meeting_id')} | {
         'panel_ids':[p['id'] for p in q.panel(interview_id)],'feedback_complete':done(interview),
-        'history':q.history(interview_id)}
+        'history':q.history(interview_id),
+        'emails':automatic_emails.history(interview_id) if sees_all(actor) else []}
 
 
 def list_interviews(actor, application_id):
@@ -223,7 +225,7 @@ def update_time(actor, interview_id, payload, cancel=False):
         queue_change(new,actor,action)
         for person in removed:
             staff_alert(key=f"interview:{interview_id}:{new['revision']}:{person['user_id']}",recipient=person,
-                        application_id=interview['application_id'],title='You no longer take this interview',actor_id=actor.id)
+                        application_id=interview['application_id'],title='You no longer take this interview',actor_id=actor.id,email=False)
         return {'id':str(interview_id)}
     once(actor,f'interview.change:{interview_id}',payload.request_id,payload.model_dump(),run,interview['application_id'])
     return detail(actor,interview_id)
@@ -490,16 +492,23 @@ def remind_missing():
     now = timezone.now().astimezone(LOCAL)
     if now.weekday()>=5 or q.holiday(now.date()):
         return 0
-    if now.time().replace(tzinfo=None)<q.configuration()['reminder_time']:
+    due = datetime.combine(now.date(),q.configuration()['reminder_time'],LOCAL)
+    if now<due:
         return 0
     grouped = defaultdict(list)
-    for row in q.reminder_rows():
+    # An interview that ends later today is for tomorrow morning, also when this runs late.
+    for row in q.reminder_rows(ended_by=due):
         grouped[(row['user_id'],row['email'])].append(row)
     count = 0
     for (user_id,email), rows in grouped.items():
+        message = compose('feedback_interviewer',{'recipient_name':rows[0]['name'],'pending_count':str(len(rows)),
+            'portal_link':web_address('/recruitment'),'feedback_list':feedback_block([
+                (r['full_name'],f"{r['job_title']}, {r['round_name']}",day(r['starts_at']),
+                 web_address(f"/recruitment/interviews/{r['id']}/feedback")) for r in rows])})
+        if message is None:
+            return 0
         result = messaging.enqueue(dedupe_key=f'feedback.digest:{now.date()}:{user_id}',application_id=None,
-            created_by=None,channel='email',to_email=email,subject='Interview feedback pending',
-            body='Feedback is pending. Open each form:\n'+'\n'.join(web_address(f"/recruitment/interviews/{r['id']}/feedback") for r in rows),
+            created_by=None,channel='email',to_email=email,**message,
             data={'kind':'feedback_digest','user_id':str(user_id),'interview_ids':[str(r['id']) for r in rows]})
         count += result is not None
     return count

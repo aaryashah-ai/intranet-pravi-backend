@@ -10,6 +10,7 @@ from apps.common.services.email_html import PraviEmail, render
 from apps.common.services.messaging import web_address
 from apps.hrms.services.email_answers import answer_links
 from apps.recruitment.integrations.http import ProviderError, body, call
+from apps.recruitment.services.interview_emails import alert_failure
 
 logger = logging.getLogger(__name__)
 # Older alerts no longer help, and turning delivery on must not send months of them at once.
@@ -31,6 +32,8 @@ def email_page(message):
 
     Messages with a link or a kind are for staff. The others are letters to candidates, who do not know the intranet.
     """
+    if message.get('body_html'):
+        return message['body_html'], ''  # Written by an admin and filled in when it was queued.
     data = message['data']
     link = data.get('link')
     if not (link or data.get('kind')):
@@ -47,6 +50,7 @@ def send_email(message):
     to, cc, subject, content = [message['to_email']], message['cc_emails'], message['subject'], text(message)
     page, answers = email_page(message)
     content += answers
+    reply_to = [message['reply_to']] if message.get('reply_to') and not settings.EMAIL_REDIRECT_TO else None
     if settings.EMAIL_REDIRECT_TO:
         subject = f"[For {message['to_email']}] {subject}"
         if cc:
@@ -54,7 +58,7 @@ def send_email(message):
         to, cc = list(settings.EMAIL_REDIRECT_TO), []
     email = PraviEmail(
         # Names in a subject may contain line breaks, which mail headers do not allow.
-        subject=' '.join(subject.split()), body=content, from_email=settings.EMAIL_FROM, to=to, cc=cc,
+        subject=' '.join(subject.split()), body=content, from_email=settings.EMAIL_FROM, to=to, cc=cc, reply_to=reply_to,
         # The same ID on a repeated attempt lets mail programs recognise a duplicate.
         headers={'Message-ID': f"<{message['id']}@{settings.EMAIL_FROM.rpartition('@')[2].rstrip('>')}>"},
     )
@@ -112,6 +116,8 @@ def send_pending(limit=50):
                     exc = ProviderError('unexpected_error', retryable=False)
                 if not exc.retryable:
                     queries.finish(message, 'failed', error=exc.code)
+                    if message['interview_id']:
+                        alert_failure(message)
                     counts['failed'] += 1
                     continue
                 delay = min(2 ** min(message['attempts'] - 1, 10), MAX_DELAY_MINUTES)
