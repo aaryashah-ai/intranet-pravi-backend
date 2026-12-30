@@ -72,7 +72,7 @@ running() { docker ps --format '{{.Names}} {{.Image}}' | sort; }
 with_visitors() {
   local result=0 stop
   stop=$(mktemp -u)
-  python3 "$here/visitors.py" pravi.localhost "$stop" &
+  node "$here/visitors.mjs" pravi.localhost "$stop" &
   local visitors=$!
   sleep 2
   "$@" || result=$?
