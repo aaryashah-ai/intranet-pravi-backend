@@ -12,6 +12,7 @@ from ninja.errors import HttpError
 from apps.common.authentication import AuthenticatedUser
 from apps.common.authorization import has_permission
 from apps.common.db.rls import rls_context
+from apps.common.services.actors import current_actor
 from apps.common.services.audit import audited_transaction, record_event
 from apps.hrms.queries import employees as employee_queries
 from apps.hrms.queries import ledger as ledger_queries
@@ -177,7 +178,7 @@ def create_correction(
     request_id: UUID | None = None,
     leave_type_id: UUID | None = None,
 ) -> dict:
-    """Without leave_type_id it changes the balance of ordinary leave."""
+    """Without leave_type_id it changes the balance of ordinary leave. Only super admins change their own balance."""
     if not has_permission(actor, LEAVE_MANAGE_PERMISSION):
         raise HttpError(403, "Permission denied")
 
@@ -192,7 +193,8 @@ def create_correction(
     employee = employee_queries.get_employee_for_update(employee_id)
     if employee is None:
         raise HttpError(404, "Employee not found")
-    if employee["user_id"] == actor.id:
+    own = employee["user_id"] == actor.id
+    if own and current_actor(actor).role != "super_admin":
         raise HttpError(403, "Another leave manager must correct your own balance")
     leave_type = requestable(leave_type_id)
     if request_id is not None:
@@ -227,6 +229,7 @@ def create_correction(
             **({"leave_type_id": str(leave_type_id)} if leave_type_id is not None else {}),
         },
     )
-    notifications.notify_days_changed(
-        actor_user_id=actor.id, employee_id=employee_id, entry_id=entry["id"], days=amount)
+    if not own:
+        notifications.notify_days_changed(
+            actor_user_id=actor.id, employee_id=employee_id, entry_id=entry["id"], days=amount)
     return entry
