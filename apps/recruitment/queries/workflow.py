@@ -3,13 +3,11 @@ from apps.common.db.queries import execute, fetch_all, fetch_one
 
 
 def settings():
-    return fetch_one('SELECT main_reviewer_id,helper_reviewer_id,review_hours,screening_call FROM settings WHERE singleton')
+    return fetch_one('SELECT review_hours FROM settings WHERE singleton')
 
 
 def update_settings(values, actor_id):
-    execute("""UPDATE settings SET main_reviewer_id=%s,helper_reviewer_id=%s,review_hours=%s,
-        screening_call=%s,updated_by=%s,updated_at=now() WHERE singleton""",
-        (values['main_reviewer_id'], values['helper_reviewer_id'], values['review_hours'], values['screening_call'], actor_id))
+    execute('UPDATE settings SET review_hours=%s,updated_by=%s,updated_at=now() WHERE singleton', (values['review_hours'], actor_id))
 
 
 def reviewer(employee_id, today):
@@ -23,20 +21,30 @@ def lock_application(application_id):
     return fetch_one('SELECT * FROM applications WHERE id=%s FOR UPDATE', (application_id,))
 
 
-def change_stage(application_id, old_stage, new_stage, actor_id, reason):
-    execute('UPDATE applications SET stage=%s,updated_at=now() WHERE id=%s', (new_stage, application_id))
-    return fetch_one('INSERT INTO stage_events (application_id,from_stage,to_stage,changed_by,reason) VALUES (%s,%s,%s,%s,%s) RETURNING id',
-                     (application_id, old_stage, new_stage, actor_id, reason))['id']
+def change_step(application_id, old_step, new_step, actor_id, reason, round, left_step):
+    execute('UPDATE applications SET step=%s,round=%s,left_step=%s,step_since=now(),updated_at=now() WHERE id=%s',
+            (new_step, round, left_step, application_id))
+    execute('INSERT INTO stage_events (application_id,from_stage,to_stage,changed_by,reason,round) VALUES (%s,%s,%s,%s,%s,%s)',
+            (application_id, old_step, new_step, actor_id, reason, round))
+
+
+def last_reviewer(application_id):
+    row = fetch_one('SELECT reviewer_id FROM reviews WHERE application_id=%s ORDER BY assigned_at DESC,id LIMIT 1', (application_id,))
+    return row and row['reviewer_id']
+
+
+def booked(application_id, round):
+    return fetch_one("SELECT id FROM interviews WHERE application_id=%s AND round=%s AND status='scheduled'", (application_id, round))
+
+
+def unfinished(application_id, round):
+    # Only older records have these: people put on hold before their interview was finished.
+    return fetch_one("""SELECT i.id FROM interviews i WHERE i.application_id=%s AND i.round=%s AND i.status='scheduled'
+        AND i.took_place IS NULL""", (application_id, round))
 
 
 def withdraw_pending(application_id):
     execute("UPDATE reviews SET status='withdrawn' WHERE application_id=%s AND status='pending'", (application_id,))
-
-
-def pool(job_id):
-    return fetch_all("""SELECT a.id,a.job_id,a.stage,r.id AS review_id,r.reviewer_id,r.due_at FROM applications a
-        LEFT JOIN reviews r ON r.application_id=a.id AND r.status='pending'
-        WHERE a.job_id=%s AND a.stage IN ('applied','in_review') ORDER BY a.applied_at,a.id""", (job_id,))
 
 
 def pending(application_id):
@@ -48,6 +56,36 @@ def insert_review(application_id, reviewer_id, actor_id, batch_id, hours):
         SELECT %s,%s,%s,assigned_time,assigned_time+(%s * interval '1 hour'),%s
         FROM (SELECT clock_timestamp() AS assigned_time) AS moment RETURNING *""",
         (application_id, reviewer_id, actor_id, hours, batch_id))
+
+
+def pending_approval(application_id):
+    return fetch_one("SELECT * FROM interview_approvals WHERE application_id=%s AND status='pending'", (application_id,))
+
+
+def last_approver(application_id):
+    row = fetch_one('SELECT approver_id FROM interview_approvals WHERE application_id=%s ORDER BY asked_at DESC,id LIMIT 1', (application_id,))
+    return row and row['approver_id']
+
+
+def withdraw_approval(application_id):
+    execute("UPDATE interview_approvals SET status='withdrawn' WHERE application_id=%s AND status='pending'", (application_id,))
+
+
+def insert_approval(application_id, approver_id, actor_id):
+    return fetch_one('INSERT INTO interview_approvals (application_id,approver_id,asked_by) VALUES (%s,%s,%s) RETURNING *',
+                     (application_id, approver_id, actor_id))
+
+
+def finish_approval(approval_id, status, reason):
+    execute('UPDATE interview_approvals SET status=%s,reason=%s,decided_at=now() WHERE id=%s', (status, reason, approval_id))
+
+
+def owns_employee(user_id, employee_id):
+    return fetch_one('SELECT id FROM employees WHERE id=%s AND user_id=%s', (employee_id, user_id)) is not None
+
+
+def account(user_id):
+    return fetch_one('SELECT id AS user_id,email FROM users WHERE id=%s AND is_active', (user_id,))
 
 
 def review(review_id):
@@ -99,7 +137,7 @@ def review_jobs(limit, offset):
 
 def overdue(limit):
     return fetch_all("""SELECT r.* FROM reviews r JOIN applications a ON a.id=r.application_id
-        WHERE r.status='pending' AND r.reminded_at IS NULL AND r.due_at<=now() AND a.stage='in_review'
+        WHERE r.status='pending' AND r.reminded_at IS NULL AND r.due_at<=now() AND a.step='shortlist_pending'
         ORDER BY r.due_at,r.id LIMIT %s FOR UPDATE OF r SKIP LOCKED""", (limit,))
 
 

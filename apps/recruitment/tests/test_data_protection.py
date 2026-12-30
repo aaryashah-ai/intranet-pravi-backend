@@ -8,8 +8,9 @@ from django.db import IntegrityError, transaction
 from apps.common.db.queries import execute, fetch_all, fetch_one
 from apps.common.security.fields import CANDIDATES
 from apps.people.queries import employees
+from apps.recruitment.steps import CLOSED, FINISHED, STEPS
 from .test_rejection_emails import template  # noqa: F401
-from .test_reviews import post, reviewers  # noqa: F401
+from .test_reviews import move, pending, post, reviewers  # noqa: F401
 from .test_screening_workflow import hr, shortlisted  # noqa: F401
 
 pytestmark = pytest.mark.django_db
@@ -25,7 +26,8 @@ def dump(*tables):
 
 def log_call(client, application):
     response = post(client, f"applications/{application['id']}/calls/", {'request_id': str(uuid4()), 'outcome': 'connected',
-        'recommendation': 'proceed', 'current_pay': 512345, 'expected_pay': 712345, 'other_offers': 'secret offer',
+        'recommendation': 'proceed', 'current_pay': 512345, 'expected_pay': 712345,
+        'current_pay_variable': 61234, 'expected_pay_variable': 81234, 'other_offers': 'secret offer',
         'reason_for_moving': 'secret reason', 'notes': 'secret notes'})
     assert response.status_code == 200, response.content
     return response.json()
@@ -45,7 +47,7 @@ def test_nothing_sensitive_is_stored_in_plaintext(shortlisted, hr, admin):  # no
     assert call['current_pay'] == 512345 and call['notes'] == 'secret notes'
     employee_id = employees.create(admin[0].id, {'job_title': 'Admin', 'meeting_provider': 'zoom', 'joined_on': '2020-01-01', **PERSON})
     stored = dump('candidates', 'screening_calls', 'employees', 'resume_contents', 'audit_events')
-    for value in ('applicant@example.test', '1234567890', '512345', '712345', 'secret', 'Private', *PERSON.values(), '255044462d'):
+    for value in ('applicant@example.test', '1234567890', '512345', '712345', '61234', '81234', 'secret', 'Private', *PERSON.values(), '255044462d'):
         assert value not in stored
     record = employees.get_record(employee_id)
     assert {key: str(record[key]) for key in PERSON} == PERSON
@@ -141,7 +143,7 @@ def test_outbox_redaction_limits(capsys):
 def rejected(shortlisted, hr, admin, template):  # noqa: F811
     log_call(hr[1], shortlisted)
     path = f"applications/{shortlisted['id']}/"
-    assert post(admin[1], path + 'stage/', {'stage': 'rejected', 'reason': 'Private decision'}).status_code == 200
+    assert move(admin[1], shortlisted, 'screened', 'rejected', reason='Private decision').status_code == 200
     assert post(hr[1], path + 'rejection-email/', {'request_id': str(uuid4()), 'template_id': template['id']}).status_code == 202
     execute("UPDATE reviews SET reason='Private review'")
     execute("UPDATE candidates SET delete_after=current_date-1")
@@ -167,22 +169,25 @@ def test_anonymization_needs_approval_and_removes_details(rejected, admin, setti
                   CANDIDATES.lookup('email', 'applicant@example.test')):
         assert value not in everything, value
     assert fetch_one('SELECT COUNT(*) AS n FROM resumes')['n'] == 0
+    pay = fetch_one("""SELECT current_pay_enc,expected_pay_enc,current_pay_variable_enc,expected_pay_variable_enc
+        FROM screening_calls""")
+    assert set(pay.values()) == {None}
     outbox = fetch_one("SELECT * FROM email_outbox WHERE dedupe_key LIKE 'rejection:%%'")
     assert outbox['status'] == 'failed' and outbox['last_error'] == 'candidate_anonymized'
     # Pages that show the application keep working, and dates and stages stay for reporting.
     detail = admin[1].get(f"{BASE}applications/{rejected['id']}/").json()
-    assert (detail['full_name'], detail['email'], detail['stage']) == ('Removed candidate', None, 'rejected')
+    assert (detail['full_name'], detail['email'], detail['step']) == ('Removed candidate', None, 'rejected')
     emails = admin[1].get(f"{BASE}applications/{rejected['id']}/emails/").json()['items']
     assert emails[0]['redacted_at'] and emails[0]['body'] == ''
     call_command('verify_audit_chain')
     call_command('encrypt_existing_pii', verify=True)
 
 
-@pytest.mark.parametrize('stage', ['applied', 'in_review', 'on_hold', 'offer', 'hired'])
-def test_open_and_hired_candidates_are_never_eligible(rejected, stage, capsys):
-    execute('UPDATE applications SET stage=%s', (stage,))
+@pytest.mark.parametrize('step', [step for step in STEPS if step != 'conducted'])
+def test_only_finished_candidates_are_eligible(rejected, step, capsys):
+    execute('UPDATE applications SET step=%s,round=1,left_step=%s', (step, 'screened' if step in CLOSED else None))
     call_command('anonymize_candidates')
-    assert '0 candidates' in capsys.readouterr().out
+    assert ('1 candidates' if step in FINISHED else '0 candidates') in capsys.readouterr().out
 
 
 def test_linked_employee_and_future_date_are_not_eligible(rejected, capsys):

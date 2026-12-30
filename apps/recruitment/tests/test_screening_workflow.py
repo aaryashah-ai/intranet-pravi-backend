@@ -4,7 +4,7 @@ import json
 import pytest
 from django.utils import timezone
 from apps.common.db.queries import execute, fetch_all, fetch_one
-from .test_reviews import post, patch, reviewers
+from .test_reviews import move, pending, post, reviewers, step  # noqa: F401
 from apps.recruitment.api.workflow_schemas import CallInput
 from apps.recruitment.services.screening import log_call
 from ninja.errors import HttpError
@@ -14,11 +14,13 @@ BASE = '/api/v1/recruitment/'
 
 
 @pytest.fixture
-def shortlisted(reviewers, submit):
-    _, application = submit()
+def shortlisted(reviewers, pending, admin):
+    """Shortlisted by the manager, so waiting for a screening call."""
+    _, application = pending
     review = fetch_one('SELECT id FROM reviews')
     response = post(reviewers[0][1], f"reviews/{review['id']}/decision/", {'decision':'shortlist'})
     assert response.status_code == 200
+    assert step(application) == 'screening_pending'
     return application
 
 
@@ -44,7 +46,7 @@ def test_call_details_and_pay_are_private(shortlisted, hr, staff, admin, reviewe
     assert response.json()['can_join_from'] == '2027-02-01'
     assert post(hr[1], path, body).json()['id'] == response.json()['id']
     assert fetch_one('SELECT COUNT(*) AS n FROM screening_calls')['n'] == 1
-    assert fetch_one('SELECT stage FROM applications')['stage'] == 'screened'
+    assert step(shortlisted) == 'screened'
     assert admin[1].get(BASE + path).status_code == 200
     assert reviewers[0][1].get(BASE + path).status_code == 403
     _, no_pay = staff(role='admin')
@@ -59,13 +61,31 @@ def test_call_details_and_pay_are_private(shortlisted, hr, staff, admin, reviewe
     ({'outcome':'call_back','callback_at':'2020-01-01T10:00:00Z'},400),
     ({'outcome':'call_back','callback_at':'2027-01-01T10:00:00'},422),
     ({'outcome':'no_answer','callback_at':'2030-01-01T00:00:00Z'},400),
-    ({'outcome':'connected'},400), ({'outcome':'no_answer','recommendation':'hold'},400),
+    ({'outcome':'connected'},400), ({'outcome':'no_answer','recommendation':'reject'},400), ({'outcome':'connected','recommendation':'hold'},422),
     ({'outcome':'connected','recommendation':'proceed','current_pay':-1},422),
     ({'outcome':'no_answer','called_by':str(uuid4())},422),
     ({'outcome':'connected','recommendation':'proceed','can_join_from':'2027-02-31'},422)])
 def test_call_validation_rolls_back(shortlisted, hr, body, code):
     response = post(hr[1], f"applications/{shortlisted['id']}/calls/", body)
     assert response.status_code == code, response.content
+    assert fetch_one('SELECT COUNT(*) AS n FROM screening_calls')['n'] == 0
+
+
+def test_pay_can_be_split_into_fixed_and_variable(shortlisted, hr):
+    path = f"applications/{shortlisted['id']}/calls/"
+    call = {'outcome':'connected','recommendation':'proceed','current_pay':900000,'current_pay_variable':100000,'expected_pay':1200000}
+    response = post(hr[1], path, call)
+    assert response.status_code == 200, response.content
+    saved = hr[1].get(BASE + path).json()['items'][0]
+    assert saved == response.json()
+    assert (saved['current_pay'], saved['current_pay_variable']) == (900000, 100000)
+    assert (saved['expected_pay'], saved['expected_pay_variable']) == (1200000, None)  # The split is optional.
+
+
+@pytest.mark.parametrize('pay', [{'current_pay':500000,'current_pay_variable':500001}, {'expected_pay_variable':1}])
+def test_variable_pay_must_fit_in_the_total(shortlisted, hr, pay):
+    body = {'outcome':'connected','recommendation':'proceed',**pay}
+    assert post(hr[1], f"applications/{shortlisted['id']}/calls/", body).status_code == 400
     assert fetch_one('SELECT COUNT(*) AS n FROM screening_calls')['n'] == 0
 
 
@@ -88,12 +108,12 @@ def test_stale_authenticated_actor_cannot_log_after_revocation(shortlisted,hr,ch
     assert fetch_one('SELECT COUNT(*) AS n FROM screening_calls')['n'] == 0
 
 
-@pytest.mark.parametrize('body,stage', [({'outcome':'connected','recommendation':'hold'},'on_hold'),
+@pytest.mark.parametrize('body,target', [({'outcome':'connected','recommendation':'proceed'},'screened'),
     ({'outcome':'connected','recommendation':'reject'},'rejected'), ({'outcome':'not_interested'},'withdrawn'),
-    ({'outcome':'no_answer'},'shortlisted')])
-def test_screening_outcomes(shortlisted, hr, body, stage):
+    ({'outcome':'no_answer'},'screening_pending')])
+def test_screening_outcomes(shortlisted, hr, body, target):
     assert post(hr[1], f"applications/{shortlisted['id']}/calls/", body).status_code == 200
-    assert fetch_one('SELECT stage FROM applications')['stage'] == stage
+    assert step(shortlisted) == target
     assert fetch_one("SELECT COUNT(*) AS n FROM email_outbox WHERE dedupe_key LIKE 'rejection:%%'")['n'] == 0
 
 
@@ -111,28 +131,7 @@ def test_callback_queue_is_scoped_and_latest_call_supersedes(shortlisted, hr, st
     assert hr[1].get(BASE + 'screening-callbacks/', query).json()['total'] == 0
 
 
-def test_disabled_screening_and_stage_conflicts(shortlisted, hr, admin):
-    patch(admin[1], 'settings/recruitment/', {'screening_call':False})
-    assert post(hr[1], f"applications/{shortlisted['id']}/calls/", {'outcome':'no_answer'}).status_code == 409
-
-
-def test_manual_stage_rules_and_withdrawn_reviews(reviewers, submit, admin):
-    _, application = submit()
-    path = f"applications/{application['id']}/stage/"
-    payload = {'request_id':str(uuid4()),'stage':'on_hold','reason':'Synthetic pause'}
-    assert post(admin[1], path, payload).status_code == 200
-    assert fetch_one('SELECT status FROM reviews')['status'] == 'withdrawn'
-    assert post(admin[1], path, payload).status_code == 200
-    assert post(admin[1], path, {'stage':'applied','reason':'Resume'}).status_code == 200
-    assert fetch_one("SELECT COUNT(*) AS n FROM reviews WHERE status='pending'")['n'] == 1
-    assert post(admin[1], path, {'stage':'applied','reason':'Bypass'}).status_code == 200
-    # The newly pending review is withdrawn and immediately replaced through the configured main.
-    assert post(admin[1], path, {'stage':'rejected','reason':'Synthetic decline'}).status_code == 200
-    assert post(admin[1], path, {'stage':'applied','reason':'Bypass'}).status_code == 409
-    assert post(admin[1], path, {'stage':'hired','reason':'Bypass'}).status_code == 422
-    assert post(admin[1], path, {'stage':'on_hold','reason':'Reconsider'}).status_code == 200
-
-
-def test_manual_changes_cannot_bypass_interview_or_hiring_workflows(shortlisted, admin):
-    execute("UPDATE applications SET stage='interviewing' WHERE id=%s", (shortlisted['id'],))
-    assert post(admin[1], f"applications/{shortlisted['id']}/stage/", {'stage':'rejected','reason':'Late change'}).status_code == 409
+def test_calls_belong_to_the_screening_step(shortlisted, hr):
+    path = f"applications/{shortlisted['id']}/calls/"
+    assert post(hr[1], path, {'outcome':'connected','recommendation':'proceed'}).status_code == 200
+    assert post(hr[1], path, {'outcome':'no_answer'}).status_code == 409

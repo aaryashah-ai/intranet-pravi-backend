@@ -10,26 +10,28 @@ from apps.common.authorization import has_permission, require_permission
 from apps.common.services.files import check_unchanged, file_response
 from apps.people.services.common import found
 from apps.recruitment.queries import applications, jobs, retention
-from apps.recruitment.services import intake, protection
+from apps.recruitment.services import intake, protection, todo
 from apps.recruitment.services import jobs as job_services
 from apps.recruitment.services.access_log import record_open
+from apps.recruitment.steps import Step
 from .schemas import (
     ApplicationDetail, ApplicationInput, ApplicationOut, ChannelOut, ChannelPatch,
     ConsentNotice, IntakeAccepted, JobCreate, JobOut, JobPatch, JobStatus, Page, PendingChannel,
-    Platform, PublicJob, RetentionCandidate, Source, Stage,
+    Platform, PublicJob, RetentionCandidate, Source, TodoOut, VersionCreate,
 )
 from .reviews import router as reviews_router
 from .screening import router as screening_router
 from .templates import router as templates_router
 from .imports import router as imports_router
 from .interviews import router as interviews_router
+from .offers import router as offers_router
 
 router = Router(tags=['recruitment'])
 public_router = Router(tags=['public careers'], auth=None)
 
 
 def require_candidate_reader(actor):
-    if not any(has_permission(actor, key) for key in ('candidates.manage', 'reviews.do', 'interviews.take')):
+    if not any(has_permission(actor, key) for key in ('candidates.manage', 'reviews.do', 'interviews.take', 'interviews.schedule')):
         raise HttpError(403, 'Permission denied')
 
 
@@ -57,6 +59,16 @@ def update_job(request, job_id: UUID, payload: JobPatch):
     return job_services.patch(request.auth, job_id, payload.model_dump(exclude_unset=True))
 
 
+@router.post('/jobs/{job_id}/versions/', response={201: JobOut})
+def open_version(request, job_id: UUID, payload: VersionCreate):
+    return Status(201, job_services.create_version(request.auth, job_id, payload.model_dump()))
+
+
+@router.get('/todo/', response=list[TodoOut])
+def my_todo(request):
+    return todo.lines(request.auth)
+
+
 @router.get('/jobs/{job_id}/channels/', response=list[ChannelOut])
 def list_channels(request, job_id: UUID):
     require_permission(request.auth, 'jobs.manage')
@@ -77,11 +89,11 @@ def channels_to_post(request, limit: int = Query(50, ge=1, le=100), offset: int 
 
 @router.get('/applications/', response=Page[ApplicationOut])
 def list_applications(request, search: str = Query('', max_length=200), job_id: UUID | None = None,
-                      department_id: UUID | None = None, stage: Stage | None = None, channel: Source | None = None,
+                      department_id: UUID | None = None, step: Step | None = None, channel: Source | None = None,
                       limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
     require_candidate_reader(request.auth)
     return applications.page(request.auth, search=search, job_id=job_id, department_id=department_id,
-                             stage=stage, channel=channel, limit=limit, offset=offset)
+                             step=step, channel=channel, limit=limit, offset=offset)
 
 
 @router.get('/applications/{application_id}/', response=ApplicationDetail)
@@ -143,3 +155,4 @@ router.add_router('', screening_router)
 router.add_router('', templates_router)
 router.add_router('', imports_router)
 router.add_router('', interviews_router)
+router.add_router('', offers_router)

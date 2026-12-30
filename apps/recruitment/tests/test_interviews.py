@@ -20,6 +20,14 @@ def make_panel(staff,role='employee',permissions=None):
     return actor,client,employee
 
 
+def to_schedule(application,round=1):
+    execute("UPDATE applications SET step='schedule_pending',round=%s WHERE id=%s",(round,application['id']))
+
+
+def step(application):
+    return fetch_one('SELECT step FROM applications WHERE id=%s',(application['id'],))['step']
+
+
 @pytest.fixture
 def setup_interviews(admin,staff,submit):
     people = [make_panel(staff),make_panel(staff)]
@@ -28,7 +36,7 @@ def setup_interviews(admin,staff,submit):
     response = admin[1].put(BASE+'settings/interviews/',config,content_type='application/json')
     assert response.status_code==200,response.content
     job,application = submit()
-    execute("UPDATE applications SET stage='screened' WHERE id=%s",(application['id'],))
+    to_schedule(application)
     return {'panel':people,'question':question,'job':job,'application':application,'config':config}
 
 
@@ -38,7 +46,14 @@ def booking(data,**values):
             'starts_at':start.isoformat(),'ends_at':(start+timedelta(hours=1)).isoformat(),**values}
 
 
+def next_round(admin,data):
+    return post(admin[1],'moves/',{'application_ids':[str(data['application']['id'])],
+                                               'from_step':'feedback_submitted','to':'schedule_pending'})
+
+
 def schedule(admin,data,**values):
+    if values.get('round',1)>1:
+        assert next_round(admin,data).status_code==200
     response = post(admin[1],f"applications/{data['application']['id']}/interviews/",booking(data,**values))
     assert response.status_code==201,response.content
     return response.json()
@@ -52,7 +67,12 @@ def feedback(data,**values):
     return {'answers':[{'question_id':data['question']['id'],'value':4}], 'note':'Synthetic private feedback', 'result':'cleared',**values}
 
 
+def confirm(data,interview,took_place=True,**values):
+    return post(data['panel'][0][1],f"interviews/{interview['id']}/confirm/",{'took_place':took_place,**values})
+
+
 def send_feedback(data,interview,**values):
+    confirm(data,interview)  # Refused when it is confirmed already or has not ended.
     return post(data['panel'][0][1],f"interviews/{interview['id']}/feedback/",feedback(data,**values))
 
 
@@ -68,7 +88,7 @@ def test_schedule_snapshot_retry_history_and_private_provider_ids(setup_intervie
     assert interview['meeting_link'] is None and 'calendar_event_id' not in interview
     assert interview['history'][0]['action']=='scheduled'
     assert interview['form_snapshot']==[data['question']]
-    assert fetch_one('SELECT stage FROM applications')['stage']=='interviewing'
+    assert step(data['application'])=='scheduled'
     data['config']['rounds'][0]['name']='New name'
     data['config']['rounds'][0]['questions']=[]
     assert admin[1].put(BASE+'settings/interviews/',data['config'],content_type='application/json').status_code==200
@@ -129,6 +149,9 @@ def test_only_panel_can_submit_one_shared_form_and_gates_next_round(setup_interv
     finish(interview)
     payload={'request_id':str(uuid4()),**feedback(data)}
     path=f"interviews/{interview['id']}/feedback/"
+    assert post(data['panel'][0][1],path,payload).status_code==409  # Not confirmed yet.
+    assert confirm(data,interview).status_code==200
+    assert step(data['application'])=='feedback_pending'
     assert post(admin[1],path,payload).status_code==403
     stranger=make_panel(staff)
     assert post(stranger[1],path,payload).status_code==404
@@ -189,6 +212,19 @@ def test_confidential_feedback_later_panel_manager_grant_and_revoke(setup_interv
     assert client.get(path).status_code==200
 
 
+def test_hr_books_moves_and_cancels(setup_interviews,staff):
+    data=setup_interviews
+    hr=staff(role='hr')
+    interview=schedule(hr,data)
+    path=f"interviews/{interview['id']}/"
+    start=timezone.now()+timedelta(days=5)
+    moved=post(hr[1],path+'reschedule/',{'reason':'Panel is busy','expected_revision':1,'panel_ids':[str(data['panel'][0][2])],
+        'starts_at':start.isoformat(),'ends_at':(start+timedelta(hours=1)).isoformat()})
+    assert moved.status_code==200,moved.content
+    assert post(hr[1],path+'cancel/',{'reason':'Candidate unavailable','expected_revision':2}).status_code==200
+    assert step(data['application'])=='schedule_pending'
+
+
 def test_skip_requires_super_admin_no_self_approval_and_allows_next_round(setup_interviews,admin,staff):
     data=setup_interviews
     interview=schedule(admin,data)
@@ -205,6 +241,11 @@ def test_skip_requires_super_admin_no_self_approval_and_allows_next_round(setup_
     assert response.json()['decision_reason']=='Cover absence'
     assert post(admin[1],decision,{'approve':True,'reason':'Again'}).status_code==409
     assert send_feedback(data,interview).status_code==409
+    # The interview itself still has to happen before HR decides.
+    assert step(data['application'])=='scheduled'
+    finish(interview)
+    assert confirm(data,interview).status_code==200
+    assert step(data['application'])=='feedback_submitted'
     assert schedule(admin,data,round=2)['round']==2
 
 
@@ -217,6 +258,8 @@ def test_super_admin_cannot_decide_own_panel_skip(setup_interviews,admin,staff):
     assert post(super_panel[1],f"feedback-skips/{request.json()['id']}/decision/",{'approve':True,'reason':'Self'}).status_code==403
     assert post(super_panel[1],f"interviews/{interview['id']}/excuse/",{'reason':'Self'}).status_code==403
     assert post(admin[1],f"interviews/{interview['id']}/excuse/",{'reason':'Approved absence'}).status_code==200
+    finish(interview)
+    assert post(super_panel[1],f"interviews/{interview['id']}/confirm/",{'took_place':True}).status_code==200
     assert schedule(admin,data,round=2)['round']==2
 
 
@@ -225,6 +268,10 @@ def test_super_admin_only_panel_is_optional_and_no_automatic_skip(setup_intervie
     super_panel=make_panel(staff,role='super_admin')
     interview=schedule(admin,data,panel_ids=[str(super_panel[2])])
     assert not interview['feedback_required']
+    finish(interview)
+    assert post(super_panel[1],f"interviews/{interview['id']}/confirm/",{'took_place':True}).status_code==200
+    assert step(data['application'])=='feedback_submitted'
+    assert post(super_panel[1],f"interviews/{interview['id']}/feedback/",feedback(data)).status_code==201  # Still welcome.
     assert schedule(admin,data,round=2)['round']==2
     assert fetch_one('SELECT COUNT(*) AS n FROM feedback_skips')['n']==0
 
@@ -264,35 +311,6 @@ def test_form_editor_can_edit_questions_but_not_workflow(setup_interviews,admin,
     assert response.status_code==200,response.content
     assert schedule(admin,data)['form_snapshot']==[question]
     assert hr.put(BASE+'interview-rounds/1/questions/',{'questions':[question,question]},content_type='application/json').status_code==400
-
-
-def test_hiring_gate_rejected_feedback_hold_and_no_auto_rejection_email(setup_interviews,admin):
-    data=setup_interviews
-    interview=schedule(admin,data)
-    path=f"applications/{data['application']['id']}/hiring-decision/"
-    assert post(admin[1],path,{'stage':'offer','reason':'Ready'}).status_code==409
-    finish(interview)
-    assert send_feedback(data,interview,result='rejected').status_code==201
-    # A submitted negative result is retained for HR's decision; it is not an automatic rejection.
-    assert post(admin[1],f"applications/{data['application']['id']}/interviews/",booking(data,round=2)).status_code==201
-    assert post(admin[1],path,{'stage':'on_hold','reason':'Reconsider'}).status_code==200
-    assert post(admin[1],path,{'stage':'interviewing','reason':'Resume'}).status_code==200
-    assert post(admin[1],path,{'stage':'rejected','reason':'Not selected'}).status_code==200
-    assert fetch_one("SELECT COUNT(*) AS n FROM email_outbox WHERE dedupe_key LIKE 'rejection:%%'")['n']==0
-
-
-def test_offer_then_hired_after_completed_configured_rounds(setup_interviews,admin):
-    data=setup_interviews
-    interview=schedule(admin,data)
-    finish(interview)
-    assert send_feedback(data,interview).status_code==201
-    second=schedule(admin,data,round=2)
-    finish(second)
-    assert send_feedback(data,second,answers=[]).status_code==201
-    path=f"applications/{data['application']['id']}/hiring-decision/"
-    assert post(admin[1],path,{'stage':'hired','reason':'Skip offer'}).status_code==409
-    assert post(admin[1],path,{'stage':'offer','reason':'Offer approved'}).status_code==200
-    assert post(admin[1],path,{'stage':'hired','reason':'Offer accepted'}).status_code==200
 
 
 def test_daily_working_day_digest_dedup_both_panel_members_and_stop(setup_interviews,admin,monkeypatch):

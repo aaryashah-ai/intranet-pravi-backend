@@ -5,12 +5,11 @@ from uuid import UUID
 from ninja import Schema
 from pydantic import Field, StringConstraints, field_validator
 from apps.people.api.schemas import Input, Name, ShortText, Page
+from apps.recruitment.steps import Step
 
 JobStatus = Literal['draft', 'open', 'on_hold', 'closed']
 Platform = Literal['career_page', 'linkedin', 'indeed']
 ChannelStatus = Literal['to_post', 'live', 'closed']
-Stage = Literal['applied', 'in_review', 'shortlisted', 'screened', 'interviewing', 'offer',
-                'hired', 'on_hold', 'rejected', 'withdrawn']
 Source = Literal['career_page', 'linkedin', 'indeed', 'referral', 'email', 'import']
 Slug = Annotated[str, StringConstraints(pattern=r'^[a-z0-9]+(?:-[a-z0-9]+)*$', max_length=120)]
 Description = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=30000)]
@@ -23,6 +22,7 @@ class JobCreate(Input):
     location: Name
     description: Description
     hiring_manager_id: UUID | None = None
+    hr_owner_id: UUID | None = None
     status: JobStatus = 'draft'
 
 
@@ -32,7 +32,12 @@ class JobPatch(Input):
     location: Name | None = None
     description: Description | None = None
     hiring_manager_id: UUID | None = None
+    hr_owner_id: UUID | None = None
     status: JobStatus | None = None
+
+
+class VersionCreate(JobCreate):
+    """The same job opened again, with its own postings and candidates."""
 
 
 class PublicJob(Schema):
@@ -47,9 +52,13 @@ class JobOut(PublicJob):
     id: UUID
     department_id: UUID
     hiring_manager_id: UUID | None
+    hr_owner_id: UUID | None
+    version_of: UUID | None  # Empty on the first version.
+    version_no: int
     status: JobStatus
     created_by: UUID
     created_at: datetime
+    opened_at: datetime | None  # Empty while it was never open.
     closed_at: datetime | None
     candidate_count: int
 
@@ -134,8 +143,31 @@ class ApplicationOut(Schema):
     job_title: str
     department_id: UUID
     department_name: str
+    job_status: JobStatus
+    job_location: str
+    job_opened_at: datetime | None
+    job_closed_at: datetime | None
+    version_of: UUID | None
+    version_no: int
+    hr_owner_id: UUID | None
+    hiring_manager_id: UUID | None
     channel: Source
-    stage: Stage
+    step: Step
+    step_since: datetime
+    round: int | None
+    left_step: Step | None  # Where a rejected or withdrawn candidate returns to.
+    # Who has the candidate now: employees, or the account of the HR person in charge. Empty means all of HR.
+    holder_ids: list[UUID]
+    reviewer_id: UUID | None  # Who is shortlisting them now.
+    # The last question whether they may be interviewed: who was asked, and the answer.
+    approver_id: UUID | None
+    approval: Literal['pending', 'approved', 'declined'] | None
+    approval_reason: str | None
+    offer_call: str | None
+    offer_called_at: datetime | None
+    offer_email: str | None
+    joining_on: date | None
+    joined_at: datetime | None
     applied_at: datetime
     updated_at: datetime
     full_name: str
@@ -149,6 +181,25 @@ class ApplicationOut(Schema):
     degree: str | None
     masters: str | None
     resumes: list[ResumeOut] = Field(default_factory=list)
+
+
+class TodoOut(Schema):
+    """One line of work for the signed-in person."""
+    kind: Literal['applied', 'shortlist', 'screening', 'callback', 'screened', 'approval', 'schedule', 'interview', 'confirm', 'feedback',
+                  'skip_request', 'decide', 'offer_call', 'offer_email', 'offer_email_failed', 'offer_answer', 'on_hold',
+                  'joining', 'posting']
+    job_id: UUID
+    job_title: str
+    version_no: int
+    versions: int
+    step: Step | None
+    round: int | None
+    count: int
+    since: datetime
+    # The candidate to open. For several people it is the one waiting longest.
+    application_id: UUID | None
+    candidate_name: str | None
+    interview_id: UUID | None
 
 
 class ApplicationDetail(ApplicationOut):

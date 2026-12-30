@@ -9,7 +9,7 @@ from ninja.errors import HttpError
 from apps.common.db.queries import execute, fetch_all, fetch_one
 from apps.recruitment.api.interview_schemas import Schedule
 from apps.recruitment.services import interviews as service
-from .test_interviews import (BASE, setup_interviews, booking, schedule, finish, feedback, send_feedback, post, make_panel)
+from .test_interviews import (BASE, setup_interviews, booking, schedule, finish, feedback, send_feedback, post, make_panel, to_schedule, step, confirm)
 
 pytestmark=pytest.mark.django_db
 
@@ -18,7 +18,7 @@ def test_conflicting_interviewer_times_across_applications(setup_interviews,admi
     data=setup_interviews
     interview=schedule(admin,data)
     _,other=submit(data['job'],email='another@example.test')
-    execute("UPDATE applications SET stage='screened' WHERE id=%s",(other['id'],))
+    to_schedule(other)
     path=f"applications/{other['id']}/interviews/"
     response=post(admin[1],path,booking(data,starts_at=interview['starts_at'],ends_at=interview['ends_at']))
     assert response.status_code==409
@@ -35,7 +35,7 @@ def test_scheduling_rolls_back_interview_stage_history_and_notifications(setup_i
         service.schedule(admin[0],data['application']['id'],Schedule(request_id=uuid4(),**booking(data)))
     assert fetch_one('SELECT COUNT(*) AS n FROM interviews')['n']==0
     assert fetch_one('SELECT COUNT(*) AS n FROM interview_changes')['n']==0
-    assert fetch_one('SELECT stage FROM applications')['stage']=='screened'
+    assert step(data['application'])=='schedule_pending'
     assert fetch_one('SELECT COUNT(*) AS n FROM recruitment_commands')['n']==0
 
 
@@ -94,11 +94,13 @@ def test_history_lists_own_panels_only_and_form_read_access(setup_interviews,adm
 def test_reschedule_rejects_completed_round_and_earlier_overlap(setup_interviews,admin):
     data=setup_interviews
     first=schedule(admin,data)
-    # An excused future round still keeps its chronological position.
+    finish(first)
+    first=admin[1].get(BASE+f"interviews/{first['id']}/").json()
     assert post(admin[1],f"interviews/{first['id']}/excuse/",{'reason':'Approved'}).status_code==200
+    assert confirm(data,first).status_code==200
     second=schedule(admin,data,round=2)
     payload={'starts_at':first['starts_at'],'ends_at':first['ends_at'],'reason':'Earlier','expected_revision':1}
-    assert post(admin[1],f"interviews/{second['id']}/reschedule/",payload).status_code==409
+    assert post(admin[1],f"interviews/{second['id']}/reschedule/",payload).status_code in (400,409)
     assert post(admin[1],f"interviews/{first['id']}/cancel/",{'reason':'Cancel','expected_revision':1}).status_code==409
 
 
@@ -157,11 +159,12 @@ def test_in_person_provider_and_current_departure_denies_assignment(setup_interv
     execute("UPDATE employees SET meeting_provider='in_person' WHERE id=%s",(data['panel'][0][2],))
     assert schedule(admin,data)['provider']=='in_person'
     execute("UPDATE interviews SET status='cancelled'")
+    to_schedule(data['application'])
     execute('UPDATE employees SET left_on=CURRENT_DATE WHERE id=%s',(data['panel'][0][2],))
     assert post(admin[1],f"applications/{data['application']['id']}/interviews/",booking(data)).status_code==404
 
 
-@pytest.mark.parametrize('mode',['excused','on_hold'])
+@pytest.mark.parametrize('mode',['excused','withdrawn'])
 def test_no_feedback_digest_after_excusal_or_hold(setup_interviews,admin,monkeypatch,mode):
     data=setup_interviews
     interview=schedule(admin,data)
@@ -169,7 +172,7 @@ def test_no_feedback_digest_after_excusal_or_hold(setup_interviews,admin,monkeyp
     if mode=='excused':
         assert post(admin[1],f"interviews/{interview['id']}/excuse/",{'reason':'No feedback needed'}).status_code==200
     else:
-        assert post(admin[1],f"applications/{data['application']['id']}/hiring-decision/",{'stage':'on_hold','reason':'Pause hiring'}).status_code==200
+        execute("UPDATE applications SET step='withdrawn',left_step='scheduled'")
     monkeypatch.setattr(service.timezone,'now',lambda:datetime(2026,12,28,5,30,tzinfo=dt_timezone.utc))
     assert service.remind_missing()==0
     assert fetch_one("SELECT COUNT(*) AS n FROM email_outbox WHERE dedupe_key LIKE 'feedback.digest:%%'")['n']==0

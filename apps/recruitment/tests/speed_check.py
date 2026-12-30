@@ -45,13 +45,14 @@ def busy_office(client, settings):
     with connection.cursor() as cursor:
         cursor.executemany(f"""INSERT INTO candidates (id,full_name,delete_after,{','.join(sealed)})
             VALUES (%s,%s,current_date+(%s-5000),{','.join(['%s'] * len(sealed))})""", rows)
-    execute("""INSERT INTO applications (candidate_id,job_id,channel,stage,applied_at)
-        SELECT c.id,j.id,'career_page',(ARRAY['applied','in_review','shortlisted','rejected','withdrawn'])[1+c.n%%5],
+    execute("""INSERT INTO applications (candidate_id,job_id,channel,step,left_step,applied_at)
+        SELECT c.id,j.id,'career_page',(ARRAY['applied','shortlist_pending','screening_pending','rejected','withdrawn'])[1+c.n%%5],
+            CASE WHEN c.n%%5>2 THEN 'applied' END,
             now()-c.n*interval '1 minute'
         FROM (SELECT id,row_number() OVER (ORDER BY id) AS n FROM candidates) c
         JOIN (SELECT id,row_number() OVER (ORDER BY id) AS n FROM jobs) j ON j.n=1+c.n/5%%%s""", (JOBS,))
     execute("""INSERT INTO reviews (application_id,reviewer_id,assigned_by,batch_id,due_at)
-        SELECT id,%s,%s,gen_random_uuid(),now()+interval '2 days' FROM applications WHERE stage='in_review'""",
+        SELECT id,%s,%s,gen_random_uuid(),now()+interval '2 days' FROM applications WHERE step='shortlist_pending'""",
         (employee, owner))
     execute('ANALYZE')
     return owner, reviewer
@@ -60,11 +61,11 @@ def busy_office(client, settings):
 def test_pages_stay_fast(busy_office, client):
     owner, reviewer = busy_office
     recruitment = '/api/v1/recruitment/'
-    application = fetch_one("SELECT id FROM applications WHERE stage='in_review' LIMIT 1")['id']
+    application = fetch_one("SELECT id FROM applications WHERE step='shortlist_pending' LIMIT 1")['id']
     pages = [
-        (owner, recruitment + 'jobs/?limit=100'), (owner, recruitment + 'applications/?limit=100'),
+        (owner, recruitment + 'jobs/?limit=100'), (owner, recruitment + 'applications/?limit=100'), (owner, recruitment + 'todo/'), (reviewer, recruitment + 'todo/'),
         (owner, recruitment + 'applications/?limit=100&offset=9900'), (owner, recruitment + 'applications/?search=person%20999'),
-        (owner, recruitment + 'applications/?search=person777@speed.test'), (owner, recruitment + 'applications/?stage=rejected'),
+        (owner, recruitment + 'applications/?search=person777@speed.test'), (owner, recruitment + 'applications/?step=rejected'),
         (owner, recruitment + f'applications/{application}/'), (owner, recruitment + 'retention/'),
         (owner, '/api/v1/pending-work/'), (owner, '/api/v1/careers/jobs/?limit=100'),
         (reviewer, recruitment + 'applications/?limit=100'), (reviewer, recruitment + 'reviews/mine/'),

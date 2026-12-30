@@ -19,7 +19,7 @@ from apps.common.db.management.commands import authorize_interview_calendar as a
 from apps.common.db.queries import execute, fetch_all, fetch_one
 from apps.recruitment.queries import interview_sync as q
 from apps.recruitment.services.interview_sync import MAX_ATTEMPTS, sync_pending
-from .test_interviews import BASE, booking, finish, post, schedule, setup_interviews  # noqa: F401
+from .test_interviews import to_schedule, BASE, booking, finish, post, schedule, setup_interviews  # noqa: F401
 
 pytestmark = pytest.mark.django_db
 
@@ -340,7 +340,7 @@ def test_unexpected_error_does_not_stop_other_interviews(setup_interviews, admin
     data = setup_interviews
     first = schedule(admin, data)
     _, application = submit(job=data['job'], email='second@example.test')
-    execute("UPDATE applications SET stage='screened' WHERE id=%s", (application['id'],))
+    to_schedule(application)
     start = timezone.now() + timedelta(days=9)
     second = schedule(admin, {**data, 'application': application}, starts_at=start.isoformat(),
                       ends_at=(start + timedelta(hours=1)).isoformat())
@@ -359,11 +359,11 @@ def test_unexpected_error_does_not_stop_other_interviews(setup_interviews, admin
 def test_only_live_candidates_are_invited_but_cancellation_always_works(setup_interviews, admin, providers):
     data = setup_interviews
     interview = schedule(admin, data)
-    execute("UPDATE applications SET stage='on_hold'")
+    execute("UPDATE applications SET step='on_hold'")
     assert sync_pending() == (0, 0)
-    execute("UPDATE applications SET stage='interviewing'")
+    execute("UPDATE applications SET step='scheduled'")
     assert sync_pending() == (1, 0)
-    execute("UPDATE applications SET stage='rejected'")
+    execute("UPDATE applications SET step='rejected',left_step='scheduled'")
     start = timezone.now() + timedelta(days=5)
     assert post(admin[1], f"interviews/{interview['id']}/reschedule/", {
         'expected_revision': 1, 'reason': 'x', 'starts_at': start.isoformat(),
@@ -401,7 +401,7 @@ def test_zoom_host_capacity(setup_interviews, admin, staff, submit, providers, s
     first = post(admin[1], path.format(data['application']['id']), {**values, 'panel_ids': values['panel_ids'][:1]}).json()
     execute("UPDATE employees SET meeting_provider='zoom'")
     _, application = submit(job=data['job'], email='second@example.test')
-    execute("UPDATE applications SET stage='screened' WHERE id=%s", (application['id'],))
+    to_schedule(application)
     other = {**values, 'panel_ids': values['panel_ids'][1:]}
     response = post(admin[1], path.format(application['id']), other)
     assert response.status_code == 409 and 'Zoom host' in response.content.decode()

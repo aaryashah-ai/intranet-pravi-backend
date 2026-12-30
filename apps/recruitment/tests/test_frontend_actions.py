@@ -4,8 +4,8 @@ from uuid import uuid4
 import pytest
 
 from apps.common.db.queries import execute, fetch_all, fetch_one
-from .test_interviews import booking, finish, make_panel, post, schedule, setup_interviews  # noqa: F401
-from .test_reviews import make_reviewer, reviewers  # noqa: F401
+from .test_interviews import booking, make_panel, post, schedule, setup_interviews, to_schedule  # noqa: F401
+from .test_reviews import make_reviewer, reviewers, send  # noqa: F401
 
 pytestmark = pytest.mark.django_db
 PATH = 'reviews/assign-selected/'
@@ -16,9 +16,11 @@ def share(reviewer, *applications):
 
 
 @pytest.fixture
-def three(reviewers, submit):  # noqa: F811
+def three(reviewers, submit, admin):  # noqa: F811
     job, first = submit()
-    return [first, *(submit(job, email=f'person{n}@example.test')[1] for n in range(2))]
+    rows = [first, *(submit(job, email=f'person{n}@example.test')[1] for n in range(2))]
+    send(admin[1], reviewers[0], *rows)
+    return rows
 
 
 def reviewer_of(application):
@@ -46,7 +48,7 @@ def test_bad_assignments_change_nothing(reviewers, three, admin, staff):  # noqa
     assert post(admin[1], PATH, {'shares': [share(not_a_reviewer, three[0])]}).status_code == 400
     assert post(admin[1], PATH, {'shares': [share(helper, three[0], {'id': uuid4()})]}).status_code == 404
     assert post(helper[1], PATH, {'shares': [share(helper, three[0])]}).status_code == 403
-    execute("UPDATE applications SET stage='screened' WHERE id=%s", (three[2]['id'],))
+    execute("UPDATE applications SET step='screened' WHERE id=%s", (three[2]['id'],))
     assert post(admin[1], PATH, {'shares': [share(helper, three[0], three[2])]}).status_code == 409
     assert [reviewer_of(row) for row in three] == before
 
@@ -86,6 +88,6 @@ def test_new_interviewer_must_be_free(setup_interviews, admin, staff, submit):  
     interview = schedule(admin, data)
     busy = make_panel(staff)
     _, second = submit(data['job'], email='second@example.test')
-    execute("UPDATE applications SET stage='screened' WHERE id=%s", (second['id'],))
+    to_schedule(second)
     schedule(admin, {**data, 'application': second, 'panel': [busy]})
     assert move(admin, data, interview, panel_ids=[str(busy[2])]).status_code == 409
