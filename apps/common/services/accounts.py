@@ -1,6 +1,5 @@
-"""Account provisioning and per-user permission mutations using raw SQL."""
+"""Account provisioning, role access and additional access using raw SQL."""
 
-import json
 from uuid import UUID
 
 from ninja.errors import HttpError
@@ -24,9 +23,55 @@ def require_account_manager(actor: AuthenticatedUser, target_role: str | None = 
     raise HttpError(403, "Permission denied")
 
 
+def _held(user_id: UUID) -> set[str]:
+    return {row["key"] for row in fetch_all(
+        """SELECT p.key FROM user_permissions up
+        JOIN permissions p ON p.id = up.permission_id WHERE up.user_id = %s""", (user_id,))}
+
+
+def _comes_with(role: str | None) -> set[str]:
+    return {row["key"] for row in fetch_all("SELECT key FROM permissions WHERE default_roles ? %s", (role,))}
+
+
+def _switch(actor: AuthenticatedUser, user_id: UUID, key: str, enabled: bool) -> None:
+    """Store one permission change and its audit record. Callers check who may do this."""
+    if enabled:
+        changed = execute(
+            """INSERT INTO user_permissions (user_id, permission_id, granted_by)
+            SELECT %s, id, %s FROM permissions WHERE key = %s
+            ON CONFLICT (user_id, permission_id) DO NOTHING""", (user_id, actor.id, key))
+    else:
+        changed = execute(
+            """DELETE FROM user_permissions WHERE user_id = %s
+            AND permission_id = (SELECT id FROM permissions WHERE key = %s)""", (user_id, key))
+    if changed:
+        record_event(actor_id=actor.id, action="permission.granted" if enabled else "permission.revoked",
+                     entity="users", entity_id=user_id,
+                     old_value={"permission": key, "enabled": not enabled},
+                     new_value={"permission": key, "enabled": enabled})
+
+
+@audited_transaction
+def apply_role_access(actor: AuthenticatedUser, *, target_user_id: UUID, role: str,
+                      previous_role: str | None = None) -> None:
+    """Give everything the role comes with and take away what only the previous role gave.
+
+    Additional access from a super admin stays, apart from calls.log, which only HR may hold.
+    """
+    require_account_manager(actor, role)
+    held, wanted = _held(target_user_id), _comes_with(role)
+    lost = _comes_with(previous_role) - wanted
+    if role != "hr":
+        lost.add("calls.log")
+    for key in sorted(held & lost):
+        _switch(actor, target_user_id, key, False)
+    for key in sorted(wanted - held):
+        _switch(actor, target_user_id, key, True)
+
+
 @audited_transaction
 def create_account(actor: AuthenticatedUser, *, email: str, name: str, role: str) -> UUID:
-    """Create an account and grant permissions whose default_roles include its role."""
+    """Create an account with the access its role comes with."""
     if role not in ASSIGNABLE_ROLES:
         raise HttpError(400, "Invalid role")
     require_account_manager(actor, role)
@@ -46,27 +91,9 @@ def create_account(actor: AuthenticatedUser, *, email: str, name: str, role: str
         (normalized_email, normalized_name, role),
     )
     user_id = row["id"]
-
-    execute(
-        """
-        INSERT INTO user_permissions (user_id, permission_id, granted_by)
-        SELECT %s, p.id, %s
-        FROM permissions AS p
-        WHERE p.default_roles ? %s
-        """,
-        (user_id, actor.id, role),
-    )
-    granted = fetch_all(
-        """SELECT p.key FROM user_permissions up
-        JOIN permissions p ON p.id = up.permission_id WHERE up.user_id = %s""",
-        (user_id,),
-    )
     record_event(actor_id=actor.id, action="account.created", entity="users",
                  entity_id=user_id, old_value={}, new_value={"role": role, "is_active": True})
-    for permission in granted:
-        record_event(actor_id=actor.id, action="permission.granted", entity="users",
-                     entity_id=user_id, old_value={"permission": permission["key"], "enabled": False},
-                     new_value={"permission": permission["key"], "enabled": True})
+    apply_role_access(actor, target_user_id=user_id, role=role)
     return user_id
 
 
@@ -78,7 +105,7 @@ def set_user_permission(
     permission_key: str,
     enabled: bool,
 ) -> None:
-    """Grant or revoke one permission while enforcing actor and target limits."""
+    """Give or remove additional access, on top of what the role comes with. Only super admins may."""
     if actor.id == target_user_id:
         raise HttpError(403, "You cannot change your own permissions")
     lock_people_graph()
@@ -90,54 +117,19 @@ def set_user_permission(
     if target is None:
         raise HttpError(404, "User not found")
     require_account_manager(actor, target["role"])
+    if actor.role != "super_admin":
+        raise HttpError(403, "Only a super admin can change additional access")
 
-    permission = fetch_one(
-        "SELECT id, default_roles FROM permissions WHERE key = %s",
-        (permission_key,),
-    )
-    if permission is None:
+    if fetch_one("SELECT 1 AS found FROM permissions WHERE key = %s", (permission_key,)) is None:
         raise HttpError(404, "Permission not found")
-    if enabled and permission_key == "calls.log" and target["role"] != "hr":
-        raise HttpError(400, "The calls.log permission is only available to HR accounts")
-    default_roles = permission["default_roles"]
-    if isinstance(default_roles, str):
-        default_roles = json.loads(default_roles)
-    if (actor.role != "super_admin" and not has_permission(actor, permission_key)
-            and target["role"] not in default_roles):
-        raise HttpError(403, "You cannot grant or revoke a permission you do not hold")
-
-    target_permissions = {
-        row["key"] for row in fetch_all(
-            """SELECT p.key FROM user_permissions up
-            JOIN permissions p ON p.id = up.permission_id WHERE up.user_id = %s""",
-            (target_user_id,),
-        )
-    }
-    if enabled and permission_key == "calls.log" and "pay.view" not in target_permissions:
-        raise HttpError(400, "Grant pay.view before calls.log")
-    if not enabled and permission_key == "pay.view" and "calls.log" in target_permissions:
-        raise HttpError(400, "Revoke calls.log before pay.view")
-
-    if enabled:
-        changed = execute(
-            """
-            INSERT INTO user_permissions (user_id, permission_id, granted_by)
-            VALUES (%s, %s, %s)
-            ON CONFLICT (user_id, permission_id) DO NOTHING
-            """,
-            (target_user_id, permission["id"], actor.id),
-        )
-    else:
-        changed = execute(
-            "DELETE FROM user_permissions WHERE user_id = %s AND permission_id = %s",
-            (target_user_id, permission["id"]),
-        )
-    if changed:
-        record_event(actor_id=actor.id,
-                     action="permission.granted" if enabled else "permission.revoked",
-                     entity="users", entity_id=target_user_id,
-                     old_value={"permission": permission_key, "enabled": not enabled},
-                     new_value={"permission": permission_key, "enabled": enabled})
+    if not enabled and permission_key in _comes_with(target["role"]):
+        raise HttpError(400, "This access comes with the role. Change the role to remove it")
+    if enabled and permission_key == "calls.log":
+        if target["role"] != "hr":
+            raise HttpError(400, "The calls.log permission is only available to HR accounts")
+        if "pay.view" not in _held(target_user_id):
+            raise HttpError(400, "Grant pay.view before calls.log")
+    _switch(actor, target_user_id, permission_key, enabled)
 
 
 @audited_transaction

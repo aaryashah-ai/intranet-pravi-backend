@@ -115,6 +115,14 @@ def test_main_page_opens_the_choice_of_demo_people_and_allows_switching(client, 
     call_command('seed_demo', stdout=again)
     assert 'already there' in again.getvalue()
 
+    # Earlier leave can be added to the same people later, once.
+    before = fetch_all('SELECT employee_id, SUM(days) AS balance FROM leave_entries GROUP BY 1 ORDER BY 1')
+    assert all(row['balance'] >= 0 for row in before)
+    again = StringIO()
+    call_command('seed_demo', '--history', stdout=again)
+    assert 'Added 0 earlier' in again.getvalue()
+    assert fetch_all('SELECT employee_id, SUM(days) AS balance FROM leave_entries GROUP BY 1 ORDER BY 1') == before
+
 
 def test_demo_super_admin_is_listed_and_leads_the_company(client, account, settings):
     call_command('bootstrap_super_admin', email='demo.owner@example.test', name='Aditi Sharma', stdout=StringIO())

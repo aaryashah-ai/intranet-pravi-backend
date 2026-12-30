@@ -5,7 +5,7 @@ from ninja.errors import HttpError
 
 from apps.common.authorization import require_permission
 from apps.common.services.accounts import (
-    create_account, deactivate_account, require_account_manager, set_user_permission,
+    apply_role_access, create_account, deactivate_account, require_account_manager, set_user_permission,
 )
 from apps.people.queries import users
 from .common import audit_change, found, nonnull, write_transaction
@@ -19,13 +19,8 @@ def detail(actor, user_id):
 
 
 def apply_permissions(actor, user_id, changes):
-    # Respect calls.log -> pay.view regardless of JSON object key order.
-    ordered = sorted(changes, key=lambda key: (
-        0 if key == "calls.log" and not changes[key] else
-        1 if key == "pay.view" and changes[key] else
-        3 if key == "pay.view" and not changes[key] else 2, key,
-    ))
-    for key in ordered:
+    # calls.log needs pay.view, whatever the order of the JSON keys.
+    for key in sorted(changes, key=lambda key: (key != "pay.view", key)):
         set_user_permission(actor, target_user_id=user_id, permission_key=key, enabled=changes[key])
 
 
@@ -62,13 +57,10 @@ def patch_user(actor, user_id, changes):
             raise HttpError(403, "You cannot change your own role")
         if old["role"] == "super_admin" and old["is_active"] and users.active_super_admin_count() <= 1:
             raise HttpError(409, "At least one active super admin must remain")
-    permission_changes = dict(changes.get("permissions", {}))
-    if new["role"] != "hr" and "calls.log" in users.get_permissions(user_id):
-        set_user_permission(actor, target_user_id=user_id, permission_key="calls.log", enabled=False)
-        if permission_changes.get("calls.log") is False:
-            permission_changes.pop("calls.log")
     users.update(user_id, name=new["name"], role=new["role"])
-    apply_permissions(actor, user_id, permission_changes)
+    if "role" in changes and user_id != actor.id:
+        apply_role_access(actor, target_user_id=user_id, role=new["role"], previous_role=old["role"])
+    apply_permissions(actor, user_id, changes.get("permissions", {}))
     audit_change(actor, entity="users", entity_id=user_id, old=old, new=new)
     return detail(actor, user_id)
 

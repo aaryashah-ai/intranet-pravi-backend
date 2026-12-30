@@ -17,7 +17,8 @@ def page(*, limit, offset):
 
 
 def permission_catalog():
-    return fetch_all("SELECT key, name, description FROM permissions ORDER BY key")
+    return fetch_all("""SELECT key, name, description,
+        ARRAY(SELECT jsonb_array_elements_text(default_roles)) AS default_roles FROM permissions ORDER BY key""")
 
 
 def update(user_id, *, name, role):

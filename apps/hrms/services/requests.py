@@ -11,6 +11,7 @@ from ninja.errors import HttpError
 
 from apps.common.authentication import AuthenticatedUser
 from apps.common.authorization import has_permission, require_permission
+from apps.common.db.rls import rls_context
 from apps.common.services.audit import audited_transaction, record_event
 from apps.hrms.queries import employees as employee_queries
 from apps.hrms.queries import holidays as holiday_queries
@@ -18,10 +19,12 @@ from apps.hrms.queries import ledger as ledger_queries
 from apps.hrms.queries import requests as request_queries
 from apps.hrms.services import notifications as notification_service
 from apps.hrms.services.approver import resolve_approver
+from apps.hrms.services.documents import attach_documents
 from apps.hrms.services.leave_rules import (
     ALLOWED_LEAVE_STATUSES,
     ANNUAL_LEAVE,
     BIRTHDAY_LEAVE,
+    FULL_DAY,
     LEAVE_MANAGE_PERMISSION,
     calculate_working_days,
     birthday_in,
@@ -50,6 +53,7 @@ def submit_leave_request(
     *,
     from_day: date,
     to_day: date,
+    day_part: str = FULL_DAY,
     reason: str,
     cc_employee_ids: Sequence[UUID] = (),
 ) -> dict:
@@ -70,6 +74,8 @@ def submit_leave_request(
         raise HttpError(400, "Leave reason is required")
     if to_day < from_day:
         raise HttpError(400, "End date cannot be earlier than start date")
+    if day_part != FULL_DAY and from_day != to_day:
+        raise HttpError(400, "Half-day leave is for one day")
 
     if (to_day - from_day).days > MAX_REQUEST_SPAN_DAYS:
         raise HttpError(400, "Leave range cannot exceed 366 days")
@@ -77,11 +83,11 @@ def submit_leave_request(
     if from_day < earliest_leave_start(today):
         raise HttpError(400, "Leave start date is outside the allowed backdate window")
 
-    breakdown = calculate_working_days(from_day, to_day, days_off(employee["id"], from_day, to_day))
+    breakdown = calculate_working_days(from_day, to_day, days_off(employee["id"], from_day, to_day), day_part)
     if breakdown.working_days <= Decimal("0.00"):
         raise HttpError(400, "Selected range contains no working days")
 
-    if request_queries.has_overlapping_request(employee["id"], from_day, to_day):
+    if request_queries.has_overlapping_request(employee["id"], from_day, to_day, day_part):
         raise HttpError(409, "Leave request overlaps an existing pending or approved request")
 
     available = ledger_queries.get_employee_balance(employee["id"])
@@ -110,6 +116,7 @@ def submit_leave_request(
         employee_id=employee["id"],
         from_day=from_day,
         to_day=to_day,
+        day_part=day_part,
         days=breakdown.working_days,
         reason=cleaned_reason,
         approver_id=approver_id,
@@ -129,6 +136,7 @@ def submit_leave_request(
             "approver_id": str(approver_id),
             "from_day": from_day.isoformat(),
             "to_day": to_day.isoformat(),
+            "day_part": day_part,
             "days": str(breakdown.working_days),
             "status": "pending",
             "escalated": escalated_at is not None,
@@ -145,6 +153,7 @@ def list_requests(
     actor: AuthenticatedUser,
     *,
     scope: str = "mine",
+    employee_id: UUID | None = None,
     status: str | None = None,
     leave_type: str | None = None,
     from_day: date | None = None,
@@ -162,26 +171,28 @@ def list_requests(
     if scope == "all":
         if not has_permission(actor, LEAVE_MANAGE_PERMISSION):
             raise HttpError(403, "Permission denied")
-        return request_queries.list_leave_requests(
-            status=status, leave_type=leave_type, from_day=from_day, to_day=to_day, limit=limit, offset=offset
-        )
-
-    if scope != "mine":
+    elif scope == "mine":
+        if employee_id is not None:
+            raise HttpError(400, "employee_id needs scope=team or scope=all")
+        emp = employee_queries.get_employee_by_user_id(actor.id)
+        if emp is None:
+            raise HttpError(403, "Employee profile required")
+        employee_id = emp["id"]
+    elif scope != "team":
         raise HttpError(400, "Invalid scope")
 
-    emp = employee_queries.get_employee_by_user_id(actor.id)
-    if emp is None:
-        raise HttpError(403, "Employee profile required")
-
-    return request_queries.list_leave_requests(
-        employee_id=emp["id"],
-        status=status,
-        leave_type=leave_type,
-        from_day=from_day,
-        to_day=to_day,
-        limit=limit,
-        offset=offset,
-    )
+    with rls_context(actor.id):
+        rows = request_queries.list_leave_requests(
+            employee_id=employee_id,
+            managed_only=scope == "team",
+            status=status,
+            leave_type=leave_type,
+            from_day=from_day,
+            to_day=to_day,
+            limit=limit,
+            offset=offset,
+        )
+        return attach_documents(actor, rows)
 
 
 def get_request_detail(actor: AuthenticatedUser, *, request_id: UUID) -> dict:
@@ -195,11 +206,14 @@ def get_request_detail(actor: AuthenticatedUser, *, request_id: UUID) -> dict:
     is_approver = actor_emp_id == detail["approver_id"]
     is_cc = actor_emp_id is not None and request_queries.is_cc_recipient(request_id, actor_emp_id)
     is_admin = has_permission(actor, LEAVE_MANAGE_PERMISSION)
+    # A request can go to HR while the manager is away. The manager can still read it.
+    is_manager = actor_emp_id is not None and employee_queries.is_manager_of(actor_emp_id, detail["employee_id"])
 
-    if not (is_owner or is_approver or is_cc or is_admin):
+    if not (is_owner or is_approver or is_cc or is_admin or is_manager):
         raise HttpError(403, "Permission denied")
 
-    if not (is_owner or is_approver or is_admin):
+    detail, = attach_documents(actor, [detail])
+    if not (is_owner or is_approver or is_admin or is_manager):
         # Copied colleagues need the dates and status. Reasons can hold health or family details.
         return {**detail, "reason": None, "decision_note": None, "history": []}
     detail["history"] = request_queries.list_request_audit_history(request_id)

@@ -11,6 +11,7 @@ What the backend protects, how to deploy it, and which jobs to run.
 | Candidate email lookup | HMAC-SHA256, exact match only |
 | Résumé files | SHA-256 checked on every download |
 | Audit events | HMAC-SHA256 chain; edits and deletions are detectable |
+| Leave documents, such as medical certificates | Encrypted, with row-level security. Opening one is recorded in the audit trail |
 | Leave requests, leave ledger, notifications | PostgreSQL row-level security |
 
 **Still readable in the database:** work emails, names, city, qualifications, leave reasons, interview feedback,

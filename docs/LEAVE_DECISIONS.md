@@ -9,8 +9,9 @@
 - **Two leave types**, `leave` and `birthday`. This replaces the PRD's single category, decided on 29 December 2026.
   Employees cannot request birthday leave. Someone with `leave.manage` credits it for the exact birthday, with no effect
   on the balance. See [LEAVE_API.md](LEAVE_API.md#birthday-leave).
-- **Visibility:** teammates see each other's approved dates and managers see their team and direct reports. A super
-  admin can change this for the company or a team. See [LEAVE_API.md](LEAVE_API.md#who-sees-whose-leave).
+- **Visibility:** employees see only their own leave and birthday. Managers see their team and direct reports, and
+  `leave.manage` sees everyone. Decided on 30 December 2026; it replaces teammates seeing approved dates. A super admin
+  can open leave, but not birthdays, to teammates for the company or a team. See [LEAVE_API.md](LEAVE_API.md#who-sees-whose-leave).
 - **Entitlement & carry-forward (H3, A4):** 28 days/year, 7 days/quarter, Jan 1 start, up to 14 days carry over, excess expires; configurable by Super Admin in `settings`, or per team in `team_settings`.
 - **Holidays & corrections (H6):** 10 holidays/year managed by `leave.manage` (HR / Super Admin); balance corrections show who made them and why.
 - **Approval & escalation (H4):** Manager approves; escalates to HR (`leave.manage`) if manager is on leave or misses the `settings.escalate_after_days` (default 2 working days) deadline. Self-approval is always forbidden. *(Note: PRD v2 flags MJ confirmation for H4 HR approval.)*
@@ -35,7 +36,7 @@
 - **Ambiguity:** Should v1 support half-day (`0.5`) leave applications or full working days only?
 - **Suggested Decision:**
   - **Full working days only in v1** (whole integers `1.00, 2.00, ...`), while keeping `Decimal` / `numeric` arithmetic so half-days can be enabled later without schema changes.
-- **Your Decision:** `[ ] Approve suggested` / `[ ] Override: ___________________`
+- **Decision (30 December 2026):** half days are supported. The request says first or second half, without exact times, for a single day, and counts as `0.5`. Birthday leave stays a full day. See [Leave requests](LEAVE_API.md#leave-requests).
 
 ### 1.3 Mid-quarter joiners (quarterly credit proration)
 - **Context:** Default credit is `settings.leave_days_per_quarter` (`7` days/quarter) with `period = YYYY-Qn`.

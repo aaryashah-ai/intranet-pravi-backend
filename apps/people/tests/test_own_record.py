@@ -23,7 +23,13 @@ def test_every_employee_can_read_colleagues_but_no_private_fields(people):  # no
     rows = browser(people['employee']).get(BASE + 'colleagues/').json()
     assert {row['name']: row['group'] for row in rows} == {
         'employee': 'employee', 'hr': 'hr', 'manager': 'manager', 'new_manager': 'admin'}
-    assert set(rows[0]) == {'id', 'user_id', 'name', 'job_title', 'team_id', 'team_name', 'department_name', 'manager_id', 'group'}
+    assert set(rows[0]) == {'id', 'user_id', 'name', 'job_title', 'team_id', 'team_name', 'department_name', 'manager_id',
+                            'group', 'leads_team'}
+    assert not any(row['leads_team'] for row in rows)
+    department = fetch_one("INSERT INTO departments (name) VALUES ('Leads') RETURNING id")['id']
+    execute("INSERT INTO teams (name,department_id,manager_id) VALUES ('Leads',%s,%s)", (department, people['ids']['hr']))
+    rows = browser(people['employee']).get(BASE + 'colleagues/').json()
+    assert [row['name'] for row in rows if row['leads_team']] == ['hr']
 
 
 def test_people_change_their_own_personal_details(people):  # noqa: F811

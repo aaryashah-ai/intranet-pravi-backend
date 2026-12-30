@@ -103,6 +103,7 @@ def get_request_notification_context(request_id: UUID) -> dict | None:
             lr.leave_type,
             lr.from_day,
             lr.to_day,
+            lr.day_part,
             lr.days,
             lr.status,
             lr.escalated_at,

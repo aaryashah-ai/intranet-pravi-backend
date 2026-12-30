@@ -74,7 +74,8 @@ def colleagues(today):
         CASE WHEN u.role = 'hr' THEN 'hr' WHEN u.role IN ('admin', 'super_admin') THEN 'admin'
             WHEN EXISTS (SELECT 1 FROM employees r JOIN users ru ON ru.id = r.user_id WHERE r.manager_id = e.id
                 AND ru.is_active AND (r.left_on IS NULL OR r.left_on >= %s)) THEN 'manager'
-            ELSE 'employee' END AS "group" """ + JOINS + """
+            ELSE 'employee' END AS "group",
+        EXISTS (SELECT 1 FROM teams mt WHERE mt.manager_id = e.id) AS leads_team """ + JOINS + """
         WHERE u.is_active AND (e.left_on IS NULL OR e.left_on >= %s) ORDER BY lower(u.name), e.id""", (today, today))
 
 

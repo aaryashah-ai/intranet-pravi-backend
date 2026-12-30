@@ -57,7 +57,7 @@ to existing accounts. Newly created admins and super admins receive it by defaul
 
 The migration also makes audit history append-only in PostgreSQL. Default permission
 grants, subsequent grant/revoke changes and account deactivation now record audit metadata.
-`calls.log` requires `pay.view`; revoke call logging before revoking pay access.
+A role decides what an account can do; only a super admin gives additional access. See [people](docs/PEOPLE_API.md).
 
 See [data protection](docs/DATA_PROTECTION.md) for encryption keys, database roles and scheduled cleanup.
 See [the delivery plan](docs/DEVELOPMENT_PLAN.md) for the current checkpoint and phase gates,

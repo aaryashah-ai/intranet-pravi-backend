@@ -161,8 +161,22 @@ def is_active_leave_manager(employee_id: UUID) -> bool:
     ) is not None
 
 
+def is_manager_of(manager_employee_id: UUID, employee_id: UUID) -> bool:
+    """The employee's own manager, or the manager of their team."""
+    return fetch_one(
+        """
+        SELECT 1 AS yes
+        FROM employees AS e
+        LEFT JOIN teams AS t ON t.id = e.team_id
+        WHERE e.id = %s
+          AND %s IN (e.manager_id, t.manager_id)
+        """,
+        (employee_id, manager_employee_id),
+    ) is not None
+
+
 def is_manager_away_on_date(manager_employee_id: UUID, check_day: date) -> bool:
-    """Return True if manager is inactive/departed or on approved leave on check_day."""
+    """Return True if manager is inactive/departed or on approved leave for all of check_day."""
     row = fetch_one(
         """
         SELECT

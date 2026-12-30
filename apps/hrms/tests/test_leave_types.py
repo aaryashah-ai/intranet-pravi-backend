@@ -111,16 +111,17 @@ def test_leave_across_the_birthday_does_not_count_that_day(people, born, day):  
     refused(400, requests.submit_leave_request, people['employee'], from_day=day, to_day=day, reason='Trip')
 
 
-def test_all_staff_see_credited_birthdays_without_the_year(people, born, day):  # noqa: F811
+def test_managers_and_hr_see_credited_birthdays_without_the_year(people, born, day):  # noqa: F811
     url = f'{API}leave/calendar?from_day={day}&to_day={day}'
-    assert browser(people['other']).get(url).json()['birthdays'] == []
+    assert browser(people['manager']).get(url).json()['birthdays'] == []
     credit(people, day)
-    response = browser(people['other']).get(url)
+    assert browser(people['other']).get(url).json()['birthdays'] == []
+    response = browser(people['manager']).get(url)
     assert response.json()['birthdays'] == [
         {'employee_id': str(people['ids']['employee']), 'employee_name': 'employee', 'day': str(day)}]
     assert response.json()['leaves'] == [] and '1995' not in response.content.decode()
     execute('UPDATE users SET is_active=false WHERE id=%s', (people['employee'].id,))
-    assert browser(people['other']).get(url).json()['birthdays'] == []
+    assert browser(people['manager']).get(url).json()['birthdays'] == []
 
 
 def test_balance_shows_birthday_leave_without_the_year(people, admin):  # noqa: F811
@@ -198,6 +199,7 @@ def test_copied_people_are_on_one_email(people):  # noqa: F811
 
 
 def test_migration_stops_while_a_birthday_request_waits(people, born, day):  # noqa: F811
+    execute((SCHEMA / '0018_half_days_and_documents_down.sql').read_text(encoding='utf-8'), None)
     execute((SCHEMA / '0014_birthday_credit_down.sql').read_text(encoding='utf-8'), None)
     execute("""INSERT INTO leave_requests (employee_id,leave_type,from_day,to_day,days,reason,approver_id)
         VALUES (%s,'birthday',%s,%s,1,'x',%s)""", (people['ids']['employee'], day, day, people['ids']['manager']))

@@ -112,11 +112,11 @@ def test_permission_batch_is_atomic_and_dependency_order_does_not_follow_json_or
     path = f"/users/{target.id}/permissions/"
     response = patch(client, path, {"permissions": {"calls.log": True, "pay.view": True}})
     assert response.status_code == 200 and "calls.log" in response.json()["permissions"]
-    response = patch(client, path, {"permissions": {"pay.view": False, "calls.log": False}})
-    assert response.status_code == 200 and response.json()["permissions"] == []
-    response = patch(client, path, {"permissions": {"jobs.manage": True, "unknown.power": True}})
+    response = patch(client, path, {"permissions": {"reviews.do": True, "unknown.power": True}})
     assert response.status_code == 404
-    assert fetch_one("SELECT id FROM user_permissions WHERE user_id = %s", (target.id,)) is None
+    response = patch(client, path, {"permissions": {"interviews.take": True, "pay.view": False}})
+    assert response.status_code == 400  # It comes with the HR role.
+    assert client.get(BASE + f"/users/{target.id}/").json()["permissions"] == ["calls.log", "pay.view"]
 
 
 def test_self_privilege_changes_and_admin_changes_to_admins_are_forbidden(admin, staff):
@@ -128,13 +128,45 @@ def test_self_privilege_changes_and_admin_changes_to_admins_are_forbidden(admin,
     assert post(other_client, f"/users/{actor.id}/deactivate/", {}).status_code == 403
 
 
-def test_changing_hr_role_revokes_call_logging_and_preserves_explicit_other_powers(staff):
-    _, client = staff(role="admin")
-    target, _ = staff(role="hr")
-    response = patch(client, f"/users/{target.id}/", {"role": "employee", "name": "Former HR"})
-    assert response.status_code == 200
-    assert "calls.log" not in response.json()["permissions"]
-    assert "pay.view" in response.json()["permissions"]
+def comes_with(role):
+    return {row["key"] for row in fetch_all("SELECT key FROM permissions WHERE default_roles ? %s", (role,))}
+
+
+def test_changing_the_role_swaps_its_access_and_keeps_additional_access(admin, staff):
+    _, client = admin
+    created = post(client, "/users/", {"email": "p@example.test", "name": "P", "role": "employee",
+                                       "permissions": {"reviews.do": True}}).json()
+    assert created["permissions"] == ["reviews.do"]
+    _, hr_client = staff(role="hr")  # HR may change the role, but not the additional access.
+    path = f"/users/{created['id']}/"
+    promoted = patch(hr_client, path, {"role": "hr"})
+    assert promoted.status_code == 200 and set(promoted.json()["permissions"]) == comes_with("hr") | {"reviews.do"}
+    assert patch(hr_client, path, {"permissions": {"interviews.take": True}}).status_code == 403
+    moved = patch(client, path, {"role": "admin"}).json()["permissions"]
+    assert set(moved) == comes_with("admin") | {"reviews.do"} and "calls.log" not in moved
+    back = patch(client, path, {"role": "employee", "permissions": {"reviews.do": False}})
+    assert back.status_code == 200 and back.json()["permissions"] == []
+
+
+def test_saving_the_role_gives_back_its_missing_access_but_other_edits_do_not(admin, staff):
+    _, client = admin
+    target, _ = staff(role="hr", permissions={"reviews.do"})
+    path = f"/users/{target.id}/"
+    assert patch(client, path, {"name": "Renamed"}).json()["permissions"] == ["reviews.do"]
+    assert set(patch(client, path, {"role": "hr"}).json()["permissions"]) == comes_with("hr") | {"reviews.do"}
+
+
+def test_saving_your_own_unchanged_role_does_not_change_your_access(staff):
+    actor, client = staff(role="super_admin", permissions={"people.manage"})
+    response = patch(client, f"/users/{actor.id}/", {"role": "super_admin", "name": "Me"})
+    assert response.status_code == 200 and response.json()["permissions"] == ["people.manage"]
+
+
+def test_permission_catalog_says_which_roles_have_each_permission(admin):
+    _, client = admin
+    catalog = {p["key"]: set(p["default_roles"]) for p in client.get(BASE + "/permissions/").json()}
+    assert catalog["calls.log"] == {"hr"} and catalog["reviews.do"] == {"super_admin"}
+    assert catalog["people.manage"] == {"hr", "admin", "super_admin"}
 
 
 def test_deactivation_ends_existing_session_and_is_idempotent(admin, staff):

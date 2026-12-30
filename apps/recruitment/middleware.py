@@ -56,4 +56,13 @@ class IntakeProtectionMiddleware:
             if length < 0 or length > MAX_REQUEST_BYTES:
                 return JsonResponse({'detail': 'Application upload exceeds 6 MB'}, status=413)
             request.upload_handlers.insert(0, BoundedUpload(request))
+        if (request.method == 'POST' and request.path.startswith('/api/v1/hrms/leave/requests/')
+                and request.path.endswith('/documents')):
+            try:
+                length = int(request.META.get('CONTENT_LENGTH') or 0)
+            except ValueError:
+                return JsonResponse({'detail': 'Invalid request length'}, status=400)
+            if length < 0 or length > MAX_REQUEST_BYTES:
+                return JsonResponse({'detail': 'A document can be at most 5 MB'}, status=413)
+            request.upload_handlers.insert(0, BoundedUpload(request))
         return self.get_response(request)

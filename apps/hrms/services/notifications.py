@@ -12,17 +12,21 @@ from ninja.errors import HttpError
 
 from apps.common.authentication import AuthenticatedUser
 from apps.hrms.queries import notifications as notification_queries
-from apps.hrms.services.leave_rules import BIRTHDAY_LEAVE
+from apps.hrms.services.leave_rules import BIRTHDAY_LEAVE, DAY_PART_LABELS
 
 
 def _date_span_label(ctx: dict) -> str:
     from_iso = ctx["from_day"].isoformat()
     to_iso = ctx["to_day"].isoformat()
+    if half := DAY_PART_LABELS.get(ctx["day_part"]):
+        return f"{from_iso}, {half}"
     return from_iso if from_iso == to_iso else f"{from_iso} to {to_iso}"
 
 
 def _requested(ctx: dict) -> str:
-    return "birthday leave" if ctx["leave_type"] == BIRTHDAY_LEAVE else f"{ctx['days']} working day(s) of leave"
+    if ctx["leave_type"] == BIRTHDAY_LEAVE:
+        return "birthday leave"
+    return "half a day of leave" if ctx["day_part"] in DAY_PART_LABELS else f"{ctx['days']} working day(s) of leave"
 
 
 def _notify_copied(ctx: dict, *, created_by: UUID, event: str, exclude: UUID, title: str, subject: str, body: str,
@@ -108,7 +112,7 @@ def notify_leave_submitted(*, actor_user_id: UUID, request_id: UUID) -> None:
         ctx, created_by=actor_user_id, event="submitted", exclude=ctx["approver_user_id"],
         title=f"CC: {ctx['applicant_name']} requested leave ({span})",
         subject=f"CC: Leave request from {ctx['applicant_name']}",
-        body=f"{ctx['applicant_name']} requested {days} working day(s) of leave for {span}.",
+        body=f"{ctx['applicant_name']} requested {_requested(ctx)} for {span}.",
         metadata=metadata,
     )
 

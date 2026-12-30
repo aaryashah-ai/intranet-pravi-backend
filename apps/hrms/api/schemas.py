@@ -12,6 +12,7 @@ from pydantic import Field
 Day = Annotated[date, Field(ge=date(2000, 1, 1), le=date(2100, 12, 31))]
 Year = Annotated[int, Field(ge=2000, le=2100)]
 LeaveType = Literal["leave", "birthday"]
+DayPart = Literal["full", "first_half", "second_half"]
 LeaveAccess = Literal["own", "teammate", "manager", "hr"]
 NO_NUL = r"^[^\x00]*$"
 Text = Annotated[str, Field(max_length=1000, pattern=NO_NUL)]
@@ -63,6 +64,7 @@ class ExcludedDayOut(Schema):
 class WorkingDayPreviewIn(Schema):
     from_day: Day
     to_day: Day
+    day_part: DayPart = "full"
 
 
 class WorkingDayPreviewOut(Schema):
@@ -105,8 +107,17 @@ class LeaveRequestCreateIn(Schema):
     leave_type: Literal["leave"] = "leave"  # Birthday leave is credited, never requested.
     from_day: Day
     to_day: Day
+    day_part: DayPart = "full"  # Half a day needs the same first and last day.
     reason: Text
     cc_employee_ids: Annotated[list[UUID], Field(max_length=10)] = []
+
+
+class LeaveDocumentOut(Schema):
+    id: UUID
+    file_name: str
+    mime_type: str
+    size_bytes: int
+    uploaded_at: datetime
 
 
 class LeaveRequestSummaryOut(Schema):
@@ -117,14 +128,18 @@ class LeaveRequestSummaryOut(Schema):
     leave_type: LeaveType
     from_day: date
     to_day: date
+    day_part: DayPart
     days: Decimal
     status: str
     approver_id: UUID
     approver_name: str | None = None
     escalated_at: datetime | None = None
     decided_by: UUID | None = None
+    decided_by_name: str | None = None
     requested_at: datetime
     decided_at: datetime | None = None
+    # Only in lists. Null after a change, when they are not read again.
+    documents: list[LeaveDocumentOut] | None = None
 
 
 class LeaveRequestDetailOut(Schema):
@@ -136,6 +151,7 @@ class LeaveRequestDetailOut(Schema):
     leave_type: LeaveType
     from_day: date
     to_day: date
+    day_part: DayPart
     days: Decimal
     reason: str | None  # Hidden from people who are only copied.
     status: str
@@ -149,6 +165,7 @@ class LeaveRequestDetailOut(Schema):
     requested_at: datetime
     decided_at: datetime | None = None
     cc_employees: list[CcEmployeeOut]
+    documents: list[LeaveDocumentOut]  # Empty for people who are only copied.
     history: list[AuditEventOut]
 
 
@@ -195,23 +212,29 @@ class CalendarLeaveItemOut(Schema):
     team_id: UUID | None = None
     # Null when the viewer's team rule hides the value.
     leave_type: LeaveType | None
+    day_part: DayPart | None
     days: Decimal | None
     # Both are today when the viewer may only know who is away today. `days` is then null.
     from_day: date
     to_day: date
     status: str
     access: LeaveAccess
+    documents: list[LeaveDocumentOut]  # Only those the viewer may open.
 
 
-class TeamMemberTodayOut(Schema):
+class CalendarPersonOut(Schema):
     employee_id: UUID
     employee_name: str
     job_title: str
     team_id: UUID | None
     team_name: str | None
     access: LeaveAccess
+
+
+class TeamMemberTodayOut(CalendarPersonOut):
     away: bool
     leave_type: LeaveType | None
+    day_part: DayPart | None
     returns_on: date | None
 
 
@@ -224,6 +247,8 @@ class LeaveCalendarOut(Schema):
     from_day: date
     to_day: date
     holidays: list[HolidayOut]
+    # Everyone whose leave can appear here, also those without leave in these days.
+    people: list[CalendarPersonOut]
     birthdays: list[BirthdayOut]
     leaves: list[CalendarLeaveItemOut]
 

@@ -4,10 +4,12 @@ from datetime import timedelta
 from typing import Annotated
 from uuid import UUID
 
-from ninja import Router, Status
+from ninja import File, Router, Status
+from ninja.files import UploadedFile
 from pydantic import Field
 
 from apps.common.db.rls import with_rls
+from apps.common.services.files import file_response
 from apps.hrms.api.schemas import (
     AccrualBatchOut,
     BirthdayCreditIn,
@@ -24,6 +26,7 @@ from apps.hrms.api.schemas import (
     LeaveCancelIn,
     LeaveCorrectionIn,
     LeaveDashboardOut,
+    LeaveDocumentOut,
     LeaveLedgerEntryOut,
     LeaveRejectIn,
     LeaveRequestCreateIn,
@@ -42,6 +45,7 @@ from apps.hrms.queries import settings as settings_queries
 from apps.hrms.services import accrual as accrual_service
 from apps.hrms.services import approvals as approval_service
 from apps.hrms.services import calendar as calendar_service
+from apps.hrms.services import documents as document_service
 from apps.hrms.services import escalation as escalation_service
 from apps.hrms.services import holidays as holiday_service
 from apps.hrms.services import ledger as ledger_service
@@ -97,7 +101,7 @@ def get_leave_balance(request, employee_id: UUID | None = None):
 @router.post("/leave/calculate-days", response=WorkingDayPreviewOut)
 def calculate_leave_days(request, payload: WorkingDayPreviewIn):
     return calendar_service.preview_working_days(
-        request.auth, from_day=payload.from_day, to_day=payload.to_day
+        request.auth, from_day=payload.from_day, to_day=payload.to_day, day_part=payload.day_part
     )
 
 
@@ -105,6 +109,7 @@ def calculate_leave_days(request, payload: WorkingDayPreviewIn):
 def list_leave_requests(
     request,
     scope: str = "mine",
+    employee_id: UUID | None = None,
     status: str | None = None,
     leave_type: LeaveType | None = None,
     from_day: Day | None = None,
@@ -115,6 +120,7 @@ def list_leave_requests(
     return request_service.list_requests(
         request.auth,
         scope=scope,
+        employee_id=employee_id,
         status=status,
         leave_type=leave_type,
         from_day=from_day,
@@ -130,6 +136,7 @@ def submit_leave_request(request, payload: LeaveRequestCreateIn):
         request.auth,
         from_day=payload.from_day,
         to_day=payload.to_day,
+        day_part=payload.day_part,
         reason=payload.reason,
         cc_employee_ids=payload.cc_employee_ids,
     )
@@ -145,6 +152,17 @@ def get_leave_request_detail(request, request_id: UUID):
 def cancel_leave_request(request, request_id: UUID, payload: LeaveCancelIn | None = None):
     note = payload.note if payload is not None else None
     return request_service.cancel_leave_request(request.auth, request_id=request_id, note=note)
+
+
+@router.post("/leave/requests/{request_id}/documents", response={201: LeaveDocumentOut})
+def add_leave_document(request, request_id: UUID, file: File[UploadedFile]):
+    return Status(201, document_service.add_document(request.auth, request_id=request_id, upload=file))
+
+
+@router.get("/leave/documents/{document_id}/content")
+def get_leave_document(request, document_id: UUID, download: bool = False):
+    document = document_service.open_document(request.auth, document_id=document_id)
+    return file_response(document["content"], name=document["file_name"], mime_type=document["mime_type"], download=download)
 
 
 @router.post("/leave/birthdays", response={201: LeaveRequestSummaryOut})

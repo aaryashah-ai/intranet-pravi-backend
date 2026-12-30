@@ -14,12 +14,12 @@ registration or development login header.
 
 | Method and path | Access and behavior |
 |---|---|
-| `GET /permissions/` | `people.manage`; fixed catalog of assignable powers |
+| `GET /permissions/` | `people.manage`; fixed catalog of powers; `default_roles` lists the roles that come with each |
 | `GET /users/` | `people.manage`; paginated work-account summaries |
-| `POST /users/` | `people.manage`; creates account, default powers, optional overrides and employee record atomically |
+| `POST /users/` | `people.manage`; creates account with its role's powers, optional additional access (super admin only) and employee record atomically |
 | `GET /users/{user_id}/` | `people.manage`; account and explicit permission keys |
-| `PATCH /users/{user_id}/` | `people.manage`; name, role and optional permission overrides |
-| `PATCH /users/{user_id}/permissions/` | `people.manage`; atomic grant/revoke batch, preserving unmentioned powers |
+| `PATCH /users/{user_id}/` | `people.manage`; name, role and optional additional access (super admin only) |
+| `PATCH /users/{user_id}/permissions/` | Super admin with `people.manage`; atomic batch of additional access, preserving unmentioned powers |
 | `POST /users/{user_id}/deactivate/` | `people.manage`; idempotent deactivation |
 
 Only a super admin can create or modify admin/super-admin accounts. A delegated
@@ -27,13 +27,16 @@ Only a super admin can create or modify admin/super-admin accounts. A delegated
 the displayed role alone grants no administration power. Nobody can change their own
 powers, change their own role or deactivate themselves. An active super admin must remain.
 
-Creating a role grants its starting set even when the creating admin does not hold those
-starting powers. HR starts with `people.manage` and `departments.manage`; HR accounts created before migration
-`0016` get them from a super admin. Further overrides require the actor's power, or the target role's usual
-starting set. Reserved settings/skip/admin-creation privileges are not in the catalog.
-`calls.log` is HR-only and requires `pay.view`. Batch updates handle that dependency
-regardless of JSON key order. Moving an HR account to another role removes call logging;
-other explicit grants remain unchanged and should be reviewed as part of the role change.
+The role decides the access. Creating an account gives everything its role comes with, even when the
+creating admin does not hold those powers. A `PATCH` that includes `role` gives everything that role comes
+with, and removes what only the previous role gave. Sending the current role gives back anything missing, for
+example on HR accounts created before migration `0016`. A `PATCH` without `role` leaves role access alone.
+
+`permissions` is additional access: powers beyond the role. Only a super admin can give or remove them (403
+otherwise). A power that comes with the role cannot be removed on its own (400); change the role instead.
+Additional access stays when the role changes. If the new role already comes with it, it counts as role access
+from then on, and a later role change removes it. Reserved settings/skip/admin-creation privileges are not in
+the catalog. `calls.log` is HR-only and requires `pay.view`; batches handle that order themselves.
 
 Example create body (use the real configured company domain):
 
@@ -51,12 +54,12 @@ Example create body (use the real configured company domain):
 ```
 
 Optional `team_id` and `manager_id` are employee/team UUIDs, not user UUIDs. A failed
-override or profile validation rolls back the entire account and its audit records.
+additional access or profile validation rolls back the entire account and its audit records.
 Emails are trimmed, normalized and checked against exact company domains. Duplicate
 case-insensitive emails return 409. Login email, active state and Google subject are not
 accepted as generic patch fields. Use the deactivation operation for offboarding.
 
-Example permission patch:
+Example additional access patch:
 
 ```json
 {"permissions": {"reviews.do": true, "interviews.take": false}}
@@ -134,7 +137,7 @@ Child teams do not inherit from their parent. [What the two visibility rules mea
 | `GET /employees/{employee_id}/` | Own profile or authorized people administrator; otherwise 404 |
 | `PATCH /employees/{employee_id}/` | `people.manage`; update work/personal record within administration scope |
 | `PATCH /employees/me/meeting-preference/` | Own meeting provider only |
-| `GET /colleagues/` | Any signed-in user; current staff with name, title, team, department, manager and group (`hr`, `admin`, `manager`, `employee`). No contact details |
+| `GET /colleagues/` | Any signed-in user; current staff with name, title, team, department, manager, whether they manage a team (`leads_team`) and group (`hr`, `admin`, `manager`, `employee`). No contact details |
 | `GET /directory/` | Active employee work metadata for authorized selectors |
 | `GET /direct-reports/` | Current user's active direct reports, using employees.manager_id |
 | `GET /reporting-tree/` | Work metadata and manager IDs for people/department/leave administrators |

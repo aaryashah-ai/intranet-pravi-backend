@@ -83,6 +83,7 @@ class PermissionOut(Schema):
     key: str
     name: str
     description: str
+    default_roles: list[Role]
 
 
 class DepartmentCreate(Input):
@@ -198,6 +199,7 @@ class ColleagueOut(Schema):
     department_name: str | None
     manager_id: UUID | None
     group: Literal["hr", "admin", "manager", "employee"]
+    leads_team: bool
 
 
 class MeetingPreference(Input):

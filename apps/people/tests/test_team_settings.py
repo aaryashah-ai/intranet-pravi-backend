@@ -49,8 +49,8 @@ def test_team_value_replaces_the_company_value_and_null_returns_to_it(owner, tea
 
 
 def test_company_values_reach_teams_without_their_own(owner, team):
-    assert patch(owner, COMPANY, leave_days_per_quarter=8, member_leave_view='none').json()['leave_days_per_quarter'] == 8
-    assert browser(owner).get(COMPANY).json()['member_leave_view'] == 'none'
+    assert patch(owner, COMPANY, leave_days_per_quarter=8, member_leave_view='today').json()['leave_days_per_quarter'] == 8
+    assert browser(owner).get(COMPANY).json()['member_leave_view'] == 'today'
     assert browser(owner).get(team).json()['leave_days_per_quarter'] == {'value': 8, 'source': 'company', 'company_value': 8}
     assert patch(owner, COMPANY, leave_days_per_quarter=None).status_code == 400
     assert [event[0] for event in events()] == ['settings.updated']

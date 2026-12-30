@@ -22,6 +22,7 @@ def _outdated(spec):
     return '(' + ' OR '.join(plain + old_key) + ')', (crypto.active_version(),) * len(spec.columns)
 
 
+OLD_DOCUMENT = "substring(content_enc FROM 1 FOR %s) <> %s"
 OLD_FILE = "(content IS NOT NULL OR substring(content_enc FROM 1 FOR %s) <> %s)"
 
 
@@ -37,6 +38,7 @@ def pending():
         where, params = _outdated(spec)
         counts[spec.table] = fetch_one(f'SELECT COUNT(*) AS n FROM {spec.table} WHERE {where}', params)['n']
     counts['resume_contents'] = fetch_one(f'SELECT COUNT(*) AS n FROM resume_contents WHERE {OLD_FILE}', _file_params())['n']
+    counts['leave_documents'] = fetch_one(f'SELECT COUNT(*) AS n FROM leave_documents WHERE {OLD_DOCUMENT}', _file_params())['n']
     return counts
 
 
@@ -69,6 +71,24 @@ def _file_batch(after):
     return rows
 
 
+def _document_batch(after):
+    """Leave documents were always encrypted, so only an older key matters here."""
+    rows = fetch_all(f"""SELECT id, content_enc, content_sha256 FROM leave_documents
+        WHERE id > %s AND {OLD_DOCUMENT} ORDER BY id LIMIT %s FOR UPDATE""", (after, *_file_params(), FILE_BATCH))
+    for row in rows:
+        content = document_content(row)
+        execute('UPDATE leave_documents SET content_enc=%s WHERE id=%s',
+                (crypto.encrypt_bytes(content, table='leave_documents', column='content', row_id=row['id']), row['id']))
+    return rows
+
+
+def document_content(row):
+    content = crypto.decrypt_bytes(row['content_enc'], table='leave_documents', column='content', row_id=row['id'])
+    if hashlib.sha256(content).hexdigest() != row['content_sha256']:
+        raise RuntimeError(f"Leave document {row['id']} does not match its stored SHA-256")
+    return content
+
+
 def file_content(row):
     content = bytes(row['content']) if row['content_enc'] is None else crypto.decrypt_bytes(
         row['content_enc'], table='resume_contents', column='content', row_id=row['id'])
@@ -89,7 +109,7 @@ def _batches(load):
 
 def encrypt_all(rebuild_index=False):
     counts = {spec.table: _batches(lambda after, spec=spec: _seal_batch(spec, after, rebuild_index)) for spec in TABLES}
-    return {**counts, 'resume_contents': _batches(_file_batch)}
+    return {**counts, 'resume_contents': _batches(_file_batch), 'leave_documents': _batches(_document_batch)}
 
 
 def verify_all():
@@ -116,4 +136,11 @@ def verify_all():
         for row in rows:
             file_content(row)
         return rows
-    return {**counts, 'resume_contents': _batches(load_files)}
+
+    def load_documents(after):
+        rows = fetch_all('SELECT id, content_enc, content_sha256 FROM leave_documents WHERE id > %s ORDER BY id LIMIT %s',
+                         (after, FILE_BATCH))
+        for row in rows:
+            document_content(row)
+        return rows
+    return {**counts, 'resume_contents': _batches(load_files), 'leave_documents': _batches(load_documents)}

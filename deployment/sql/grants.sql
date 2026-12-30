@@ -6,6 +6,8 @@ GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA public TO pravi_app, pravi_
 
 -- History that must never be edited.
 REVOKE UPDATE ON audit_events, leave_entries FROM pravi_app, pravi_jobs;
+-- Only the job that changes encryption keys rewrites a leave document.
+REVOKE UPDATE ON leave_documents FROM pravi_app;
 REVOKE INSERT, UPDATE ON django_migrations FROM pravi_app, pravi_jobs;
 
 -- The only tables whose rows the application deletes.
@@ -23,6 +25,8 @@ GRANT EXECUTE ON FUNCTION app_user_id(), app_employee_id(), app_has_permission(t
 DROP POLICY IF EXISTS jobs_all_rows ON leave_requests;
 DROP POLICY IF EXISTS jobs_all_rows ON leave_entries;
 DROP POLICY IF EXISTS jobs_all_rows ON notifications;
+DROP POLICY IF EXISTS jobs_all_rows ON leave_documents;
 CREATE POLICY jobs_all_rows ON leave_requests TO pravi_jobs USING (true) WITH CHECK (true);
 CREATE POLICY jobs_all_rows ON leave_entries TO pravi_jobs USING (true) WITH CHECK (true);
 CREATE POLICY jobs_all_rows ON notifications TO pravi_jobs USING (true) WITH CHECK (true);
+CREATE POLICY jobs_all_rows ON leave_documents TO pravi_jobs USING (true) WITH CHECK (true);

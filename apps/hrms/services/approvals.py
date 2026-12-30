@@ -14,6 +14,7 @@ from apps.hrms.queries import employees as employee_queries
 from apps.hrms.queries import ledger as ledger_queries
 from apps.hrms.queries import requests as request_queries
 from apps.hrms.services import notifications as notification_service
+from apps.hrms.services.documents import attach_documents
 from apps.hrms.services.leave_rules import (
     ALLOWED_LEAVE_STATUSES,
     LEAVE_MANAGE_PERMISSION,
@@ -51,7 +52,7 @@ def list_approval_queue(
     if actor_emp_id is None and not include_escalated:
         return []
 
-    return request_queries.list_approval_queue(
+    rows = request_queries.list_approval_queue(
         approver_employee_id=actor_emp_id,
         include_escalated=include_escalated,
         exclude_employee_id=actor_emp_id,
@@ -59,6 +60,7 @@ def list_approval_queue(
         limit=limit,
         offset=offset,
     )
+    return attach_documents(actor, rows)
 
 
 def get_approval_detail(actor: AuthenticatedUser, *, request_id: UUID) -> dict:
@@ -74,6 +76,7 @@ def get_approval_detail(actor: AuthenticatedUser, *, request_id: UUID) -> dict:
     if not (is_assigned or is_hr_manager):
         raise HttpError(403, "Permission denied")
 
+    detail, = attach_documents(actor, [detail])
     detail["applicant_available_balance"] = ledger_queries.get_employee_balance(detail["employee_id"])
     detail["history"] = request_queries.list_request_audit_history(request_id)
     return detail

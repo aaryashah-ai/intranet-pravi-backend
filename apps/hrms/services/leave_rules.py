@@ -19,11 +19,14 @@ UTC = ZoneInfo("UTC")
 LEAVE_MANAGE_PERMISSION = "leave.manage"
 
 TWO_DP = Decimal("0.01")
+HALF_DAY = Decimal("0.5")
 QUARTER_PERIOD_RE = re.compile(r"^([0-9]{4})-Q([1-4])$")
 YEAR_PERIOD_RE = re.compile(r"^([0-9]{4})$")
 
 ANNUAL_LEAVE = "leave"
 BIRTHDAY_LEAVE = "birthday"
+FULL_DAY = "full"
+DAY_PART_LABELS = {"first_half": "first half", "second_half": "second half"}
 MAX_BACKDATE_DAYS = 7
 
 ALLOWED_LEAVE_STATUSES = frozenset({"pending", "approved", "rejected", "cancelled"})
@@ -90,10 +93,13 @@ def calculate_working_days(
     from_day: date,
     to_day: date,
     holidays: Mapping[date, str] | Collection[date],
+    day_part: str = FULL_DAY,
 ) -> WorkingDayBreakdown:
     """Calculate working days between inclusive dates in the Asia/Kolkata calendar."""
     if to_day < from_day:
         raise ValueError("End date cannot be earlier than start date.")
+    if day_part != FULL_DAY and from_day != to_day:
+        raise ValueError("Half-day leave is for one day.")
 
     holiday_map = _normalize_holidays(holidays)
     working_dates: list[date] = []
@@ -120,7 +126,7 @@ def calculate_working_days(
         from_day=from_day,
         to_day=to_day,
         calendar_days=calendar_days,
-        working_days=quantize_days(len(working_dates)),
+        working_days=quantize_days(len(working_dates) * (Decimal(1) if day_part == FULL_DAY else HALF_DAY)),
         weekend_days=weekend_count,
         holiday_days=weekday_holiday_count,
         working_dates=tuple(working_dates),

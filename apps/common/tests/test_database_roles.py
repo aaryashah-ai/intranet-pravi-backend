@@ -6,13 +6,14 @@ from pathlib import Path
 
 import pytest
 from django.core import mail
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.db import ProgrammingError, transaction
 
 from apps.common.db.queries import execute, fetch_all, fetch_one
 from apps.common.db.rls import rls_context
 from apps.common.services.messaging import staff_alert
-from apps.hrms.services import approvals, calendar, escalation, holidays, ledger, notifications, requests
+from apps.hrms.services import approvals, calendar, documents, escalation, holidays, ledger, notifications, requests
 from apps.hrms.services.leave_rules import today_ist
 from apps.hrms.tests.test_api import test_hrms_leave_api_end_to_end_workflow as leave_api_workflow
 from apps.hrms.tests.test_phase3_db import _make_employee, _make_user, _next_weekday
@@ -180,6 +181,24 @@ def test_scheduled_jobs_work_as_the_jobs_role(become, people, settings):
     assert mail.outbox and not fetch_all("SELECT id FROM email_outbox WHERE channel='email' AND status<>'sent'")
 
 
+def test_leave_documents_stay_with_the_people_involved(become, people):
+    become('pravi_app')
+    created = submit(people['employee'], cc=[people['ids']['other']])
+    image = SimpleUploadedFile('note.png', b'\x89PNG\r\n\x1a\nIEND')
+    with rls_context(people['employee'].id):
+        document = documents.add_document(people['employee'], request_id=created['id'], upload=image)
+    with rls_context(people['manager'].id):
+        assert documents.open_document(people['manager'], document_id=document['id'])['content'].startswith(b'\x89PNG')
+    assert [visible(people[name], 'leave_documents') for name in ('employee', 'manager', 'hr', 'other')] == [1, 1, 1, 0]
+    assert visible(people['other'], 'leave_requests') == 1  # Copied in: the request, not its documents.
+    copy = '''INSERT INTO leave_documents (id,request_id,file_name,mime_type,size_bytes,content_sha256,content_enc,uploaded_by)
+        VALUES (gen_random_uuid(),'{}','x','image/png',1,'x','x','{}')'''
+    with rls_context(people['manager'].id):
+        denied(copy.format(created['id'], people['manager'].id))
+    denied("UPDATE leave_documents SET file_name='x'")
+    denied('DELETE FROM leave_documents')
+
+
 def test_teammates_see_leave_only_through_the_team_rules(become, people):
     owner = _make_user(email='owner@example.test', name='Owner', role='super_admin')
     department = fetch_one("INSERT INTO departments (name) VALUES ('Roles') RETURNING id")['id']
@@ -190,6 +209,8 @@ def test_teammates_see_leave_only_through_the_team_rules(become, people):
     with rls_context(people['manager'].id):
         approvals.approve_leave_request(people['manager'], request_id=created['id'])
     span = {'from_day': today_ist(), 'to_day': today_ist() + timedelta(days=60)}
+    assert calendar.get_calendar_feed(people['other'], **span)['leaves'] == []  # The company rule hides everything.
+    team_settings.patch_team(owner, team, {'member_leave_view': 'dates'})
     row, = calendar.get_calendar_feed(people['other'], **span)['leaves']
     assert (row['id'], row['leave_type'], row['access']) == (created['id'], None, 'teammate')
     assert visible(people['other'], 'leave_requests') == 0  # The table itself stays closed.
@@ -214,7 +235,8 @@ def test_birthday_leave_is_credited_but_not_requested_as_the_application_role(be
                f"'approved','{people['employee'].id}',now())")
     with rls_context(people['hr'].id):
         requests.credit_birthday_leave(people['hr'], employee_id=people['ids']['employee'], year=day.year)
-    feed = calendar.get_calendar_feed(people['other'], from_day=day, to_day=day)
+    assert calendar.get_calendar_feed(people['other'], from_day=day, to_day=day)['birthdays'] == []
+    feed = calendar.get_calendar_feed(people['manager'], from_day=day, to_day=day)
     assert [row['employee_name'] for row in feed['birthdays']] == ['employee'] and feed['leaves'] == []
     fetch_one("SELECT set_config('app.current_user_id','',true)")
     assert fetch_all('SELECT * FROM app_birthdays(%s,%s)', (day, day)) == []
