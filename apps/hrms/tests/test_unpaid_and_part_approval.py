@@ -24,9 +24,13 @@ def monday():
 
 
 def want(people, start, days, accept=0, person='employee', **values):  # noqa: F811
-    return requests.submit_leave_request(
+    request_id = requests.submit_leave_request(
         people[person], from_day=start, to_day=start + timedelta(days=days - 1), reason='Private medical reason',
         accept_unpaid=Decimal(accept), **values)['id']
+    # A test is one transaction, in which now() stays the same. Real requests are sent one after the other, and that counts.
+    execute('''UPDATE leave_requests SET requested_at = now() + (SELECT COUNT(*) FROM leave_requests) * interval '1 second'
+        WHERE id=%s''', (request_id,))
+    return request_id
 
 
 def unpaid(request_id):
