@@ -16,8 +16,8 @@ def top_super_admin(manager_id=None):
 def build(team_id, manager_id):
     """The people of a team, each with the person they stand under. Reporting lines decide, within this shape:
 
-    super admin > the team's manager > everyone else. Someone in the team whom the manager reports to stands beside the
-    manager. Anyone else whose own manager is not below the team's manager stands directly under the team's manager.
+    super admin > the team's manager > everyone else. Someone in the team whom the manager reports to stands between the
+    super admin and the manager. Anyone else whose own manager is not below the team's manager stands directly under the team's manager.
     """
     people = {person["id"]: person for person in employees.team_people(team_id, manager_id, today())}
     manager = people.get(manager_id)
@@ -38,8 +38,10 @@ def build(team_id, manager_id):
         own = person["manager_id"]
         if person_id == top_id:
             continue
-        if person_id == manager_id or person_id in above or person["role"] == "super_admin":
+        if person["role"] == "super_admin":
             under[person_id] = top_id
+        elif person_id == manager_id or person_id in above:
+            under[person_id] = own if own in above and own != person_id else top_id
         else:
             under[person_id] = own if own in people and own not in (top_id, person_id, *above) else default
 
@@ -51,7 +53,7 @@ def build(team_id, manager_id):
         return person_id not in seen
     for person_id in list(under):
         if not reaches_the_top(person_id):
-            under[person_id] = default  # Old data can hold a loop. Nobody goes missing.
+            under[person_id] = top_id if person_id == manager_id or person_id in above else default  # Old data can hold a loop. Nobody goes missing.
 
     return [{
         "id": person_id, "user_id": person["user_id"], "name": person["name"], "job_title": person["job_title"],

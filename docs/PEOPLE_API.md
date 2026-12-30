@@ -115,7 +115,7 @@ without those powers uses their own profile instead of a global administrative l
 Every tree has the same shape: a super admin, the team's manager under them, and then everyone else.
 
 - **On top:** the super admin whom the manager reports to, directly or through others. Otherwise the first super admin.
-- **Manager:** always directly under the super admin. Someone in the team whom the manager reports to stands beside the manager.
+- **Manager:** under the super admin. Someone in the team whom the manager reports to stands between the two.
 - **Everyone else:** by reporting line below the manager. Whoever reports to someone outside that line stands under the manager.
 - `reports_to` names a person's own manager where that is not who they stand under. That person still approves their leave.
 

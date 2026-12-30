@@ -51,15 +51,39 @@ def test_someone_who_reports_past_the_manager_still_stands_under_the_manager(com
     assert people[str(to_outside)]["reports_to"] and str(outside) not in people
 
 
-def test_the_manager_is_always_directly_under_the_super_admin(company):
-    """Someone in the team whom the manager reports to stands beside the manager, not between or below."""
+def test_people_of_the_team_whom_the_manager_reports_to_stand_above_the_manager(company):
     boss = company["add"](manager_id=company["top"])
     execute("UPDATE employees SET manager_id = %s WHERE id = %s", (boss, company["manager"]))
     helper = company["add"](manager_id=boss)
     people = tree(company)
-    assert people[str(boss)]["under_id"] == people[str(company["manager"])]["under_id"] == str(company["top"])
-    assert people[str(company["manager"])]["reports_to"]
-    assert people[str(helper)]["under_id"] == str(company["manager"])
+    assert people[str(boss)]["under_id"] == str(company["top"])
+    assert people[str(company["manager"])]["under_id"] == str(boss)
+    assert people[str(company["manager"])]["reports_to"] is None  # The line already says it.
+    assert people[str(helper)]["under_id"] == str(company["manager"]) and people[str(helper)]["reports_to"]
+    director = company["add"](manager_id=company["top"])
+    execute("UPDATE employees SET manager_id = %s WHERE id = %s", (director, boss))
+    people = tree(company)
+    assert [people[str(i)]["under_id"] for i in (company["manager"], boss, director)] == [str(boss), str(director), str(company["top"])]
+
+
+def test_a_manager_whose_own_manager_is_not_in_the_team_stands_under_the_super_admin(company, staff, employee_record):
+    outside = employee_record(staff(role="employee")[0].id, manager_id=company["top"])
+    execute("UPDATE employees SET manager_id = %s WHERE id = %s", (outside, company["manager"]))
+    people = tree(company)
+    assert people[str(company["manager"])]["under_id"] == str(company["top"])
+    assert people[str(company["manager"])]["reports_to"] and str(outside) not in people
+
+
+def test_a_loop_above_the_manager_loses_nobody(company):
+    boss = company["add"]()
+    director = company["add"](manager_id=boss)
+    execute("UPDATE employees SET manager_id = %s WHERE id = %s", (director, boss))
+    execute("UPDATE employees SET manager_id = %s WHERE id = %s", (boss, company["manager"]))
+    people = tree(company)
+    for person_id in map(str, (company["manager"], boss, director)):
+        for _ in people:
+            person_id = people[person_id]["under_id"] or person_id
+        assert person_id == str(company["top"])
 
 
 def test_the_super_admin_the_manager_reports_to_is_on_top_and_others_stand_beside_the_manager(company, staff, employee_record):
@@ -161,6 +185,15 @@ def test_nobody_higher_up_is_named(company, member):
     assert {person["reports_to"] for person in people.values()} == {None}
     assert seen(helper_client)[0][str(helper)]["reports_to"]  # their own manager
     assert str(company["top"]) in seen(boss_client)[0]
+
+
+def test_a_manager_sees_their_own_manager_on_top_when_both_are_in_the_team(company, member):
+    boss, _ = member(manager_id=company["top"])
+    leader, client = member(manager_id=boss)
+    execute("UPDATE teams SET manager_id = %s WHERE id = %s", (leader, company["team"]))
+    people, = seen(client)
+    assert people[str(boss)]["under_id"] is None and people[str(leader)]["under_id"] == str(boss)
+    assert str(company["top"]) not in people
 
 
 def test_a_manager_sees_every_team_they_run_and_others_see_none(company, staff, employee_record, department):
