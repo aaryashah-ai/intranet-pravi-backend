@@ -392,3 +392,14 @@ def test_feedback_can_be_switched_while_the_interview_is_still_to_come(setup_int
 def q_reminders():
     from apps.recruitment.queries import interviews
     return interviews.reminder_rows()
+
+
+def test_an_interviewer_who_is_not_sure(setup_interviews,admin):
+    data=setup_interviews
+    interview=schedule(admin,data)
+    finish(interview)
+    assert send_feedback(data,interview,result='maybe').status_code==422
+    assert send_feedback(data,interview,result='clarified').status_code==201
+    assert admin[1].get(BASE+f"interviews/{interview['id']}/feedback/").json()['result']=='clarified'
+    # Like after every verdict, HR decides next.
+    assert fetch_one('SELECT step FROM applications WHERE id=%s',(data['application']['id'],))['step']=='feedback_submitted'

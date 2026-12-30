@@ -25,7 +25,7 @@ A panel made up entirely of super admins has optional feedback. The legacy globa
 - `PUT /interview-rounds/{position}/questions/`: `forms.edit`. Body:
   `{"questions": [...]}`; does not rename a round or change the number of rounds.
 - Each question has a UUID `id`, `label`, and `kind`: `agreement`, `rating`, `yes_no`, or `written`.
-  A `yes_no` answer is `true`, `false` or the text `Clarified, yes`.
+  A `yes_no` answer is `true` or `false`. The `result` of feedback is `cleared`, `rejected` or `clarified` (not sure).
   Up to 50 questions per round; IDs are unique within that round. Ratings use 1–5.
 
 No guessed production feedback form is seeded. Configure the approved questions.

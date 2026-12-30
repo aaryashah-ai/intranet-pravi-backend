@@ -80,7 +80,7 @@ class Answer(Input):
 class Submission(Command):
     answers: list[Answer] = Field(max_length=50)
     note: Text
-    result: Literal['cleared', 'rejected']
+    result: Literal['cleared', 'rejected', 'clarified']
     confidential: StrictBool = False
 
 
@@ -195,7 +195,7 @@ class FeedbackOut(Schema):
     submitted_by: UUID
     answers: list[Answer]
     note: str | None
-    result: Literal['cleared','rejected']
+    result: Literal['cleared','rejected','clarified']
     confidential: bool
     submitted_at: datetime
     questions: list[Question]
