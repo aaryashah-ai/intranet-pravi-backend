@@ -16,12 +16,12 @@ from apps.common.db.queries import execute, fetch_all, fetch_one
 from apps.common.services.actors import current_actor
 from apps.common.services.audit import audited_transaction
 from apps.hrms.queries.documents import insert_document
-from apps.hrms.services import approvals, documents, holidays, requests
-from apps.hrms.services.accrual import run_quarterly_credit
+from apps.hrms.services import approvals, holidays, requests, special_days
+from apps.hrms.services.accrual import run_leave_credit
 from apps.hrms.services.leave_rules import calculate_working_days
 from apps.people.services import organization
 from apps.people.services.common import today
-from apps.people.services.employees import create_employee
+from apps.people.services.employees import create_employee, patch_employee
 from apps.people.services.users import create_person
 from apps.recruitment.api.interview_schemas import Configuration, Question, Round, Schedule
 from apps.recruitment.api.workflow_schemas import CallInput, ImportRow, ReviewDecision, StageChange
@@ -196,16 +196,13 @@ class Command(BaseCommand):
     def add_people(self):
         departments = {name: organization.create_department(self.owner, {'name': name, 'head_id': None})['id']
                        for name in DEPARTMENTS}
-        teams = {name: organization.create_team(self.owner, {
-            'name': name, 'department_id': departments[department], 'parent_team_id': None, 'manager_id': None,
-        })['id'] for name, (department, _) in TEAMS.items()}
         self.users, self.employees = {}, {}
         domain = settings.GOOGLE_ALLOWED_DOMAINS[0] if settings.GOOGLE_ALLOWED_DOMAINS else ''
         # A real super admin's own record is never touched.
         people = [OWNER, *PEOPLE] if self.owner_is_demo else PEOPLE
         for number, (login, name, role, title, team, manager, joined, born, blood_group) in enumerate(people, 1):
             employee = {
-                'job_title': title, 'joined_on': joined, 'team_id': teams[team],
+                'job_title': title, 'joined_on': joined,
                 'manager_id': self.employees.get(manager), 'phone': f'+91 00000 {number:05}',
                 'personal_email': f'{login}@example.com', 'date_of_birth': born, 'blood_group': blood_group,
                 'address': f'{number} Demo Street, Ahmedabad', 'emergency_contact_name': 'Demo Contact',
@@ -222,8 +219,13 @@ class Command(BaseCommand):
             self.employees[login] = fetch_one('SELECT id FROM employees WHERE user_id = %s', (self.users[login],))['id']
         for name, head in DEPARTMENTS.items():
             organization.patch_department(self.owner, departments[name], {'head_id': self.employees[head]})
-        for name, (_, manager) in TEAMS.items():
-            organization.patch_team(self.owner, teams[name], {'manager_id': self.employees[manager]})
+        # A team needs its manager, so the people come first.
+        teams = {name: organization.create_team(self.owner, {
+            'name': name, 'department_id': departments[department], 'parent_team_id': None,
+            'manager_id': self.employees[manager],
+        })['id'] for name, (department, manager) in TEAMS.items()}
+        for login, _, _, _, team, *_ in people:
+            patch_employee(self.owner, self.employees[login], {'team_id': teams[team]})
         self.departments = departments
 
     def add_leave(self):
@@ -234,12 +236,12 @@ class Command(BaseCommand):
                     holidays.create_holiday(self.owner, day=date(year, month, day), name=name)
         self.days_off = {row['day'] for row in fetch_all('SELECT day FROM holidays')}
         for quarter in range(1, (self.today.month - 1) // 3 + 2):
-            run_quarterly_credit(self.owner, period=f'{self.today.year}-Q{quarter}')
+            run_leave_credit(self.owner, period=f'{self.today.year}-Q{quarter}')
 
-        def ask(login, start, days, reason, day_part='full'):
+        def ask(login, start, days, reason, day_part='full', uploads=()):
             end = start + timedelta(days=days - 1)
             return requests.submit_leave_request(self.actor(self.users[login]), from_day=start, to_day=end,
-                                                 day_part=day_part, reason=reason)['id']
+                                                 day_part=day_part, reason=reason, uploads=uploads)['id']
 
         away = ask('employee2', self.today, 5, 'Family function')
         approvals.approve_leave_request(self.actor(self.users['manager1']), request_id=away, decision_note='Enjoy')
@@ -250,16 +252,16 @@ class Command(BaseCommand):
                                        decision_note='A client presentation is due that week')
         dropped = ask('employee5', self.working_day(15), 2, 'Short trip')
         requests.cancel_leave_request(self.actor(self.users['employee5']), request_id=dropped, note='Plans changed')
-        checkup = ask('employee1', self.working_day(7), 2, 'Medical appointment')
-        documents.add_document(self.actor(self.users['employee1']), request_id=checkup, upload=SimpleUploadedFile(
-            'appointment-letter.pdf', demo_letter('Demo document: appointment letter from the clinic')))
+        letter = SimpleUploadedFile(
+            'appointment-letter.pdf', demo_letter('Demo document: appointment letter from the clinic'))
+        ask('employee1', self.working_day(7), 2, 'Medical appointment', uploads=[letter])
         ask('employee4', self.working_day(12), 1, 'Bank work', 'first_half')
         ask('manager1', self.working_day(20), 3, 'Vacation')
         ask('hr1', self.working_day(8), 2, 'Family visit')
         for employee_id in self.employees.values():
             for year in (self.today.year, self.today.year + 1):
                 try:
-                    requests.credit_birthday_leave(self.owner, employee_id=employee_id, year=year)
+                    special_days.credit_special_day(self.owner, employee_id=employee_id, year=year)
                 except HttpError:
                     pass  # On a weekend, or the person is already on leave.
 

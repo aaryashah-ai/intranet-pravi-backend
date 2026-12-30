@@ -84,34 +84,45 @@ def list_ledger_entries(
     )
 
 
-def list_all_ledger_entries_for_summary(employee_id: UUID) -> list[dict]:
+def sum_ledger_entries(employee_ids: list[UUID]) -> list[dict]:
+    """The days of each kind of entry for each employee, for summarize_ledger."""
     return fetch_all(
         """
-        SELECT kind, days, reversal_of IS NOT NULL AS is_refund
+        SELECT employee_id, kind, reversal_of IS NOT NULL AS is_refund, SUM(days) AS days
         FROM leave_entries
-        WHERE employee_id = %s
-        ORDER BY created_at ASC, id ASC
+        WHERE employee_id = ANY(%s)
+        GROUP BY employee_id, kind, reversal_of IS NOT NULL
         """,
-        (employee_id,),
+        (employee_ids,),
     )
 
 
-def insert_quarter_credit_if_absent(
+def list_pending_days() -> dict[UUID, Decimal]:
+    """Days waiting for approval, by employee, for everyone whose balance the viewer may see. Needs rls_context."""
+    return {row["employee_id"]: row["days"] for row in fetch_all("SELECT employee_id, days FROM app_pending_leave()")}
+
+
+def insert_credit_if_absent(
     *,
     employee_id: UUID,
     days: Decimal,
     period: str,
+    overlapping: list[str],
     note: str,
     created_by: UUID,
 ) -> dict | None:
+    """Credit one period, unless a credit already covers part of it. The caller has locked the employee."""
     return fetch_one(
         """
         INSERT INTO leave_entries (employee_id, days, kind, period, note, created_by)
-        VALUES (%s, %s, 'quarter_credit', %s, %s, %s)
+        SELECT %s, %s, 'quarter_credit', %s, %s, %s
+        WHERE NOT EXISTS (
+            SELECT 1 FROM leave_entries WHERE employee_id = %s AND kind = 'quarter_credit' AND period = ANY(%s)
+        )
         ON CONFLICT (employee_id, period) WHERE kind = 'quarter_credit' DO NOTHING
         RETURNING id, employee_id, days, kind, period, created_at
         """,
-        (employee_id, days, period, note, created_by),
+        (employee_id, days, period, note, created_by, employee_id, overlapping),
     )
 
 

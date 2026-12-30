@@ -17,38 +17,42 @@ from apps.hrms.queries import employees as employee_queries
 from apps.hrms.queries import holidays as holiday_queries
 from apps.hrms.queries import ledger as ledger_queries
 from apps.hrms.queries import requests as request_queries
+from apps.hrms.queries import withdrawals as withdrawal_queries
 from apps.hrms.services import notifications as notification_service
 from apps.hrms.services.approver import resolve_approver
-from apps.hrms.services.documents import attach_documents
+from apps.hrms.services.documents import attach_documents, inspect_documents, save_documents, viewer_of
 from apps.hrms.services.leave_rules import (
     ALLOWED_LEAVE_STATUSES,
     ANNUAL_LEAVE,
-    BIRTHDAY_LEAVE,
     FULL_DAY,
-    LEAVE_MANAGE_PERMISSION,
+    LEAVE_REQUESTS_PERMISSION,
+    SPECIAL_LEAVE_NAMES,
     calculate_working_days,
-    birthday_in,
     can_cancel_request,
     earliest_leave_start,
     quantize_days,
     today_ist,
 )
-from apps.people.queries import employees as people_queries
 
 MAX_REQUEST_SPAN_DAYS = 366
 
 
 def days_off(employee_id: UUID | None, from_day: date, to_day: date) -> dict[date, str]:
-    """Days that leave does not have to cover: company holidays and the employee's own credited birthday."""
+    """Days that leave does not have to cover: company holidays and the employee's own birthday or anniversary leave."""
     names = {row["day"]: row["name"] for row in holiday_queries.list_holidays(from_day=from_day, to_day=to_day)}
     if employee_id is not None:
-        names |= {day: "Your birthday" for day in
-                  request_queries.list_credited_birthdays(employee_id, from_day, to_day) if day not in names}
+        names |= {row["day"]: f"Your {SPECIAL_LEAVE_NAMES[row['leave_type']]}" for row in
+                  request_queries.list_special_days(employee_id, from_day, to_day) if row["day"] not in names}
     return names
 
 
+def submit_leave_request(actor: AuthenticatedUser, *, uploads: Sequence = (), **values) -> dict:
+    """Send a request with its documents: all of it, or nothing. The files are checked before anything is locked."""
+    return _submit(actor, documents=inspect_documents(uploads), **values)
+
+
 @audited_transaction
-def submit_leave_request(
+def _submit(
     actor: AuthenticatedUser,
     *,
     from_day: date,
@@ -56,6 +60,7 @@ def submit_leave_request(
     day_part: str = FULL_DAY,
     reason: str,
     cc_employee_ids: Sequence[UUID] = (),
+    documents: list[tuple[str, str, bytes]],
 ) -> dict:
     """Validate and submit a leave request atomically with per-employee locking."""
     emp_summary = employee_queries.get_employee_by_user_id(actor.id)
@@ -124,6 +129,7 @@ def submit_leave_request(
     )
     if deduped_cc:
         request_queries.insert_leave_request_cc(created["id"], deduped_cc)
+    created["documents"] = save_documents(actor, created["id"], documents)
 
     record_event(
         actor_id=actor.id,
@@ -149,6 +155,15 @@ def submit_leave_request(
     return created
 
 
+def attach_details(actor: AuthenticatedUser, rows: list[dict]) -> list[dict]:
+    """Add to each request the documents and the latest withdrawal this person may see."""
+    latest = {}
+    if rows:
+        found = withdrawal_queries.list_latest([row["id"] for row in rows], **viewer_of(actor))
+        latest = {row["request_id"]: row for row in found}
+    return [{**row, "withdrawal": latest.get(row["id"])} for row in attach_documents(actor, rows)]
+
+
 def list_requests(
     actor: AuthenticatedUser,
     *,
@@ -169,7 +184,7 @@ def list_requests(
         raise HttpError(400, "offset cannot be negative")
 
     if scope == "all":
-        if not has_permission(actor, LEAVE_MANAGE_PERMISSION):
+        if not has_permission(actor, LEAVE_REQUESTS_PERMISSION):
             raise HttpError(403, "Permission denied")
     elif scope == "mine":
         if employee_id is not None:
@@ -192,7 +207,7 @@ def list_requests(
             limit=limit,
             offset=offset,
         )
-        return attach_documents(actor, rows)
+        return attach_details(actor, rows)
 
 
 def get_request_detail(actor: AuthenticatedUser, *, request_id: UUID) -> dict:
@@ -203,16 +218,17 @@ def get_request_detail(actor: AuthenticatedUser, *, request_id: UUID) -> dict:
     emp = employee_queries.get_employee_by_user_id(actor.id)
     actor_emp_id = emp["id"] if emp is not None else None
     is_owner = actor_emp_id == detail["employee_id"]
-    is_approver = actor_emp_id == detail["approver_id"]
+    is_approver = actor_emp_id is not None and (
+        actor_emp_id == detail["approver_id"] or request_queries.decides_withdrawal(request_id, actor_emp_id))
     is_cc = actor_emp_id is not None and request_queries.is_cc_recipient(request_id, actor_emp_id)
-    is_admin = has_permission(actor, LEAVE_MANAGE_PERMISSION)
+    is_admin = has_permission(actor, LEAVE_REQUESTS_PERMISSION)
     # A request can go to HR while the manager is away. The manager can still read it.
     is_manager = actor_emp_id is not None and employee_queries.is_manager_of(actor_emp_id, detail["employee_id"])
 
     if not (is_owner or is_approver or is_cc or is_admin or is_manager):
         raise HttpError(403, "Permission denied")
 
-    detail, = attach_documents(actor, [detail])
+    detail, = attach_details(actor, [detail])
     if not (is_owner or is_approver or is_admin or is_manager):
         # Copied colleagues need the dates and status. Reasons can hold health or family details.
         return {**detail, "reason": None, "decision_note": None, "history": []}
@@ -220,130 +236,68 @@ def get_request_detail(actor: AuthenticatedUser, *, request_id: UUID) -> dict:
     return detail
 
 
-@audited_transaction
-def cancel_leave_request(
-    actor: AuthenticatedUser,
-    *,
-    request_id: UUID,
-    note: str | None = None,
-) -> dict:
-    """Cancel a pending or approved leave request, reversing approved leave idempotently."""
-    locked = request_queries.get_leave_request_for_update(request_id)
-    if locked is None:
-        raise HttpError(404, "Leave request not found")
-
-    old_status = locked["status"]
-    if old_status in {"rejected", "cancelled"}:
-        raise HttpError(409, f"Leave request is already {old_status}")
-
-    emp = employee_queries.get_employee_by_user_id(actor.id)
-    actor_emp_id = emp["id"] if emp is not None else None
-    today = today_ist()
-
-    if not can_cancel_request(
-        actor_employee_id=actor_emp_id,
-        actor_permissions=actor.permissions,
-        request_employee_id=locked["employee_id"],
-        request_status=old_status,
-        request_from_day=locked["from_day"],
-        today=today,
-    ):
-        raise HttpError(403, "You are not allowed to cancel this leave request")
-
-    if locked["leave_type"] == BIRTHDAY_LEAVE and actor_emp_id == locked["employee_id"]:
-        raise HttpError(403, "Only someone else with leave management access can take back birthday leave")
-
-    refund = old_status == "approved" and locked["leave_type"] == ANNUAL_LEAVE
+def take_back(actor: AuthenticatedUser, leave: dict, *, note: str | None = None) -> dict:
+    """End locked leave and return its days once. The caller has checked who may do this."""
+    request_id, old_status = leave["id"], leave["status"]
+    refund = old_status == "approved" and leave["leave_type"] == ANNUAL_LEAVE
     if refund:
-        employee_queries.get_employee_for_update(locked["employee_id"])
-
+        employee_queries.get_employee_for_update(leave["employee_id"])
     updated = request_queries.mark_request_cancelled(request_id)
-
-    reversal_entry_id: UUID | None = None
     if refund:
-        reversal_days = quantize_days(locked["days"])
+        days = quantize_days(leave["days"])
         # The row lock and the final 'cancelled' status allow this once; a unique index backs that up.
         reversal = ledger_queries.insert_correction_entry(
             reversal_of=request_id,
-            employee_id=locked["employee_id"],
-            days=reversal_days,
+            employee_id=leave["employee_id"],
+            days=days,
             note="Cancellation reversal",
             created_by=actor.id,
             request_id=request_id,
         )
-        reversal_entry_id = reversal["id"]
         record_event(
             actor_id=actor.id,
             action="leave_entry.cancellation_reversed",
             entity="leave_entries",
             entity_id=reversal["id"],
             old_value={},
-            new_value={
-                "employee_id": str(locked["employee_id"]),
-                "request_id": str(request_id),
-                "days": str(reversal_days),
-            },
+            new_value={"employee_id": str(leave["employee_id"]), "request_id": str(request_id), "days": str(days)},
         )
-
-    cleaned_note = note.strip() if note else ""
     record_event(
         actor_id=actor.id,
         action="leave_request.cancelled",
         entity="leave_requests",
         entity_id=request_id,
         old_value={"status": old_status},
-        new_value={
-            "status": "cancelled",
-            "has_note": bool(cleaned_note),
-            "reversed": reversal_entry_id is not None,
-        },
-    )
-    notification_service.notify_leave_decision(
-        actor_user_id=actor.id,
-        request_id=request_id,
-        decision="cancelled",
+        new_value={"status": "cancelled", "has_note": bool(note and note.strip()), "reversed": refund},
     )
     return updated
 
 
 @audited_transaction
-def credit_birthday_leave(actor: AuthenticatedUser, *, employee_id: UUID, year: int | None = None) -> dict:
-    """Give an employee their exact birthday off. It needs no approval and never touches the balance."""
-    require_permission(actor, LEAVE_MANAGE_PERMISSION)
-    today = today_ist()
-    year = year or today.year
-    if year not in (today.year, today.year + 1):
-        raise HttpError(400, "Credit birthday leave for this year or the next")
-    own = employee_queries.get_employee_by_user_id(actor.id)
-    if own is not None and own["id"] == employee_id:
-        raise HttpError(403, "Someone else with leave management access must credit your birthday leave")
-    employee = employee_queries.get_employee_for_update(employee_id)
-    if employee is None:
-        raise HttpError(404, "Employee not found")
-    date_of_birth = people_queries.get_record(employee_id)["date_of_birth"]
-    if date_of_birth is None:
-        raise HttpError(422, "This employee has no date of birth on record")
-    day = birthday_in(year, date_of_birth)
-    if not employee["is_active"] or day < employee["joined_on"] or (employee["left_on"] and day > employee["left_on"]):
-        raise HttpError(422, "This employee does not work here on that day")
-    if request_queries.list_credited_birthdays(employee_id, date(year, 1, 1), date(year, 12, 31)):
-        raise HttpError(409, "Birthday leave is already credited for this year")
-    if calculate_working_days(day, day, days_off(None, day, day)).working_days == 0:
-        raise HttpError(422, f"The birthday is {day.isoformat()}, which is already a weekend or holiday")
-    if request_queries.has_overlapping_request(employee_id, day, day):
-        raise HttpError(409, "This employee already has leave on their birthday. Cancel that leave first")
+def cancel_leave_request(actor: AuthenticatedUser, *, request_id: UUID, note: str | None = None) -> dict:
+    """The applicant withdraws a waiting request, or someone with leave.approve takes back another person's leave."""
+    locked = request_queries.get_leave_request_for_update(request_id)
+    if locked is None:
+        raise HttpError(404, "Leave request not found")
+    if locked["status"] in {"rejected", "cancelled"}:
+        raise HttpError(409, f"Leave request is already {locked['status']}")
 
-    # Every request names an approver. Someone without an employee record uses the employee's usual one.
-    approver_id = own["id"] if own is not None else resolve_approver(employee, today=today)[0]
-    created = request_queries.insert_birthday_leave(
-        employee_id=employee_id, day=day, approver_id=approver_id, credited_by=actor.id)
-    record_event(
-        actor_id=actor.id,
-        action="leave_request.birthday_credited",
-        entity="leave_requests",
-        entity_id=created["id"],
-        old_value={},
-        new_value={"employee_id": str(employee_id), "year": year, "status": "approved"},
-    )
-    notification_service.notify_birthday_credited(actor_user_id=actor.id, request_id=created["id"])
-    return created
+    emp = employee_queries.get_employee_by_user_id(actor.id)
+    is_owner = emp is not None and emp["id"] == locked["employee_id"]
+    if is_owner and locked["leave_type"] != ANNUAL_LEAVE:
+        name = SPECIAL_LEAVE_NAMES[locked["leave_type"]]
+        raise HttpError(403, f"Only someone else with leave management access can take back {name} leave")
+    if not can_cancel_request(
+        actor_employee_id=emp["id"] if emp is not None else None,
+        actor_permissions=actor.permissions,
+        request_employee_id=locked["employee_id"],
+        request_status=locked["status"],
+        leave_type=locked["leave_type"],
+    ):
+        raise HttpError(403, "This leave is approved. Ask to withdraw it, so your approver can decide" if is_owner
+                        else "You are not allowed to cancel this leave request")
+
+    withdrawal_queries.approve_waiting(request_id, decided_by=actor.id)
+    updated = take_back(actor, locked, note=note)
+    notification_service.notify_leave_decision(actor_user_id=actor.id, request_id=request_id, decision="cancelled")
+    return updated

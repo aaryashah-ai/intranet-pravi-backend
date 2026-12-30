@@ -11,8 +11,15 @@ from .queries import fetch_one
 def rls_context(user_id):
     # The setting ends with the transaction, so a reused connection never keeps the previous user.
     with transaction.atomic():
-        fetch_one("SELECT set_config('app.current_user_id', %s, true) AS value", (str(user_id),))
+        before = fetch_one("SELECT current_setting('app.current_user_id', true) AS value")["value"]
+        _act_for(user_id)
         yield
+        # Inside another context, the rest of that one goes on for its own user. After an error the rollback does this.
+        _act_for(before or "")
+
+
+def _act_for(user_id):
+    fetch_one("SELECT set_config('app.current_user_id', %s, true) AS value", (str(user_id),))
 
 
 def with_rls(view):

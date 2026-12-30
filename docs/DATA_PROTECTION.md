@@ -6,7 +6,7 @@ What the backend protects, how to deploy it, and which jobs to run.
 
 | Data | Protection |
 | --- | --- |
-| Employee phone, personal email, birth date, address, emergency contact | AES-256-GCM |
+| Employee phone, personal email, birth date, wedding date, address, emergency contact | AES-256-GCM |
 | Candidate email and phone; call pay, notes, other offers and reason for moving; résumé files | AES-256-GCM |
 | Candidate email lookup | HMAC-SHA256, exact match only |
 | Résumé files | SHA-256 checked on every download |
@@ -91,6 +91,8 @@ Calendar events or Zoom meetings. After restoring a backup, run both cleanup job
 - Use `@audited_transaction`, or `@write_transaction` for people and recruitment, on any service that records an audit event.
   Locks are always taken in the order audit chain, people graph, rows; another order can deadlock.
 - Read and write encrypted columns only through `apps/common/security/fields.py`.
+- Never put a birth or wedding date, or a reason for leave, in a message or an audit event. The dashboard shows colleagues the day of a birthday or
+  anniversary, never the year.
 - Wrap any endpoint that reads leave or notification tables with `with_rls`. Without it the query returns no rows in production.
 - When a migration adds an append-only table, or one whose rows are deleted, update `deployment/sql/grants.sql`.
 - Verify incoming webhooks with `apps/common/security/signatures.py` before parsing the body.

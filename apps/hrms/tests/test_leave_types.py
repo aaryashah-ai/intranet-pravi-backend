@@ -10,8 +10,8 @@ from django.db import DatabaseError, IntegrityError, transaction
 
 from apps.common.db.queries import execute, fetch_all, fetch_one
 from apps.hrms.queries import settings as settings_queries
-from apps.hrms.services import approvals, calendar, holidays, ledger, requests
-from apps.hrms.services.leave_rules import birthday_in, first_day_back, today_ist
+from apps.hrms.services import approvals, calendar, holidays, ledger, requests, special_days
+from apps.hrms.services.leave_rules import date_in_year, first_day_back, today_ist
 from apps.people.services import employees as people_service
 from .test_phase3_db import _make_user
 from .test_protections import API, GRANT, admin, ask, browser, people, refused, send  # noqa: F401
@@ -37,7 +37,7 @@ def set_birthday(people, admin, born_on, person='employee'):  # noqa: F811
 
 
 def credit(people, day, person='employee', by='hr'):  # noqa: F811
-    return requests.credit_birthday_leave(people[by], employee_id=people['ids'][person], year=day.year)
+    return special_days.credit_special_day(people[by], employee_id=people['ids'][person], year=day.year)
 
 
 def balance(people):  # noqa: F811
@@ -85,8 +85,8 @@ def test_credits_that_break_a_rule_are_refused(people, admin, day):  # noqa: F81
     set_birthday(people, admin, date(1995, saturday.month, saturday.day))
     refused(422, credit, people, day)
     set_birthday(people, admin, date(1995, day.month, day.day))
-    refused(400, requests.credit_birthday_leave, people['hr'], employee_id=people['ids']['employee'], year=day.year + 1)
-    refused(404, requests.credit_birthday_leave, people['hr'], employee_id=people['hr'].id)
+    refused(400, special_days.credit_special_day, people['hr'], employee_id=people['ids']['employee'], year=day.year + 1)
+    refused(404, special_days.credit_special_day, people['hr'], employee_id=people['hr'].id)
     holiday = holidays.create_holiday(people['hr'], day=day, name='Holiday')
     refused(422, credit, people, day)
     holidays.delete_holiday(people['hr'], holiday_id=holiday['id'])
@@ -118,7 +118,8 @@ def test_managers_and_hr_see_credited_birthdays_without_the_year(people, born, d
     assert browser(people['other']).get(url).json()['birthdays'] == []
     response = browser(people['manager']).get(url)
     assert response.json()['birthdays'] == [
-        {'employee_id': str(people['ids']['employee']), 'employee_name': 'employee', 'day': str(day)}]
+        {'employee_id': str(people['ids']['employee']), 'employee_name': 'employee', 'day': str(day),
+         'leave_type': 'birthday'}]
     assert response.json()['leaves'] == [] and '1995' not in response.content.decode()
     execute('UPDATE users SET is_active=false WHERE id=%s', (people['employee'].id,))
     assert browser(people['manager']).get(url).json()['birthdays'] == []
@@ -131,8 +132,9 @@ def test_balance_shows_birthday_leave_without_the_year(people, admin):  # noqa: 
         return client.get(API + 'leave/balance').json()['birthday_leave']
     assert shown() == {'status': 'no_date_of_birth', 'day': None}
     set_birthday(people, admin, today.replace(year=1995))
-    this_year = str(birthday_in(today.year, today.replace(year=1995)))
-    assert shown() == {'status': 'not_credited', 'day': this_year}
+    this_year = str(date_in_year(today.year, today.replace(year=1995)))
+    # The test also runs on weekends.
+    assert shown() == {'status': 'day_off' if today.weekday() >= 5 else 'not_credited', 'day': this_year}
     execute("""INSERT INTO leave_requests (employee_id,leave_type,from_day,to_day,days,reason,approver_id,status,decided_by,decided_at)
         VALUES (%s,'birthday',%s,%s,1,'x',%s,'approved',%s,now())""",
             (people['ids']['employee'], this_year, this_year, people['ids']['manager'], people['hr'].id))
@@ -144,7 +146,7 @@ def test_balance_shows_birthday_leave_without_the_year(people, admin):  # noqa: 
 def test_credit_tells_the_employee_and_stays_out_of_approvals(people, born, day):  # noqa: F811
     credit(people, day)
     assert {row['to_email'] for row in fetch_all('SELECT to_email FROM email_outbox')} == {people['employee'].email}
-    assert fetch_one('SELECT title FROM notifications')['title'] == f'Birthday leave credited for {day}'
+    assert fetch_one('SELECT title FROM notifications')['title'] == f'Birthday leave credited for {day.day} {day:%b %Y}'
     assert browser(people['hr']).get(API + 'leave/approvals?status=approved').json() == []
     event = fetch_one("SELECT new_value::text AS v FROM audit_events WHERE action='leave_request.birthday_credited'")['v']
     assert str(day) not in event and '1995' not in event
@@ -152,7 +154,7 @@ def test_credit_tells_the_employee_and_stays_out_of_approvals(people, born, day)
 
 def test_someone_without_an_employee_record_can_credit(people, born, day):  # noqa: F811
     owner = _make_user(email='plain@example.test', name='Plain', role='admin', grant_leave_manage=True)
-    leave = requests.credit_birthday_leave(owner, employee_id=people['ids']['employee'], year=day.year)
+    leave = special_days.credit_special_day(owner, employee_id=people['ids']['employee'], year=day.year)
     assert leave['approver_id'] == people['ids']['manager'] and leave['decided_by'] == owner.id
 
 
@@ -170,14 +172,17 @@ def test_leave_type_filter(people, born, day):  # noqa: F811
 
 def test_company_leave_numbers_can_be_changed_at_the_leave_address(people, admin):  # noqa: F811
     execute('INSERT INTO google_identities (user_id,subject,hosted_domain) VALUES (%s,%s,%s)', (admin.id, str(admin.id), 'example.test'))
-    values = {'leave_days_per_quarter': 6, 'leave_carry_limit': 10, 'escalate_after_days': 3}
+    values = {'leave_days': 6.5, 'leave_every': 'quarter', 'leave_carry_limit': 10, 'escalate_after_days': 3}
 
     def save(user, **changes):
         return browser(user).patch(API + 'leave/settings', data=changes, content_type='application/json')
-    assert save(people['hr'], **values).status_code == 403
-    assert save(admin, **values).json() == values
-    assert browser(people['employee']).get(API + 'leave/settings').json() == values
-    assert save(admin, leave_days_per_quarter=99).status_code == 422
+    assert save(people['manager'], **values).status_code == 403
+    assert save(people['hr'], **values).json() == {**values, 'leave_now': None}
+    assert save(admin, **{**values, 'leave_carry_limit': 12}).json() == {**values, 'leave_carry_limit': 12, 'leave_now': None}
+    values['leave_carry_limit'] = 12
+    assert browser(people['employee']).get(API + 'leave/settings').json() == {**values, 'leave_now': None}
+    assert save(admin, leave_days=99).status_code == 400
+    assert save(admin, leave_days=6.3).status_code == save(admin, leave_every='week').status_code == 422
 
 
 def test_approver_email_reaches_the_testers(people, settings):  # noqa: F811
@@ -190,15 +195,18 @@ def test_approver_email_reaches_the_testers(people, settings):  # noqa: F811
     assert 'medical' not in message.body
 
 
-def test_copied_people_are_on_one_email(people):  # noqa: F811
+def test_copied_people_get_no_buttons(people):  # noqa: F811
+    """The approver's email has Accept and Reject, so copied people get their own."""
     request_id = ask(people, cc_employee_ids=[people['ids']['other']])
     approvals.approve_leave_request(people['manager'], request_id=request_id)
     emails = fetch_all("SELECT to_email,cc_emails::text AS cc FROM email_outbox WHERE channel='email'")
-    assert {row['to_email'] for row in emails} == {people['manager'].email, people['employee'].email}
-    assert all(people['other'].email in row['cc'] for row in emails)
+    by_person = {row['to_email']: row['cc'] for row in emails}
+    assert set(by_person) == {people[name].email for name in ('manager', 'employee', 'other')} and len(emails) == 3
+    assert by_person[people['manager'].email] == '[]' and people['other'].email in by_person[people['employee'].email]
 
 
 def test_migration_stops_while_a_birthday_request_waits(people, born, day):  # noqa: F811
+    execute((SCHEMA / '0021_wedding_anniversary_down.sql').read_text(encoding='utf-8'), None)
     execute((SCHEMA / '0018_half_days_and_documents_down.sql').read_text(encoding='utf-8'), None)
     execute((SCHEMA / '0014_birthday_credit_down.sql').read_text(encoding='utf-8'), None)
     execute("""INSERT INTO leave_requests (employee_id,leave_type,from_day,to_day,days,reason,approver_id)
@@ -215,7 +223,7 @@ def test_migration_stops_while_a_birthday_request_waits(people, born, day):  # n
     (2027, date(1996, 12, 31), date(2027, 12, 31)),
 ])
 def test_birthday_in_a_year(year, born_on, expected):
-    assert birthday_in(year, born_on) == expected
+    assert date_in_year(year, born_on) == expected
 
 
 def test_first_day_back_skips_weekends_holidays_and_following_leave():

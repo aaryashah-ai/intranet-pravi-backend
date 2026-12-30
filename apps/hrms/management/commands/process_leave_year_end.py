@@ -4,7 +4,7 @@ from uuid import UUID
 
 from django.core.management.base import BaseCommand, CommandError
 
-from apps.hrms.management.commands.credit_quarterly_leave import _SystemActor, _resolve_system_actor_id
+from apps.hrms.management.commands.credit_leave import _SystemActor, _resolve_system_actor_id
 from apps.hrms.services.accrual import run_year_end_expiry, run_year_start_rollover
 
 

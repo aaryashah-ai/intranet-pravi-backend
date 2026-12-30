@@ -2,6 +2,7 @@ from django.core.files.uploadhandler import FileUploadHandler, StopUpload
 from django.http import JsonResponse
 
 MAX_REQUEST_BYTES = 6 * 1024 * 1024
+MAX_LEAVE_REQUEST_BYTES = 26 * 1024 * 1024  # Five documents, and the request itself.
 
 
 class BoundedUpload(FileUploadHandler):
@@ -56,13 +57,13 @@ class IntakeProtectionMiddleware:
             if length < 0 or length > MAX_REQUEST_BYTES:
                 return JsonResponse({'detail': 'Application upload exceeds 6 MB'}, status=413)
             request.upload_handlers.insert(0, BoundedUpload(request))
-        if (request.method == 'POST' and request.path.startswith('/api/v1/hrms/leave/requests/')
-                and request.path.endswith('/documents')):
+        if request.method == 'POST' and request.path == '/api/v1/hrms/leave/requests/with-documents':
             try:
                 length = int(request.META.get('CONTENT_LENGTH') or 0)
             except ValueError:
                 return JsonResponse({'detail': 'Invalid request length'}, status=400)
-            if length < 0 or length > MAX_REQUEST_BYTES:
-                return JsonResponse({'detail': 'A document can be at most 5 MB'}, status=413)
-            request.upload_handlers.insert(0, BoundedUpload(request))
+            if length < 0 or length > MAX_LEAVE_REQUEST_BYTES:
+                return JsonResponse({'detail': 'The documents are too large. Send five of 5 MB each at most'}, status=413)
+            # No BoundedUpload: it stops reading, and the files before that would be sent without the others.
+            # The leave service refuses the whole request when one file is too large.
         return self.get_response(request)

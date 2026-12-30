@@ -14,8 +14,7 @@ from apps.common.services.audit import audited_transaction, record_event
 from apps.common.services.files import check_pdf, check_unchanged, clean_name
 from apps.hrms.queries import documents as document_queries
 from apps.hrms.queries import employees as employee_queries
-from apps.hrms.queries import requests as request_queries
-from apps.hrms.services.leave_rules import ANNUAL_LEAVE, LEAVE_MANAGE_PERMISSION
+from apps.hrms.services.leave_rules import LEAVE_REQUESTS_PERMISSION
 
 MAX_BYTES = 5 * 1024 * 1024
 MAX_DOCUMENTS = 5
@@ -24,11 +23,11 @@ MIME_TYPES = {
 }
 
 
-def _viewer(actor: AuthenticatedUser) -> dict:
+def viewer_of(actor: AuthenticatedUser) -> dict:
     employee = employee_queries.get_employee_by_user_id(actor.id)
     return {
         "viewer_employee_id": employee["id"] if employee is not None else None,
-        "sees_all": has_permission(actor, LEAVE_MANAGE_PERMISSION),
+        "sees_all": has_permission(actor, LEAVE_REQUESTS_PERMISSION),
     }
 
 
@@ -36,7 +35,7 @@ def attach_documents(actor: AuthenticatedUser, rows: list[dict]) -> list[dict]:
     """Add to each request the documents this person may open."""
     by_request: dict[UUID, list[dict]] = {row["id"]: [] for row in rows}
     if rows:
-        for document in document_queries.list_documents(list(by_request), **_viewer(actor)):
+        for document in document_queries.list_documents(list(by_request), **viewer_of(actor)):
             by_request[document["request_id"]].append(document)
     return [{**row, "documents": by_request[row["id"]]} for row in rows]
 
@@ -65,24 +64,21 @@ def inspect_document(upload) -> tuple[str, str, bytes]:
     return name[:-len(extension)][:150] + extension, mime_type, content
 
 
-def add_document(actor: AuthenticatedUser, *, request_id: UUID, upload) -> dict:
-    name, mime_type, content = inspect_document(upload)
-    return _save(actor, request_id, name, mime_type, content)
+def inspect_documents(uploads) -> list[tuple[str, str, bytes]]:
+    if len(uploads) > MAX_DOCUMENTS:
+        raise HttpError(400, f"A leave request can have at most {MAX_DOCUMENTS} documents")
+    return [inspect_document(upload) for upload in uploads]
 
 
-@audited_transaction
+def save_documents(actor: AuthenticatedUser, request_id: UUID, inspected: list[tuple[str, str, bytes]]) -> list[dict]:
+    """Store what came with a new request, in the transaction that sends it.
+
+    Nobody adds a document afterwards. Row-level security repeats this rule in migration 0022.
+    """
+    return [_save(actor, request_id, *document) for document in inspected]
+
+
 def _save(actor: AuthenticatedUser, request_id: UUID, name: str, mime_type: str, content: bytes) -> dict:
-    """Only the applicant adds documents, also after approval, because certificates often come later."""
-    locked = request_queries.get_leave_request_for_update(request_id)
-    if locked is None:
-        raise HttpError(404, "Leave request not found")
-    employee = employee_queries.get_employee_by_user_id(actor.id)
-    if employee is None or employee["id"] != locked["employee_id"] or locked["leave_type"] != ANNUAL_LEAVE:
-        raise HttpError(403, "Only the person who asked for this leave can add documents")
-    if locked["status"] not in {"pending", "approved"}:
-        raise HttpError(409, f"Leave request is already {locked['status']}")
-    if document_queries.count_documents(request_id) >= MAX_DOCUMENTS:
-        raise HttpError(409, f"A leave request can have at most {MAX_DOCUMENTS} documents")
     created = document_queries.insert_document(
         request_id=request_id, file_name=name, mime_type=mime_type, content=content, uploaded_by=actor.id)
     # The file name can be private, so it stays out of the audit trail.
@@ -99,7 +95,7 @@ def _save(actor: AuthenticatedUser, request_id: UUID, name: str, mime_type: str,
 
 def open_document(actor: AuthenticatedUser, *, document_id: UUID) -> dict:
     """The decrypted file. Every time someone other than the applicant opens it, that is recorded."""
-    viewer = _viewer(actor)
+    viewer = viewer_of(actor)
     document = document_queries.get_document(document_id, **viewer)
     if document is None:
         raise HttpError(404, "Document not found")

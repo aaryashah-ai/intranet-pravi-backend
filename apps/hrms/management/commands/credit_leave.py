@@ -1,11 +1,12 @@
-"""Management command to idempotently credit quarterly leave (YYYY-Qn)."""
+"""Management command to idempotently credit leave days."""
 
+from datetime import datetime
 from uuid import UUID
 
 from django.core.management.base import BaseCommand, CommandError
 
 from apps.common.db.queries import fetch_one
-from apps.hrms.services.accrual import run_quarterly_credit
+from apps.hrms.services.accrual import period_starting, run_leave_credit
 
 
 def _resolve_system_actor_id(raw_actor_id: str | None) -> UUID:
@@ -39,15 +40,26 @@ class _SystemActor:
 
 
 class Command(BaseCommand):
-    help = "Idempotently credit quarterly leave for eligible employees (e.g. --period 2026-Q1)."
+    help = "Credit leave to everyone who has not had it yet: --month 2027-04, or --period 2027-Q2."
 
     def add_arguments(self, parser) -> None:
-        parser.add_argument("--period", required=True, help="Quarter period in YYYY-Qn format.")
+        which = parser.add_mutually_exclusive_group(required=True)
+        which.add_argument("--month", help="Credit whatever starts in this month (YYYY-MM). Nothing may start in it.")
+        which.add_argument("--period", help="One period: 2027-04, 2027-Q2, 2027-H1 or 2027.")
         parser.add_argument("--actor-user-id", required=False, help="Audit actor user UUID.")
 
     def handle(self, *args, **options) -> None:
         actor = _SystemActor(_resolve_system_actor_id(options.get("actor_user_id")))
-        result = run_quarterly_credit(actor, period=options["period"], require_authz=False)
+        period = options["period"]
+        if options["month"]:
+            try:
+                period = period_starting(datetime.strptime(options["month"], "%Y-%m").date())
+            except ValueError as exc:
+                raise CommandError("Write the month as YYYY-MM") from exc
+        if period is None:
+            self.stdout.write(f"No leave is given in {options['month']}")
+            return
+        result = run_leave_credit(actor, period=period, require_authz=False)
         self.stdout.write(
             self.style.SUCCESS(
                 f"Period {result.period}: processed={result.processed_employees}, "

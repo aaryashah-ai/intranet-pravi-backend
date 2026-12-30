@@ -46,6 +46,20 @@ Slack is not redirected.
 Emails waiting from the last 7 days are sent to the testers when this is first turned on. Brevo's free plan has a
 daily limit, so check it on their pricing page. Links open only where the frontend is served at `SITE_URL`.
 
+## Leave emails
+
+Leave emails have an HTML version with the name, dates and number of days, and a plain text version. They never contain the
+reason for the leave or for a decision. Emails to whoever has to decide have two buttons:
+
+| Button | What it does |
+|---|---|
+| Accept | Opens the intranet and approves at once. The employee gets the email that it was approved |
+| Reject | Opens the intranet, which asks for the reason. The employee gets the email that it was rejected |
+
+The approver has to be signed in, and Accept works for 30 days and only for them. How it is protected:
+[LEAVE_API.md](LEAVE_API.md#accept-and-reject-in-emails). Without `SITE_URL` there are no buttons. On staging the buttons work for a
+tester who is signed in as the person in `[For …]`.
+
 ## What happens to a message
 
 | `status` | `last_error` | Meaning |

@@ -1,8 +1,12 @@
 from apps.common.db.queries import execute, fetch_all, fetch_one
 
 
+COLUMNS = "u.id, u.email, u.name, u.role, u.is_active, u.custom_role_id, r.name AS custom_role_name"
+TABLES = "FROM users u LEFT JOIN roles r ON r.id = u.custom_role_id"
+
+
 def get_user(user_id):
-    return fetch_one("SELECT id, email, name, role, is_active FROM users WHERE id = %s", (user_id,))
+    return fetch_one(f"SELECT {COLUMNS} {TABLES} WHERE u.id = %s", (user_id,))
 
 
 def get_permissions(user_id):
@@ -12,7 +16,7 @@ def get_permissions(user_id):
 
 def page(*, limit, offset):
     total = fetch_one("SELECT COUNT(*) AS total FROM users")["total"]
-    items = fetch_all("SELECT id, email, name, role, is_active FROM users ORDER BY lower(name), id LIMIT %s OFFSET %s", (limit, offset))
+    items = fetch_all(f"SELECT {COLUMNS} {TABLES} ORDER BY lower(u.name), u.id LIMIT %s OFFSET %s", (limit, offset))
     return {"items": items, "total": total, "limit": limit, "offset": offset}
 
 
@@ -21,8 +25,8 @@ def permission_catalog():
         ARRAY(SELECT jsonb_array_elements_text(default_roles)) AS default_roles FROM permissions ORDER BY key""")
 
 
-def update(user_id, *, name, role):
-    execute("UPDATE users SET name = %s, role = %s WHERE id = %s", (name, role, user_id))
+def update(user_id, *, name, role, custom_role_id):
+    execute("UPDATE users SET name = %s, role = %s, custom_role_id = %s WHERE id = %s", (name, role, custom_role_id, user_id))
 
 
 def active_super_admin_count():

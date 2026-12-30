@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from datetime import date
 from decimal import Decimal
 from uuid import UUID
@@ -9,25 +10,36 @@ from uuid import UUID
 from ninja.errors import HttpError
 
 from apps.common.authentication import AuthenticatedUser
-from apps.common.authorization import has_permission, require_permission
+from apps.common.authorization import has_permission
+from apps.common.db.rls import rls_context
 from apps.common.services.audit import audited_transaction, record_event
 from apps.hrms.queries import employees as employee_queries
 from apps.hrms.queries import ledger as ledger_queries
 from apps.hrms.queries import requests as request_queries
 from apps.hrms.queries import settings as settings_queries
+from apps.hrms.services import notifications
 from apps.hrms.services.leave_rules import (
     ALLOWED_LEDGER_KINDS,
+    CREDIT_MONTHS,
     LEAVE_MANAGE_PERMISSION,
-    birthday_in,
+    LEAVE_VIEW_PERMISSION,
+    LedgerSummary,
+    credit_rule,
     quantize_days,
     summarize_ledger,
     today_ist,
 )
-from apps.people.queries import employees as people_queries
+from apps.hrms.services.special_days import describe_special_days
+from apps.people.queries.team_settings import get_company
+
+
+def require_balance_access(actor: AuthenticatedUser) -> None:
+    if not has_permission(actor, LEAVE_VIEW_PERMISSION) and not has_permission(actor, LEAVE_MANAGE_PERMISSION):
+        raise HttpError(403, "Permission denied")
 
 
 def resolve_target_employee(actor: AuthenticatedUser, *, employee_id: UUID | None = None) -> dict:
-    """Resolve target employee while enforcing self-only vs leave.manage access."""
+    """Resolve target employee while enforcing self-only vs leave.view or leave.manage access."""
     own_employee = employee_queries.get_employee_by_user_id(actor.id)
     if employee_id is None:
         if own_employee is None:
@@ -37,7 +49,7 @@ def resolve_target_employee(actor: AuthenticatedUser, *, employee_id: UUID | Non
     if own_employee is not None and own_employee["id"] == employee_id:
         return own_employee
 
-    require_permission(actor, LEAVE_MANAGE_PERMISSION)
+    require_balance_access(actor)
     row = _get_employee_summary_row(employee_id)
     if row is None:
         raise HttpError(404, "Employee not found")
@@ -65,31 +77,41 @@ def _get_employee_summary_row(employee_id: UUID) -> dict | None:
     )
 
 
-def get_birthday_leave(employee_id: UUID) -> dict:
-    """This year's birthday leave, for the employee and leave managers. The year of birth is never shown."""
-    date_of_birth = people_queries.get_record(employee_id)["date_of_birth"]
-    if date_of_birth is None:
-        return {"status": "no_date_of_birth", "day": None}
-    year = today_ist().year
-    credited = request_queries.list_credited_birthdays(employee_id, date(year, 1, 1), date(year, 12, 31))
-    if credited:
-        return {"status": "credited", "day": credited[0]}
-    return {"status": "not_credited", "day": birthday_in(year, date_of_birth)}
+def summarize_balances(actor: AuthenticatedUser, employee_ids: list[UUID]) -> dict[UUID, LedgerSummary]:
+    """The balance of each employee. The caller has checked that the actor may see them."""
+    with rls_context(actor.id):
+        entries = ledger_queries.sum_ledger_entries(employee_ids)
+        pending = ledger_queries.list_pending_days()
+    by_employee: dict[UUID, list[dict]] = {employee_id: [] for employee_id in employee_ids}
+    for entry in entries:
+        by_employee[entry["employee_id"]].append(entry)
+    return {employee_id: summarize_ledger(rows, pending_days=pending.get(employee_id, Decimal(0)))
+            for employee_id, rows in by_employee.items()}
+
+
+def list_balances(actor: AuthenticatedUser) -> list[dict]:
+    """The balance of everyone who works here now."""
+    require_balance_access(actor)
+    people = employee_queries.list_current_employees(today_ist())
+    balances = summarize_balances(actor, [person["employee_id"] for person in people])
+    return [{**person, **asdict(balances[person["employee_id"]])} for person in people]
 
 
 def get_balance_summary(actor: AuthenticatedUser, *, employee_id: UUID | None = None) -> dict:
     target = resolve_target_employee(actor, employee_id=employee_id)
     policy = settings_queries.get_employee_leave_settings(target["id"])
-    entries = ledger_queries.list_all_ledger_entries_for_summary(target["id"])
-    pending_days = ledger_queries.get_employee_pending_days(target["id"])
-    summary = summarize_ledger(entries, pending_days=pending_days)
+    summary = summarize_balances(actor, [target["id"]])[target["id"]]
+    # These dates are private. Looking at balances does not show them.
+    sees_dates = target["user_id"] == actor.id or has_permission(actor, LEAVE_MANAGE_PERMISSION)
 
-    quarterly_days = int(policy["leave_days_per_quarter"])
+    rule = credit_rule(get_company(), today_ist())
+    credit_days = rule.days if policy["team_leave_days"] is None else policy["team_leave_days"]
     return {
         "employee_id": target["id"],
         "available_balance": summary.available_balance,
-        "annual_entitlement": quantize_days(quarterly_days * 4),
-        "quarterly_credit_days": quantize_days(quarterly_days),
+        "annual_entitlement": quantize_days(credit_days * 12 / CREDIT_MONTHS[rule.every]),
+        "credit_days": quantize_days(credit_days),
+        "credit_every": rule.every,
         "carry_limit": quantize_days(int(policy["leave_carry_limit"])),
         "total_credited": summary.total_credited,
         "total_taken": summary.total_taken,
@@ -97,7 +119,7 @@ def get_balance_summary(actor: AuthenticatedUser, *, employee_id: UUID | None = 
         "total_corrections": summary.total_corrections,
         "pending_days": summary.pending_days,
         "remaining_after_pending": summary.remaining_after_pending,
-        "birthday_leave": get_birthday_leave(target["id"]),
+        **(describe_special_days(target["id"]) if sees_dates else {"birthday_leave": None, "anniversary_leave": None}),
     }
 
 
@@ -180,4 +202,6 @@ def create_correction(
             "has_note": True,
         },
     )
+    notifications.notify_days_changed(
+        actor_user_id=actor.id, employee_id=employee_id, entry_id=entry["id"], days=amount)
     return entry

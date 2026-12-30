@@ -12,11 +12,9 @@ def leave_jobs(*moment):
     return [job for job in due_jobs(datetime(*moment, tzinfo=IST)) if 'leave' in job[0] and 'pending' not in job[0]]
 
 
-def test_quarterly_leave_runs_on_the_first_day_of_each_quarter():
-    assert leave_jobs(2027, 4, 1, 0, 5) == [['credit_quarterly_leave', '--period', '2027-Q2']]
-    assert leave_jobs(2027, 7, 1, 0, 5) == [['credit_quarterly_leave', '--period', '2027-Q3']]
-    assert leave_jobs(2027, 10, 1, 0, 5) == [['credit_quarterly_leave', '--period', '2027-Q4']]
-    assert leave_jobs(2027, 5, 1, 0, 5) == []
+def test_leave_credit_runs_on_the_first_day_of_each_month():
+    assert leave_jobs(2027, 4, 1, 0, 5) == [['credit_leave', '--month', '2027-04']]
+    assert leave_jobs(2027, 12, 1, 0, 5) == [['credit_leave', '--month', '2027-12']]
     assert leave_jobs(2027, 4, 2, 0, 5) == []
 
 
@@ -29,6 +27,12 @@ def test_leave_escalation_runs_on_weekdays_only():
     assert ['escalate_pending_leave'] not in due_jobs(datetime(2027, 1, 3, 10, 30, tzinfo=IST))
 
 
+def test_birthday_and_anniversary_days_are_credited_every_day():
+    for day in (1, 2, 3):
+        assert ['credit_special_days'] in due_jobs(datetime(2027, 1, day, 0, 20, tzinfo=IST))
+    assert ['credit_special_days'] not in due_jobs(datetime(2027, 1, 1, 12, 20, tzinfo=IST))
+
+
 def test_retention_reminder_runs_on_the_first_of_the_month():
     assert ['remind_retention_review'] in due_jobs(datetime(2027, 2, 1, 9, 15, tzinfo=IST))
     assert ['remind_retention_review'] not in due_jobs(datetime(2027, 2, 2, 9, 15, tzinfo=IST))
@@ -37,7 +41,7 @@ def test_retention_reminder_runs_on_the_first_of_the_month():
 def test_a_slow_job_does_not_hide_the_next_ones():
     last = datetime(2027, 4, 1, 0, 3, tzinfo=IST)
     jobs = jobs_between(last, last + timedelta(minutes=5))
-    assert ['credit_quarterly_leave', '--period', '2027-Q2'] in jobs
+    assert ['credit_leave', '--month', '2027-04'] in jobs
     assert jobs.count(['sync_interviews']) == 1
     assert jobs_between(last, last) == []
 

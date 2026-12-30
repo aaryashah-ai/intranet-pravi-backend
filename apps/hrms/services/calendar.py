@@ -12,9 +12,8 @@ from apps.common.db.rls import rls_context
 from apps.hrms.queries import calendar as calendar_queries
 from apps.hrms.queries import employees as employee_queries
 from apps.hrms.queries import holidays as holiday_queries
-from apps.hrms.services.documents import attach_documents
-from apps.hrms.services.leave_rules import BIRTHDAY_LEAVE, FULL_DAY, calculate_working_days, first_day_back, today_ist
-from apps.hrms.services.requests import days_off
+from apps.hrms.services.leave_rules import FULL_DAY, calculate_working_days, first_day_back, today_ist
+from apps.hrms.services.requests import attach_details, days_off
 
 MAX_CALENDAR_SPAN_DAYS = 366
 
@@ -65,7 +64,7 @@ def get_calendar_feed(
         leaves = calendar_queries.list_visible_leave(from_day=from_day, to_day=to_day, team_id=team_id)
         birthdays = calendar_queries.list_birthdays(from_day=from_day, to_day=to_day, team_id=team_id)
         people = calendar_queries.list_calendar_people(today=today, team_id=team_id)
-        leaves = attach_documents(actor, leaves)
+        leaves = attach_details(actor, leaves)
     for leave in leaves:
         if leave["from_day"] is None:
             # The viewer may only know that this person is away today. Calendars need a day to draw.
@@ -97,7 +96,7 @@ def get_team_today(actor: AuthenticatedUser, *, team_id: UUID | None = None) -> 
 
     for birthday in birthdays:
         approved.setdefault(birthday["employee_id"], []).insert(
-            0, {"leave_type": BIRTHDAY_LEAVE, "from_day": birthday["day"], "to_day": birthday["day"], "day_part": FULL_DAY})
+            0, {"leave_type": birthday["leave_type"], "from_day": birthday["day"], "to_day": birthday["day"], "day_part": FULL_DAY})
 
     for person in people:
         own = approved.get(person["employee_id"], [])

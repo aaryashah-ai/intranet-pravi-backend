@@ -14,7 +14,6 @@ from apps.common.db.queries import execute, fetch_all, fetch_one  # noqa: E402
 from apps.hrms.services import approvals as approval_service  # noqa: E402
 from apps.hrms.services import calendar as calendar_service  # noqa: E402
 from apps.hrms.services import escalation as escalation_service  # noqa: E402
-from apps.hrms.services import holidays as holiday_service  # noqa: E402
 from apps.hrms.services import ledger as ledger_service  # noqa: E402
 from apps.hrms.services import notifications as notification_service  # noqa: E402
 from apps.hrms.services import requests as request_service  # noqa: E402
@@ -33,12 +32,14 @@ def _make_user(*, email: str, name: str, role: str, grant_leave_manage: bool = F
     user_id = row["id"]
     perms: set[str] = set()
     if grant_leave_manage:
-        perm = fetch_one("SELECT id FROM permissions WHERE key = 'leave.manage'")
+        perms |= {"leave.manage", "leave.requests", "leave.approve", "holidays.manage"}
         execute(
-            "INSERT INTO user_permissions (user_id, permission_id, granted_by) VALUES (%s, %s, %s)",
-            (user_id, perm["id"], user_id),
+            """
+            INSERT INTO user_permissions (user_id, permission_id, granted_by)
+            SELECT %s, id, %s FROM permissions WHERE key = ANY(%s)
+            """,
+            (user_id, user_id, list(perms)),
         )
-        perms.add("leave.manage")
     return AuthenticatedUser(
         id=user_id,
         email=row["email"],
@@ -83,6 +84,7 @@ def test_notifications_cc_privacy_and_outbox_dedupe():
     cc_emp = _make_employee(cc_user.id, manager_id=mgr_emp)
 
     ledger_service.create_correction(hr, employee_id=emp_id, days=Decimal("10.00"), note="Seed")
+    execute("DELETE FROM notifications")  # The message about these days.
 
     start = _next_weekday(today_ist() + timedelta(days=7))
     req = request_service.submit_leave_request(
@@ -127,7 +129,7 @@ def test_escalation_sweep_respects_working_days_and_idempotency():
     emp_id = _make_employee(emp_user.id, manager_id=mgr_emp)
 
     # Submitted Friday 2026-12-18 10:00 IST; Monday 2026-12-21 is a holiday
-    holiday_service.create_holiday(hr, day=date(2026, 12, 21), name="Special Holiday")
+    execute("INSERT INTO holidays (day, name) VALUES (%s, 'Special Holiday')", (date(2026, 12, 21),))
     submitted_utc = datetime(2026, 12, 18, 10, 0, tzinfo=IST).astimezone(UTC)
     req = fetch_one(
         """

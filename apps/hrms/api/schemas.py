@@ -8,43 +8,48 @@ from uuid import UUID
 from ninja import Schema
 from pydantic import Field
 
+from apps.people.api.schemas import LeaveEvery
+
 # Outside this range date arithmetic and SQL can fail. NUL cannot be stored in PostgreSQL text.
 Day = Annotated[date, Field(ge=date(2000, 1, 1), le=date(2100, 12, 31))]
 Year = Annotated[int, Field(ge=2000, le=2100)]
-LeaveType = Literal["leave", "birthday"]
+SpecialLeaveType = Literal["birthday", "anniversary"]
+LeaveType = Literal["leave", "birthday", "anniversary"]
 DayPart = Literal["full", "first_half", "second_half"]
 LeaveAccess = Literal["own", "teammate", "manager", "hr"]
 NO_NUL = r"^[^\x00]*$"
 Text = Annotated[str, Field(max_length=1000, pattern=NO_NUL)]
 
 
-class LeaveSettingsOut(Schema):
-    leave_days_per_quarter: int
-    leave_carry_limit: int
-    escalate_after_days: int
+class SpecialLeaveOut(Schema):
+    """This year's birthday or wedding anniversary leave."""
+
+    # day_off: on a weekend or holiday, so there is none this year. too_early: the wedding was this year.
+    status: Literal["credited", "not_credited", "day_off", "no_date_of_birth", "no_wedding_date", "too_early", "on_birthday"]
+    day: date | None  # This year's day. Never the year of birth or of the wedding.
 
 
-class BirthdayLeaveOut(Schema):
-    status: Literal["credited", "not_credited", "no_date_of_birth"]
-    day: date | None  # This year's birthday. Never the year of birth.
-
-
-class BirthdayCreditIn(Schema):
+class SpecialDayCreditIn(Schema):
     employee_id: UUID
+    leave_type: SpecialLeaveType = "birthday"
     year: Year | None = None  # This year unless given.
 
 
 class BirthdayOut(Schema):
+    """A birthday or wedding anniversary, never with the year of birth or of the wedding."""
+
     employee_id: UUID
     employee_name: str
     day: date
+    leave_type: SpecialLeaveType
 
 
 class LeaveBalanceOut(Schema):
     employee_id: UUID
     available_balance: Decimal
     annual_entitlement: Decimal
-    quarterly_credit_days: Decimal
+    credit_days: Decimal  # Given each month, quarter, half year or year, as credit_every says.
+    credit_every: LeaveEvery
     carry_limit: Decimal
     total_credited: Decimal
     total_taken: Decimal
@@ -52,7 +57,20 @@ class LeaveBalanceOut(Schema):
     total_corrections: Decimal
     pending_days: Decimal
     remaining_after_pending: Decimal
-    birthday_leave: BirthdayLeaveOut
+    birthday_leave: SpecialLeaveOut | None  # Null when only the balance may be seen.
+    anniversary_leave: SpecialLeaveOut | None
+
+
+class LeaveBalanceRowOut(Schema):
+    employee_id: UUID
+    employee_name: str
+    job_title: str
+    team_id: UUID | None
+    team_name: str | None
+    available_balance: Decimal
+    total_taken: Decimal
+    pending_days: Decimal
+    remaining_after_pending: Decimal
 
 
 class ExcludedDayOut(Schema):
@@ -104,7 +122,7 @@ class AuditEventOut(Schema):
 
 
 class LeaveRequestCreateIn(Schema):
-    leave_type: Literal["leave"] = "leave"  # Birthday leave is credited, never requested.
+    leave_type: Literal["leave"] = "leave"  # The other types are credited, never requested.
     from_day: Day
     to_day: Day
     day_part: DayPart = "full"  # Half a day needs the same first and last day.
@@ -118,6 +136,20 @@ class LeaveDocumentOut(Schema):
     mime_type: str
     size_bytes: int
     uploaded_at: datetime
+
+
+class LeaveWithdrawalOut(Schema):
+    """The latest request to withdraw this approved leave."""
+    id: UUID
+    status: Literal["pending", "approved", "rejected"]
+    reason: str
+    approver_id: UUID
+    approver_name: str
+    escalated_at: datetime | None
+    requested_at: datetime
+    decided_by_name: str | None
+    decided_at: datetime | None
+    decision_note: str | None
 
 
 class LeaveRequestSummaryOut(Schema):
@@ -140,6 +172,7 @@ class LeaveRequestSummaryOut(Schema):
     decided_at: datetime | None = None
     # Only in lists. Null after a change, when they are not read again.
     documents: list[LeaveDocumentOut] | None = None
+    withdrawal: LeaveWithdrawalOut | None = None  # Also null for people who are only copied.
 
 
 class LeaveRequestDetailOut(Schema):
@@ -166,6 +199,7 @@ class LeaveRequestDetailOut(Schema):
     decided_at: datetime | None = None
     cc_employees: list[CcEmployeeOut]
     documents: list[LeaveDocumentOut]  # Empty for people who are only copied.
+    withdrawal: LeaveWithdrawalOut | None
     history: list[AuditEventOut]
 
 
@@ -177,8 +211,16 @@ class LeaveCancelIn(Schema):
     note: Text | None = None
 
 
+class LeaveWithdrawIn(Schema):
+    reason: Text
+
+
 class LeaveApproveIn(Schema):
     decision_note: Text | None = None
+
+
+class LeaveEmailAnswerIn(Schema):
+    key: str = Field(max_length=500)
 
 
 class LeaveRejectIn(Schema):
@@ -220,6 +262,7 @@ class CalendarLeaveItemOut(Schema):
     status: str
     access: LeaveAccess
     documents: list[LeaveDocumentOut]  # Only those the viewer may open.
+    withdrawal: LeaveWithdrawalOut | None
 
 
 class CalendarPersonOut(Schema):
@@ -271,8 +314,8 @@ class NotificationOut(Schema):
     created_at: datetime
 
 
-class JobQuarterCreditIn(Schema):
-    period: str
+class JobCreditIn(Schema):
+    period: str  # 2027-04, 2027-Q2, 2027-H1 or 2027, matching how often leave is given.
 
 
 class JobYearEndIn(Schema):
@@ -296,3 +339,4 @@ class EscalationResultOut(Schema):
     checked_count: int
     escalated_count: int
     escalated_request_ids: list[UUID]
+    escalated_withdrawal_ids: list[UUID]

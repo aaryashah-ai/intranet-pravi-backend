@@ -10,7 +10,8 @@ All leave jobs are idempotent and safe to retry:
 
 - **Escalation sweep** (every 15–30 minutes on working days):
   `python manage.py escalate_pending_leave`
-- **Quarterly leave credit** (Jan 1, Apr 1, Jul 1, Oct 1 at `00:05 IST`):
-  `python manage.py credit_quarterly_leave --period YYYY-Qn`
+- **Leave credit** (on the first of every month at `00:05 IST`; gives days only when a period of the chosen schedule starts):
+  `python manage.py credit_leave --month YYYY-MM`, or `--period YYYY-Qn` for one period
+- **Birthday and anniversary days** (daily): `python manage.py credit_special_days`
 - **Year-end rollover** (Jan 1 at `00:01 IST` — runs closing-year expiry before Q1 credit):
   `python manage.py process_leave_year_end --year YYYY --with-q1`

@@ -12,19 +12,29 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 import re
+from calendar import monthrange
 from zoneinfo import ZoneInfo
 
 IST = ZoneInfo("Asia/Kolkata")
 UTC = ZoneInfo("UTC")
 LEAVE_MANAGE_PERMISSION = "leave.manage"
+LEAVE_VIEW_PERMISSION = "leave.view"
+LEAVE_REQUESTS_PERMISSION = "leave.requests"  # See everyone's requests. leave.approve decides them.
+LEAVE_APPROVE_PERMISSION = "leave.approve"
+HOLIDAYS_MANAGE_PERMISSION = "holidays.manage"
 
 TWO_DP = Decimal("0.01")
 HALF_DAY = Decimal("0.5")
-QUARTER_PERIOD_RE = re.compile(r"^([0-9]{4})-Q([1-4])$")
+CREDIT_PERIOD_RE = re.compile(r"^([0-9]{4})(?:-(?:(0[1-9]|1[0-2])|Q([1-4])|H([12])))?$")
+# How often leave days are given, with the number of months in each period.
+CREDIT_MONTHS = {"month": 1, "quarter": 3, "half_year": 6, "year": 12}
 YEAR_PERIOD_RE = re.compile(r"^([0-9]{4})$")
 
 ANNUAL_LEAVE = "leave"
 BIRTHDAY_LEAVE = "birthday"
+ANNIVERSARY_LEAVE = "anniversary"
+# Credited on the date itself, never requested, and never taken from the balance.
+SPECIAL_LEAVE_NAMES = {BIRTHDAY_LEAVE: "birthday", ANNIVERSARY_LEAVE: "wedding anniversary"}
 FULL_DAY = "full"
 DAY_PART_LABELS = {"first_half": "first half", "second_half": "second half"}
 MAX_BACKDATE_DAYS = 7
@@ -166,27 +176,50 @@ def should_escalate(
     return count_working_days_elapsed(requested_at, now, holidays) >= escalate_after_days
 
 
-def quarter_for_date(day: date) -> str:
-    quarter = ((day.month - 1) // 3) + 1
-    return f"{day.year}-Q{quarter}"
+@dataclass(frozen=True, slots=True)
+class CreditRule:
+    days: Decimal
+    every: str
 
 
-def parse_quarter_period(period: str) -> tuple[int, int]:
-    match = QUARTER_PERIOD_RE.match(period)
-    if not match:
-        raise ValueError(f"Invalid quarter period '{period}'. Expected YYYY-Q1..Q4.")
-    return int(match.group(1)), int(match.group(2))
+def credit_rule(company: Mapping[str, object], day: date) -> CreditRule:
+    """The company's leave days and schedule on this day. A new schedule waits for its start date."""
+    starts = company["leave_next_from"]
+    if starts is not None and day >= starts:
+        return CreditRule(company["leave_next_days"], company["leave_next_every"])
+    return CreditRule(company["leave_days"], company["leave_every"])
 
 
-def quarter_bounds(period: str) -> tuple[date, date]:
-    year, quarter = parse_quarter_period(period)
-    start_month = (quarter - 1) * 3 + 1
-    start_day = date(year, start_month, 1)
-    if quarter == 4:
-        end_day = date(year, 12, 31)
-    else:
-        end_day = date(year, start_month + 3, 1) - timedelta(days=1)
-    return start_day, end_day
+def period_for_date(every: str, day: date) -> str:
+    """The name of the month, quarter, half year or year that holds this day."""
+    number = (day.month - 1) // CREDIT_MONTHS[every] + 1
+    return {"month": f"{day.year}-{number:02}", "quarter": f"{day.year}-Q{number}",
+            "half_year": f"{day.year}-H{number}", "year": f"{day.year}"}[every]
+
+
+def period_bounds(period: str) -> tuple[date, date]:
+    match = CREDIT_PERIOD_RE.match(period)
+    if not match or int(match[1]) < 1:
+        raise ValueError(f"Invalid period '{period}'. Expected 2027-04, 2027-Q2, 2027-H1 or 2027.")
+    every, number = next(((every, int(value)) for every, value in
+                          zip(("month", "quarter", "half_year"), match.groups()[1:]) if value), ("year", 1))
+    last_month = number * CREDIT_MONTHS[every]
+    return (date(int(match[1]), last_month - CREDIT_MONTHS[every] + 1, 1),
+            date(int(match[1]), last_month, monthrange(int(match[1]), last_month)[1]))
+
+
+def overlapping_periods(period: str) -> list[str]:
+    """Every period, of any length, that shares a day with this one. Nobody gets days for two of them."""
+    start, end = period_bounds(period)
+    months = [date(start.year, month, 1) for month in range(start.month, end.month + 1)]
+    return sorted({period_for_date(every, month) for every in CREDIT_MONTHS for month in months})
+
+
+def next_schedule_start(old: str, new: str, today: date) -> date:
+    """The first day after today on which a period of both schedules starts, so no days are given twice or missed."""
+    months = max(CREDIT_MONTHS[old], CREDIT_MONTHS[new])
+    month = (today.month - 1) // months * months + months + 1
+    return date(today.year + 1, 1, 1) if month > 12 else date(today.year, month, 1)
 
 
 def validate_year_period(period: str) -> int:
@@ -284,7 +317,7 @@ def can_decide_request(
         return False
     if actor_employee_id is not None and actor_employee_id == request_approver_id:
         return True
-    if LEAVE_MANAGE_PERMISSION in actor_permissions:
+    if LEAVE_APPROVE_PERMISSION in actor_permissions:
         return request_escalated_at is not None or not approver_is_active
     return False
 
@@ -295,30 +328,31 @@ def can_cancel_request(
     actor_permissions: Collection[str],
     request_employee_id: object,
     request_status: str,
-    request_from_day: date,
-    today: date,
+    leave_type: str = ANNUAL_LEAVE,
 ) -> bool:
+    """The applicant only while the request waits. Approved leave needs someone else, see withdrawals.py.
+
+    Credited days are taken back by the people who can credit them.
+    """
     if request_status not in {"pending", "approved"}:
         return False
     is_owner = actor_employee_id is not None and actor_employee_id == request_employee_id
-    is_manager = LEAVE_MANAGE_PERMISSION in actor_permissions
+    needed = LEAVE_APPROVE_PERMISSION if leave_type == ANNUAL_LEAVE else LEAVE_MANAGE_PERMISSION
+    is_manager = needed in actor_permissions
 
     if request_status == "pending":
         return is_owner or is_manager
-    if is_owner:
-        # Even a leave manager cannot take back their own leave once it has started.
-        return request_from_day > today
-    return is_manager
+    return is_manager and not is_owner
 
 
 def earliest_leave_start(today: date) -> date:
     return max(date(today.year, 1, 1), today - timedelta(days=MAX_BACKDATE_DAYS))
 
 
-def birthday_in(year: int, date_of_birth: date) -> date:
-    """The birthday in one year. Someone born on 29 February has 28 February in other years."""
-    last_day = monthrange(year, date_of_birth.month)[1]
-    return date(year, date_of_birth.month, min(date_of_birth.day, last_day))
+def date_in_year(year: int, first: date) -> date:
+    """A birthday or anniversary in one year. 29 February is 28 February in other years."""
+    last_day = monthrange(year, first.month)[1]
+    return date(year, first.month, min(first.day, last_day))
 
 
 def first_day_back(today: date, leaves: Iterable[tuple[date, date]], holidays: Collection[date]) -> date:

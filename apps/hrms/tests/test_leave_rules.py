@@ -16,8 +16,10 @@ from apps.hrms.services.leave_rules import (
     count_working_days_elapsed,
     dates_overlap,
     is_employee_eligible_for_period,
-    quarter_bounds,
-    quarter_for_date,
+    next_schedule_start,
+    overlapping_periods,
+    period_bounds,
+    period_for_date,
     should_escalate,
     summarize_ledger,
     to_ist_date,
@@ -82,9 +84,9 @@ def test_escalation_working_days_skips_weekends_and_holidays():
 
 
 def test_quarter_and_year_end_expiry_math():
-    assert quarter_for_date(date(2026, 1, 1)) == "2026-Q1"
-    assert quarter_for_date(date(2026, 12, 31)) == "2026-Q4"
-    assert quarter_bounds("2026-Q2") == (date(2026, 4, 1), date(2026, 6, 30))
+    assert period_for_date("quarter", date(2026, 1, 1)) == "2026-Q1"
+    assert period_for_date("quarter", date(2026, 12, 31)) == "2026-Q4"
+    assert period_bounds("2026-Q2") == (date(2026, 4, 1), date(2026, 6, 30))
 
     assert calculate_year_end_expiry(Decimal("20.00"), 14) == Decimal("-6.00")
     assert calculate_year_end_expiry(Decimal("14.00"), 14) == Decimal("0.00")
@@ -120,10 +122,10 @@ def test_status_transitions_and_authorization():
     assert not validate_status_transition("rejected", "approved")
     assert not validate_status_transition("cancelled", "pending")
 
-    # Self-approval is always forbidden, even for leave.manage
+    # Self-approval is always forbidden, even for leave.approve
     assert not can_decide_request(
         actor_employee_id="emp-1",
-        actor_permissions={"leave.manage"},
+        actor_permissions={"leave.approve"},
         request_employee_id="emp-1",
         request_approver_id="emp-1",
         request_escalated_at="2026-12-28T00:00:00Z",
@@ -136,19 +138,19 @@ def test_status_transitions_and_authorization():
         request_approver_id="mgr-1",
         request_escalated_at=None,
     )
-    # HR with leave.manage cannot hijack non-escalated active manager's request
+    # HR with leave.approve cannot hijack non-escalated active manager's request
     assert not can_decide_request(
         actor_employee_id="hr-1",
-        actor_permissions={"leave.manage"},
+        actor_permissions={"leave.approve"},
         request_employee_id="emp-1",
         request_approver_id="mgr-1",
         request_escalated_at=None,
         approver_is_active=True,
     )
-    # HR with leave.manage can decide escalated request
+    # HR with leave.approve can decide escalated request
     assert can_decide_request(
         actor_employee_id="hr-1",
-        actor_permissions={"leave.manage"},
+        actor_permissions={"leave.approve"},
         request_employee_id="emp-1",
         request_approver_id="mgr-1",
         request_escalated_at="2026-12-28T00:00:00Z",
@@ -156,23 +158,16 @@ def test_status_transitions_and_authorization():
 
 
 def test_cancellation_overlap_and_eligibility():
-    today = date(2026, 12, 28)
-    assert can_cancel_request(
-        actor_employee_id="emp-1",
-        actor_permissions=set(),
-        request_employee_id="emp-1",
-        request_status="approved",
-        request_from_day=date(2026, 12, 29),
-        today=today,
-    )
-    assert not can_cancel_request(
-        actor_employee_id="emp-1",
-        actor_permissions=set(),
-        request_employee_id="emp-1",
-        request_status="approved",
-        request_from_day=date(2026, 12, 28),
-        today=today,
-    )
+    def may_cancel(status, permissions=frozenset(), actor="emp-1", leave_type="leave"):
+        return can_cancel_request(actor_employee_id=actor, actor_permissions=permissions,
+                                  request_employee_id="emp-1", request_status=status, leave_type=leave_type)
+    assert may_cancel("pending") and not may_cancel("approved") and not may_cancel("rejected")
+    assert not may_cancel("approved", {"leave.approve"})  # Their own leave needs someone else.
+    assert may_cancel("approved", {"leave.approve"}, actor="hr") and not may_cancel("approved", actor="other")
+    # Credited days belong to the people who credit them.
+    assert not may_cancel("approved", {"leave.manage"}, actor="hr")
+    assert may_cancel("approved", {"leave.manage"}, actor="hr", leave_type="birthday")
+    assert not may_cancel("approved", {"leave.approve"}, actor="hr", leave_type="birthday")
     assert dates_overlap(date(2026, 12, 10), date(2026, 12, 12), date(2026, 12, 12), date(2026, 12, 15))
     assert not dates_overlap(date(2026, 12, 10), date(2026, 12, 12), date(2026, 12, 13), date(2026, 12, 15))
     assert is_employee_eligible_for_period(
@@ -187,3 +182,27 @@ def test_cancellation_overlap_and_eligibility():
         period_start=date(2026, 1, 1),
         period_end=date(2026, 3, 31),
     )
+
+
+def test_credit_periods_of_every_length():
+    day = date(2028, 2, 29)
+    names = [period_for_date(every, day) for every in ("month", "quarter", "half_year", "year")]
+    assert names == ["2028-02", "2028-Q1", "2028-H1", "2028"]
+    assert [period_bounds(name) for name in names] == [
+        (date(2028, 2, 1), day), (date(2028, 1, 1), date(2028, 3, 31)),
+        (date(2028, 1, 1), date(2028, 6, 30)), (date(2028, 1, 1), date(2028, 12, 31))]
+    assert overlapping_periods("2028-Q2") == ["2028", "2028-04", "2028-05", "2028-06", "2028-H1", "2028-Q2"]
+    for wrong in ("2028-13", "2028-00", "2028-Q5", "2028-H3", "28", "2028-2", "0000"):
+        with pytest.raises(ValueError):
+            period_bounds(wrong)
+
+
+@pytest.mark.parametrize(("old", "new", "today", "starts"), [
+    ("quarter", "month", date(2027, 2, 10), date(2027, 4, 1)),
+    ("month", "quarter", date(2027, 2, 10), date(2027, 4, 1)),
+    ("month", "year", date(2027, 2, 10), date(2028, 1, 1)),
+    ("half_year", "quarter", date(2027, 6, 30), date(2027, 7, 1)),
+    ("quarter", "month", date(2027, 4, 1), date(2027, 7, 1)),
+])
+def test_a_new_schedule_starts_when_the_longer_period_is_over(old, new, today, starts):
+    assert next_schedule_start(old, new, today) == starts

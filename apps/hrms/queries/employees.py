@@ -71,6 +71,21 @@ def list_eligible_employees_for_period(period_start: date, period_end: date) -> 
     )
 
 
+def list_current_employees(today: date) -> list[dict]:
+    """Everyone who works here now, by name."""
+    return fetch_all(
+        """
+        SELECT e.id AS employee_id, u.name AS employee_name, e.job_title, e.team_id, t.name AS team_name
+        FROM employees AS e
+        JOIN users AS u ON u.id = e.user_id
+        LEFT JOIN teams AS t ON t.id = e.team_id
+        WHERE u.is_active AND (e.left_on IS NULL OR e.left_on >= %s)
+        ORDER BY lower(u.name), e.id
+        """,
+        (today,),
+    )
+
+
 def get_employee_summary_by_id(employee_id: UUID) -> dict | None:
     return fetch_one(
         """
@@ -117,7 +132,7 @@ def get_department_head_for_employee(employee_id: UUID) -> dict | None:
 
 
 def find_fallback_leave_manager(exclude_employee_id: UUID) -> dict | None:
-    """Return first active employee holding leave.manage other than exclude_employee_id."""
+    """Return first active employee holding leave.approve other than exclude_employee_id."""
     return fetch_one(
         """
         SELECT
@@ -127,7 +142,7 @@ def find_fallback_leave_manager(exclude_employee_id: UUID) -> dict | None:
         JOIN users AS u ON u.id = e.user_id
         JOIN user_permissions AS up ON up.user_id = u.id
         JOIN permissions AS p ON p.id = up.permission_id
-        WHERE p.key = 'leave.manage'
+        WHERE p.key = 'leave.approve'
           AND u.is_active = TRUE
           AND e.left_on IS NULL
           AND e.id <> %s
@@ -153,7 +168,7 @@ def is_active_leave_manager(employee_id: UUID) -> bool:
         JOIN user_permissions AS up ON up.user_id = u.id
         JOIN permissions AS p ON p.id = up.permission_id
         WHERE e.id = %s
-          AND p.key = 'leave.manage'
+          AND p.key = 'leave.approve'
           AND u.is_active = TRUE
           AND e.left_on IS NULL
         """,

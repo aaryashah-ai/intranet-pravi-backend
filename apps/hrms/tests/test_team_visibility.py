@@ -244,15 +244,15 @@ def credited(org, name):
 
 
 def test_each_team_gets_its_own_quarterly_credit_once(org):
-    rule(org, leave_days_per_quarter=0)
-    rule(org, 'team', leave_days_per_quarter=9)
+    rule(org, leave_days=0)
+    rule(org, 'team', leave_days=9)
     execute("UPDATE employees SET joined_on='2020-01-01'")
     period = f"{org['today'].year}-Q1"
-    assert accrual.run_quarterly_credit(org['users']['hr'], period=period).created_entries == 3
-    assert accrual.run_quarterly_credit(org['users']['hr'], period=period).created_entries == 0
+    assert accrual.run_leave_credit(org['users']['hr'], period=period).created_entries == 3
+    assert accrual.run_leave_credit(org['users']['hr'], period=period).created_entries == 0
     assert [credited(org, name) for name in ('ana', 'ben', 'outsider')] == [Decimal(9), Decimal(9), Decimal(0)]
     summary = ledger.get_balance_summary(org['users']['ana'])
-    assert (summary['quarterly_credit_days'], summary['annual_entitlement']) == (Decimal(9), Decimal(36))
+    assert (summary['credit_days'], summary['annual_entitlement']) == (Decimal(9), Decimal(36))
 
 
 def test_each_team_keeps_its_own_carry_limit(org):

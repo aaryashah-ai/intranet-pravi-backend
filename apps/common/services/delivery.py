@@ -4,10 +4,12 @@ import re
 from smtplib import SMTPException, SMTPRecipientsRefused
 
 from django.conf import settings
-from django.core.mail import EmailMessage
+from django.core.mail import EmailMultiAlternatives
 
 from apps.common.queries import messaging as queries
+from apps.common.services.email_html import render
 from apps.common.services.messaging import web_address
+from apps.hrms.services.email_answers import answer_links
 from apps.recruitment.integrations.http import ProviderError, body, call
 
 logger = logging.getLogger(__name__)
@@ -25,19 +27,35 @@ def text(message):
     return message['body']
 
 
+def leave_page(message):
+    """The same message with its dates and buttons, for leave emails. Mail programs that show no HTML use the text."""
+    data = message['data']
+    if 'details' not in data or not settings.SITE_URL:
+        return None, ''
+    answers = [(label, web_address(path)) for label, path in answer_links(data)]
+    buttons = [*answers, ('Open in the intranet', web_address(data['link']))] if not answers else answers
+    note = 'Reject asks you for a reason first. You may have to sign in.' if answers else ''
+    page = render(title=message['subject'], body=message['body'], details=data['details'], buttons=buttons, note=note)
+    return page, ''.join(f'\n\n{label}: {address}' for label, address in answers)
+
+
 def send_email(message):
     to, cc, subject, content = [message['to_email']], message['cc_emails'], message['subject'], text(message)
+    page, answers = leave_page(message)
+    content += answers
     if settings.EMAIL_REDIRECT_TO:
         subject = f"[For {message['to_email']}] {subject}"
         if cc:
             content += f"\n\nCopied: {', '.join(cc)}"
         to, cc = list(settings.EMAIL_REDIRECT_TO), []
-    email = EmailMessage(
+    email = EmailMultiAlternatives(
         # Names in a subject may contain line breaks, which mail headers do not allow.
         subject=' '.join(subject.split()), body=content, from_email=settings.EMAIL_FROM, to=to, cc=cc,
         # The same ID on a repeated attempt lets mail programs recognise a duplicate.
         headers={'Message-ID': f"<{message['id']}@{settings.EMAIL_FROM.rpartition('@')[2].rstrip('>')}>"},
     )
+    if page is not None:
+        email.attach_alternative(page, 'text/html')
     try:
         email.send()
     except SMTPRecipientsRefused as exc:

@@ -21,12 +21,14 @@ def due_jobs(now):
         jobs.append(['prune_recruitment_intake'])
     if (now.hour, now.minute) == (3, 0):
         jobs += [['clearsessions'], ['redact_outbox'], ['anonymize_candidates'], ['verify_audit_chain']]
-    # Repeated every hour of the day, so a failure or restart at midnight does not skip a quarter.
+    # Repeated every hour of the day, so a failure or restart at midnight does not skip a credit.
     if now.day == 1 and now.minute == 5:
         if now.month == 1:
             jobs.append(['process_leave_year_end', '--year', str(now.year - 1), '--with-q1'])
-        elif now.month in (4, 7, 10):
-            jobs.append(['credit_quarterly_leave', '--period', f'{now.year}-Q{now.month // 3 + 1}'])
+        else:  # The leave policy decides whether days are given this month.
+            jobs.append(['credit_leave', '--month', f'{now:%Y-%m}'])
+    if (now.hour, now.minute) in ((0, 20), (9, 20)):  # The second run makes up for a failure or restart at night.
+        jobs.append(['credit_special_days'])
     if now.day == 1 and now.minute == 15 and now.hour >= 9:
         jobs.append(['remind_retention_review'])  # Sends once a month, however often it runs.
     return jobs

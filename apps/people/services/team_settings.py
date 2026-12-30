@@ -1,10 +1,14 @@
 """Who sees whose leave, and leave numbers: company values that each team can replace."""
+from datetime import timedelta
+from decimal import Decimal
+
 from ninja.errors import HttpError
 
 from apps.common.authorization import has_permission
 from apps.common.services.actors import current_actor
 from apps.common.services.audit import record_event
 from apps.hrms.queries.employees import get_employee_by_user_id
+from apps.hrms.services.leave_rules import CREDIT_MONTHS, credit_rule, next_schedule_start, today_ist
 from apps.people.queries import organization, team_settings as queries
 from .common import found, nonnull, write_transaction
 
@@ -15,27 +19,88 @@ def require_super_admin(actor):
         raise HttpError(403, "Only a super admin can change these settings")
 
 
+# The most days for each month that a credit covers. Credits cannot be deleted if a number was a typing mistake.
+MOST_DAYS_A_MONTH = 10
+
+
+def plain(value):
+    """A value as the audit log keeps it."""
+    if isinstance(value, Decimal):
+        return float(value)
+    return value if value is None or isinstance(value, (int, float, str)) else str(value)
+
+
 def record_change(actor, *, entity, entity_id, old, new):
-    changed = [field for field in queries.FIELDS if old[field] != new[field]]
+    changed = [field for field in new if field != "id" and old[field] != new[field]]
     record_event(actor_id=actor.id, action=f"{entity}.updated", entity=entity, entity_id=entity_id,
-                 old_value={field: old[field] for field in changed},
-                 new_value={field: new[field] for field in changed})
+                 old_value={field: plain(old[field]) for field in changed},
+                 new_value={field: plain(new[field]) for field in changed})
+
+
+def check_days(days, every):
+    most = MOST_DAYS_A_MONTH * CREDIT_MONTHS[every]
+    if days > most:
+        raise HttpError(400, f"Choose at most {most} days")
+
+
+def company_view(company=None):
+    """Company values as people read them: the schedule chosen last, and the one in use until that starts."""
+    company = company or queries.get_company()
+    today = today_ist()
+    now = credit_rule(company, today)
+    waiting = company["leave_next_from"] and company["leave_next_from"] > today
+    return {**company,
+            "leave_days": company["leave_next_days"] if waiting else now.days,
+            "leave_every": company["leave_next_every"] if waiting else now.every,
+            "leave_now": {"days": now.days, "every": now.every,
+                          "until": company["leave_next_from"] - timedelta(days=1)} if waiting else None}
+
+
+def schedule_changes(company, changes):
+    """The columns for a new number or schedule. A new schedule starts when the period already credited is over."""
+    today = today_ist()
+    now, chosen = credit_rule(company, today), company_view(company)
+    days, every = changes.get("leave_days", chosen["leave_days"]), changes.get("leave_every", chosen["leave_every"])
+    check_days(days, every)
+    none = {"leave_next_days": None, "leave_next_every": None, "leave_next_from": None}
+    if every == now.every:
+        return {"leave_days": days, "leave_every": every, **none}
+    if every != chosen["leave_every"] and (teams := queries.list_teams_with_own_days()):
+        raise HttpError(409, f"These teams have their own number of leave days: {', '.join(teams)}. Remove those first")
+    return {"leave_days": now.days, "leave_every": now.every, "leave_next_days": days, "leave_next_every": every,
+            "leave_next_from": next_schedule_start(now.every, every, today)}
 
 
 @write_transaction
 def patch_company(actor, changes):
     require_super_admin(actor)
-    nonnull(changes, queries.FIELDS)
+    return save_company(actor, changes)
+
+
+@write_transaction
+def patch_leave_numbers(actor, changes):
+    """The leave policy. Who sees whose leave, and the numbers of one team, stay with super admins."""
+    now = current_actor(actor)
+    if now.role != "super_admin" and not has_permission(now, "leave.manage"):
+        raise HttpError(403, "Permission denied")
+    return save_company(actor, changes)
+
+
+def save_company(actor, changes):
+    nonnull(changes, queries.COMPANY_FIELDS)
     old = queries.get_company()
     new = {**old, **changes}
+    if "leave_days" in changes or "leave_every" in changes:
+        new.update(schedule_changes(old, changes))
     if new != old:
         queries.save_company(new, actor.id)
         record_change(actor, entity="settings", entity_id=old["id"], old=old, new=new)
-    return new
+    return company_view(new)
 
 
 def team_view(team):
     own, company = queries.get_team(team["id"]), queries.get_company()
+    company["leave_days"] = credit_rule(company, today_ist()).days
     return {"team_id": team["id"], "team_name": team["name"], **{field: {
         "value": company[field] if own[field] is None else own[field],
         "source": "company" if own[field] is None else "team",
@@ -59,6 +124,11 @@ def patch_team(actor, team_id, changes):
     team = found(organization.get_team(team_id), "Team")
     old = queries.get_team(team_id)
     new = {**old, **changes}
+    if changes.get("leave_days") is not None:
+        company = company_view()
+        if company["leave_now"]:
+            raise HttpError(409, "Leave is about to be given on another schedule. Set this after it starts")
+        check_days(changes["leave_days"], company["leave_every"])
     if new != old:
         queries.save_team(team_id, new, actor.id)
         record_change(actor, entity="team_settings", entity_id=team_id, old=old, new=new)

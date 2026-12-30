@@ -58,13 +58,13 @@ def list_calendar_people(*, today: date, team_id: UUID | None = None) -> list[di
 
 
 def list_birthdays(*, from_day: date, to_day: date, team_id: UUID | None = None) -> list[dict]:
-    """Credited birthdays of the viewer and the people whose leave they manage. Needs rls_context."""
+    """Credited birthday and anniversary days of the viewer and the people whose leave they manage. Needs rls_context."""
     return fetch_all(
         """
-        SELECT b.employee_id, b.employee_name, b.day
+        SELECT b.employee_id, b.employee_name, b.day, b.leave_type
         FROM app_birthdays(%s, %s) AS b JOIN employees AS e ON e.id = b.employee_id
         WHERE %s::uuid IS NULL OR e.team_id = %s
-        ORDER BY b.day, b.employee_name, b.employee_id
+        ORDER BY b.day, b.employee_name, b.employee_id, b.leave_type
         """,
         (from_day, to_day, team_id, team_id),
     )

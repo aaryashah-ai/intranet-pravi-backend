@@ -1,4 +1,4 @@
-"""Idempotent quarterly leave credit and year-end carry-forward/expiry services."""
+"""Idempotent leave credit and year-end carry-forward/expiry services."""
 
 from __future__ import annotations
 
@@ -17,13 +17,17 @@ from apps.hrms.queries import ledger as ledger_queries
 from apps.hrms.services.leave_rules import (
     LEAVE_MANAGE_PERMISSION,
     calculate_year_end_expiry,
-    quarter_bounds,
+    credit_rule,
+    overlapping_periods,
+    period_bounds,
+    period_for_date,
     quantize_days,
     today_ist,
     year_end_cutoff_utc,
 )
+from apps.people.queries.team_settings import get_company
 
-# A missed quarter can still be credited within a year. Ledger rows cannot be deleted if one is wrong.
+# A missed credit can still be credited within a year. Ledger rows cannot be deleted if one is wrong.
 MAX_CREDIT_DELAY = timedelta(days=366)
 
 
@@ -36,32 +40,37 @@ class AccrualBatchResult:
 
 
 @audited_transaction
-def run_quarterly_credit(
+def run_leave_credit(
     actor: AuthenticatedUser,
     *,
     period: str,
     require_authz: bool = True,
     today: date | None = None,
 ) -> AccrualBatchResult:
-    """Credit each eligible employee their team's quarterly days for YYYY-Qn idempotently."""
+    """Credit each eligible employee their days for one period idempotently: 2027-04, 2027-Q2, 2027-H1 or 2027."""
     if require_authz:
         require_permission(actor, LEAVE_MANAGE_PERMISSION)
 
     try:
-        period_start, period_end = quarter_bounds(period)
+        period_start, period_end = period_bounds(period)
     except ValueError as exc:
         raise HttpError(400, str(exc)) from exc
     today = today or today_ist()
     if period_start > today:
-        raise HttpError(400, "This quarter has not started yet")
+        raise HttpError(400, "This period has not started yet")
     if period_start < today - MAX_CREDIT_DELAY:
-        raise HttpError(400, "This quarter is too old to credit. Use a correction instead")
+        raise HttpError(400, "This period is too old to credit. Use a correction instead")
+    rule = credit_rule(get_company(), period_start)
+    expected = period_for_date(rule.every, period_start)
+    if period != expected:
+        raise HttpError(400, f"This does not match how often leave is given. Use {expected}")
 
     # The ledger forbids zero-day rows, so people whose team earns nothing are left out.
     eligible = [
-        emp for emp in employee_queries.list_eligible_employees_for_period(period_start, period_end)
-        if emp["leave_days_per_quarter"] > 0
+        {**emp, "days": days} for emp in employee_queries.list_eligible_employees_for_period(period_start, period_end)
+        if (days := rule.days if emp["team_leave_days"] is None else emp["team_leave_days"]) > 0
     ]
+    overlapping = overlapping_periods(period)
     created = 0
     skipped = 0
 
@@ -69,12 +78,13 @@ def run_quarterly_credit(
         locked = employee_queries.get_employee_for_update(emp["id"])
         if locked is None:
             continue
-        credit_days = quantize_days(emp["leave_days_per_quarter"])
-        inserted = ledger_queries.insert_quarter_credit_if_absent(
+        credit_days = quantize_days(emp["days"])
+        inserted = ledger_queries.insert_credit_if_absent(
             employee_id=emp["id"],
             days=credit_days,
             period=period,
-            note=f"Quarterly leave credit ({period})",
+            overlapping=overlapping,
+            note=f"Leave credit ({period})",
             created_by=actor.id,
         )
         if inserted is None:
@@ -83,7 +93,7 @@ def run_quarterly_credit(
         created += 1
         record_event(
             actor_id=actor.id,
-            action="leave_entry.quarter_credited",
+            action="leave_entry.credited",
             entity="leave_entries",
             entity_id=inserted["id"],
             old_value={},
@@ -100,6 +110,12 @@ def run_quarterly_credit(
         created_entries=created,
         skipped_entries=skipped,
     )
+
+
+def period_starting(day: date) -> str | None:
+    """The period that leave is credited for on this day, if one starts then."""
+    period = period_for_date(credit_rule(get_company(), day).every, day)
+    return period if period_bounds(period)[0] == day else None
 
 
 @audited_transaction
@@ -124,8 +140,7 @@ def run_year_end_expiry(
     period = str(year)
     cutoff_utc = year_end_cutoff_utc(year)
 
-    year_start = quarter_bounds(f"{year}-Q1")[0]
-    year_end = quarter_bounds(f"{year}-Q4")[1]
+    year_start, year_end = period_bounds(period)
     eligible = employee_queries.list_eligible_employees_for_period(year_start, year_end)
 
     created = 0
@@ -183,9 +198,9 @@ def run_year_start_rollover(
     require_authz: bool = True,
     today: date | None = None,
 ) -> tuple[AccrualBatchResult, AccrualBatchResult]:
-    """Run closing-year expiry BEFORE crediting (closing_year + 1)-Q1."""
+    """Run closing-year expiry BEFORE the first credit of the next year."""
     if require_authz:
         require_permission(actor, LEAVE_MANAGE_PERMISSION)
     expiry_result = run_year_end_expiry(actor, year=closing_year, require_authz=False, today=today)
-    q1_result = run_quarterly_credit(actor, period=f"{closing_year + 1}-Q1", require_authz=False, today=today)
+    q1_result = run_leave_credit(actor, period=period_starting(date(closing_year + 1, 1, 1)), require_authz=False, today=today)
     return expiry_result, q1_result

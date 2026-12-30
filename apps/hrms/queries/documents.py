@@ -6,8 +6,8 @@ from uuid import UUID, uuid4
 from apps.common.db.queries import fetch_all, fetch_one
 from apps.common.security import crypto
 
-# The applicant, the approver, the applicant's manager and team manager, and leave.manage. Not copied colleagues.
-# Row-level security repeats this rule in migration 0018.
+# The applicant, the approver, the applicant's manager and team manager, and leave.requests. Not copied colleagues.
+# Row-level security repeats this rule in migration 0024.
 READABLE = """
     FROM leave_documents AS d
     JOIN leave_requests AS r ON r.id = d.request_id
@@ -34,10 +34,6 @@ def get_document(document_id: UUID, *, viewer_employee_id: UUID | None, sees_all
         row["content"] = crypto.decrypt_bytes(
             row.pop("content_enc"), table="leave_documents", column="content", row_id=row["id"])
     return row
-
-
-def count_documents(request_id: UUID) -> int:
-    return fetch_one("SELECT COUNT(*) AS n FROM leave_documents WHERE request_id = %s", (request_id,))["n"]
 
 
 def insert_document(*, request_id: UUID, file_name: str, mime_type: str, content: bytes, uploaded_by: UUID) -> dict:

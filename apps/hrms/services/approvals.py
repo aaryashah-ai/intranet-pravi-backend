@@ -14,14 +14,14 @@ from apps.hrms.queries import employees as employee_queries
 from apps.hrms.queries import ledger as ledger_queries
 from apps.hrms.queries import requests as request_queries
 from apps.hrms.services import notifications as notification_service
-from apps.hrms.services.documents import attach_documents
 from apps.hrms.services.leave_rules import (
     ALLOWED_LEAVE_STATUSES,
-    LEAVE_MANAGE_PERMISSION,
+    LEAVE_APPROVE_PERMISSION,
     can_decide_request,
     quantize_days,
     today_ist,
 )
+from apps.hrms.services.requests import attach_details
 
 
 def _is_approver_active(locked_request: dict) -> bool:
@@ -47,7 +47,7 @@ def list_approval_queue(
 
     emp = employee_queries.get_employee_by_user_id(actor.id)
     actor_emp_id = emp["id"] if emp is not None else None
-    include_escalated = has_permission(actor, LEAVE_MANAGE_PERMISSION)
+    include_escalated = has_permission(actor, LEAVE_APPROVE_PERMISSION)
 
     if actor_emp_id is None and not include_escalated:
         return []
@@ -60,7 +60,7 @@ def list_approval_queue(
         limit=limit,
         offset=offset,
     )
-    return attach_documents(actor, rows)
+    return attach_details(actor, rows)
 
 
 def get_approval_detail(actor: AuthenticatedUser, *, request_id: UUID) -> dict:
@@ -70,13 +70,14 @@ def get_approval_detail(actor: AuthenticatedUser, *, request_id: UUID) -> dict:
 
     emp = employee_queries.get_employee_by_user_id(actor.id)
     actor_emp_id = emp["id"] if emp is not None else None
-    is_assigned = actor_emp_id is not None and actor_emp_id == detail["approver_id"]
-    is_hr_manager = has_permission(actor, LEAVE_MANAGE_PERMISSION)
+    is_assigned = actor_emp_id is not None and (
+        actor_emp_id == detail["approver_id"] or request_queries.decides_withdrawal(request_id, actor_emp_id))
+    is_hr_manager = has_permission(actor, LEAVE_APPROVE_PERMISSION)
 
     if not (is_assigned or is_hr_manager):
         raise HttpError(403, "Permission denied")
 
-    detail, = attach_documents(actor, [detail])
+    detail, = attach_details(actor, [detail])
     detail["applicant_available_balance"] = ledger_queries.get_employee_balance(detail["employee_id"])
     detail["history"] = request_queries.list_request_audit_history(request_id)
     return detail

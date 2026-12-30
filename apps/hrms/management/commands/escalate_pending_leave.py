@@ -2,7 +2,7 @@
 
 from django.core.management.base import BaseCommand
 
-from apps.hrms.management.commands.credit_quarterly_leave import _resolve_system_actor_id
+from apps.hrms.management.commands.credit_leave import _resolve_system_actor_id
 from apps.hrms.services.escalation import run_escalation_sweep
 
 
