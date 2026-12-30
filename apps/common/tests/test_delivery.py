@@ -241,12 +241,43 @@ def test_startup_refuses_an_unsafe_redirect(module, change, error):
         assert result.stdout.strip() == str(len([a for a in change.get('EMAIL_REDIRECT_TO', '').split(',') if a])), result.stderr
 
 
+# The Pravi look
+
+def sent_page(**message):
+    queue(**message)
+    call_command('send_messages')
+    message = mail.outbox[-1].message()
+    return message, message.get_body(('html',)).get_content()
+
+
+def test_every_email_carries_the_logo_inside_it():
+    message, page = sent_page(subject='A <b>name</b>', body='First line\nSecond\n\n<script>x</script>')
+    logo, = [part for part in message.walk() if part.get_content_type() == 'image/png']
+    assert logo['Content-ID'] == '<logo@pravi>' and 'src="cid:logo@pravi"' in page and logo.get_content()[:4] == b'\x89PNG'
+    assert message.get_body(('plain',)).get_content().startswith('First line')
+    assert 'A &lt;b&gt;name&lt;/b&gt;' in page and '<script>' not in page and 'First line<br>Second' in page
+    assert '>Open in the intranet</a>' in page and 'Pravi Intranet' in page
+    assert [part.get_content_type() for part in message.walk()] == [
+        'multipart/alternative', 'text/plain', 'multipart/related', 'text/html', 'image/png']
+
+
+def test_letters_to_candidates_do_not_mention_the_intranet():
+    _, page = sent_page(subject='Your application', body='Dear A\n\nSee https://pravi.example.test/jobs', data={'candidate_name': 'A'})
+    assert 'ntranet' not in page and '<h1 ' not in page and 'href="https://pravi.example.test/jobs"' in page
+
+
+def test_staff_email_without_a_page_of_its_own_has_no_button():
+    _, page = sent_page(subject='Interview feedback pending', body='https://x.example.test/a', data={'kind': 'feedback_digest'})
+    assert 'Open in the intranet' not in page and '<h1 ' in page
+
+
 def test_a_letter_to_a_candidate_keeps_its_formatting():
-    queue(body='Dear **Asha**,\n\n- <u>One</u>\n- <b>Two</b>', data={'formatted': True})
+    queue(body='Dear **Asha**,\n\n- <u>One</u>\n- <b>Two</b>\n\nSee https://pravi.example.test/jobs', data={'formatted': True})
     queue('two', body='**Not** a letter')
     call_command('send_messages')
-    letter, other = mail.outbox
-    assert letter.body == 'Dear Asha,\n\n• One\n• <b>Two</b>'
+    letter, other = sorted(mail.outbox, key=lambda message: message.to)
+    assert letter.body == 'Dear Asha,\n\n• One\n• <b>Two</b>\n\nSee https://pravi.example.test/jobs' and 'href="https://pravi.example.test/jobs"' in letter.alternatives[0][0]
     (page, kind), = letter.alternatives
-    assert kind == 'text/html' and '<strong>Asha</strong>' in page and '<li><u>One</u></li>' in page and '&lt;b&gt;Two' in page
-    assert other.body.startswith('**Not** a letter') and not other.alternatives
+    assert kind == 'text/html' and '<strong>Asha</strong>' in page and '><u>One</u></li>' in page and '&lt;b&gt;Two' in page
+    assert 'ntranet' not in page and '<ul style=' in page and '<p style=' in page
+    assert other.body.startswith('**Not** a letter') and '**Not** a letter' in other.alternatives[0][0]

@@ -4,10 +4,9 @@ import re
 from smtplib import SMTPException, SMTPRecipientsRefused
 
 from django.conf import settings
-from django.core.mail import EmailMultiAlternatives
 
 from apps.common.queries import messaging as queries
-from apps.common.services.email_html import letter, render
+from apps.common.services.email_html import PraviEmail, render
 from apps.common.services.formatting import to_text
 from apps.common.services.messaging import web_address
 from apps.hrms.services.email_answers import answer_links
@@ -30,42 +29,39 @@ def text(message):
     return message['body']
 
 
-def html_page(message):
-    """The HTML version and what it adds to the text: a letter to a candidate, or a leave email."""
-    if message['data'].get('formatted'):
-        return letter(message['body']), ''
-    return leave_page(message)
+def email_page(message):
+    """The same message in the Pravi look, and the links that the plain text needs too.
 
-
-def leave_page(message):
-    """The same message with its dates and buttons, for leave emails. Mail programs that show no HTML use the text."""
+    Messages with a link or a kind are for staff. The others are letters to candidates, who do not know the intranet.
+    """
     data = message['data']
-    if 'details' not in data or not settings.SITE_URL:
-        return None, ''
-    answers = [(label, web_address(path)) for label, path in answer_links(data)]
-    buttons = [*answers, ('Open in the intranet', web_address(data['link']))] if not answers else answers
-    note = 'Reject asks you for a reason first. You may have to sign in.' if answers else ''
-    page = render(title=message['subject'], body=message['body'], details=data['details'], buttons=buttons, note=note)
+    link = data.get('link')
+    if not (link or data.get('kind')):
+        return render(body=message['body'], formatted=bool(data.get('formatted'))), ''
+    answers = [(label, web_address(path)) for label, path in answer_links(data)] if settings.SITE_URL and 'details' in data else []
+    buttons = answers or ([('Open in the intranet', web_address(link))] if settings.SITE_URL and link else [])
+    page = render(title=message['subject'], body=message['body'], details=data.get('details', ()), buttons=buttons,
+                  note='Reject asks you for a reason first. You may have to sign in.' if answers else '',
+                  footer='Pravi Research · Sent by the Pravi Intranet')
     return page, ''.join(f'\n\n{label}: {address}' for label, address in answers)
 
 
 def send_email(message):
     to, cc, subject, content = [message['to_email']], message['cc_emails'], message['subject'], text(message)
-    page, answers = html_page(message)
+    page, answers = email_page(message)
     content += answers
     if settings.EMAIL_REDIRECT_TO:
         subject = f"[For {message['to_email']}] {subject}"
         if cc:
             content += f"\n\nCopied: {', '.join(cc)}"
         to, cc = list(settings.EMAIL_REDIRECT_TO), []
-    email = EmailMultiAlternatives(
+    email = PraviEmail(
         # Names in a subject may contain line breaks, which mail headers do not allow.
         subject=' '.join(subject.split()), body=content, from_email=settings.EMAIL_FROM, to=to, cc=cc,
         # The same ID on a repeated attempt lets mail programs recognise a duplicate.
         headers={'Message-ID': f"<{message['id']}@{settings.EMAIL_FROM.rpartition('@')[2].rstrip('>')}>"},
     )
-    if page is not None:
-        email.attach_alternative(page, 'text/html')
+    email.attach_alternative(page, 'text/html')
     try:
         email.send()
     except SMTPRecipientsRefused as exc:

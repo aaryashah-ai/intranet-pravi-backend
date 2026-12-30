@@ -19,7 +19,7 @@ class Command(BaseCommand):
         if not (options['to'] or settings.EMAIL_REDIRECT_TO):
             raise CommandError('Choose a recipient with --to')
         try:
-            send_email({'id': uuid4(), 'to_email': options['to'] or 'test', 'cc_emails': [], 'data': {},
+            send_email({'id': uuid4(), 'to_email': options['to'] or 'test', 'cc_emails': [], 'data': {'kind': 'test'},
                         'subject': 'Pravi Intranet test email', 'body': 'Email from the intranet works.'})
         except ProviderError as exc:
             # Only the kind of error and its number: the server's answer can contain addresses.

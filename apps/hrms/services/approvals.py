@@ -25,7 +25,7 @@ from apps.hrms.services.leave_rules import (
     today_ist,
     unpaid_part,
 )
-from apps.hrms.services.requests import attach_details, days_off
+from apps.hrms.services.requests import attach_details, days_off, take_from_balance
 
 
 def _is_approver_active(locked_request: dict) -> bool:
@@ -159,24 +159,11 @@ def approve_leave_request(
     request_queries.recount_unpaid(locked["employee_id"])
     locked = request_queries.get_leave_request_for_update(request_id)
     requested_days = quantize_days(locked["days"])
-    paid_days = quantize_days(requested_days - locked["unpaid_days"])
     updated = request_queries.mark_request_approved(
         request_id,
         decided_by=actor.id,
         decision_note=cleaned_note,
     )
-
-    debit_days = quantize_days(-paid_days)
-    # Without paid days nothing leaves the balance.
-    ledger_entry = None if paid_days == 0 else ledger_queries.insert_leave_taken_if_absent(
-        employee_id=locked["employee_id"],
-        days=debit_days,
-        request_id=request_id,
-        note=f"Approved leave ({locked['from_day'].isoformat()} to {locked['to_day'].isoformat()})",
-        created_by=actor.id,
-        leave_type_id=locked["leave_type_id"],
-    )
-    request_queries.recount_unpaid(locked["employee_id"])  # Days that were refused are free for other requests.
 
     record_event(
         actor_id=actor.id,
@@ -193,19 +180,7 @@ def approve_leave_request(
                 "from_day": from_day.isoformat(), "to_day": to_day.isoformat()} if part_days is not None else {}),
         },
     )
-    if ledger_entry is not None:
-        record_event(
-            actor_id=actor.id,
-            action="leave_entry.leave_taken",
-            entity="leave_entries",
-            entity_id=ledger_entry["id"],
-            old_value={},
-            new_value={
-                "employee_id": str(locked["employee_id"]),
-                "request_id": str(request_id),
-                "days": str(debit_days),
-            },
-        )
+    take_from_balance(actor, locked)
     notification_service.notify_leave_decision(
         actor_user_id=actor.id,
         request_id=request_id,

@@ -30,6 +30,7 @@ from apps.hrms.services.leave_rules import (
     SPECIAL_LEAVE_NAMES,
     calculate_working_days,
     can_cancel_request,
+    needs_no_approval,
     earliest_leave_start,
     quantize_days,
     today_ist,
@@ -75,6 +76,7 @@ def _submit(
     """Validate and submit a leave request atomically with per-employee locking.
 
     Days that the balance does not cover are unpaid. accept_unpaid is how many of those the applicant has agreed to.
+    Leave of a super admin is approved at once, comes off the balance, and nobody is told.
     """
     emp_summary = employee_queries.get_employee_by_user_id(actor.id)
     if emp_summary is None:
@@ -121,12 +123,15 @@ def _submit(
             seen_cc.add(cc_id)
             deduped_cc.append(cc_id)
 
+    at_once = needs_no_approval(actor.role)
+    if at_once and deduped_cc:
+        raise HttpError(400, "Your leave needs no approval and nobody is told about it, so nobody can be copied")
     if deduped_cc:
         active_cc = employee_queries.list_active_employees_by_ids(deduped_cc)
         if len(active_cc) != len(deduped_cc):
             raise HttpError(400, "One or more CC recipients are invalid or inactive")
 
-    approver_id, escalated_at = resolve_approver(employee, today=today)
+    approver_id, escalated_at = (None, None) if at_once else resolve_approver(employee, today=today)
     created = request_queries.insert_leave_request(
         employee_id=employee["id"],
         from_day=from_day,
@@ -138,6 +143,7 @@ def _submit(
         reason=cleaned_reason,
         approver_id=approver_id,
         escalated_at=escalated_at,
+        approved_by=actor.id if at_once else None,
     )
     if deduped_cc:
         request_queries.insert_leave_request_cc(created["id"], deduped_cc)
@@ -151,18 +157,21 @@ def _submit(
         old_value={},
         new_value={
             "employee_id": str(employee["id"]),
-            "approver_id": str(approver_id),
+            "approver_id": str(approver_id) if approver_id is not None else None,
             "from_day": from_day.isoformat(),
             "to_day": to_day.isoformat(),
             "day_part": day_part,
             "days": str(breakdown.working_days),
             "unpaid_days": str(unpaid),
             **({"leave_type_id": str(leave_type_id)} if leave_type_id is not None else {}),
-            "status": "pending",
+            "status": created["status"],
             "escalated": escalated_at is not None,
             "cc_count": len(deduped_cc),
         },
     )
+    if at_once:
+        take_from_balance(actor, created)
+        return created
     notification_service.notify_leave_submitted(actor_user_id=actor.id, request_id=created["id"])
     if escalated_at is not None:
         notification_service.notify_leave_escalated(actor_user_id=actor.id, request_id=created["id"])
@@ -252,6 +261,30 @@ def get_request_detail(actor: AuthenticatedUser, *, request_id: UUID) -> dict:
     return detail
 
 
+def take_from_balance(actor: AuthenticatedUser, leave: dict) -> None:
+    """Take the paid days of approved leave off the balance. The caller has locked the employee."""
+    paid = quantize_days(leave["days"] - leave["unpaid_days"])
+    # Without paid days nothing leaves the balance.
+    entry = None if paid == 0 else ledger_queries.insert_leave_taken_if_absent(
+        employee_id=leave["employee_id"],
+        days=-paid,
+        request_id=leave["id"],
+        note=f"Approved leave ({leave['from_day'].isoformat()} to {leave['to_day'].isoformat()})",
+        created_by=actor.id,
+        leave_type_id=leave["leave_type_id"],
+    )
+    request_queries.recount_unpaid(leave["employee_id"])  # Days that were refused are free for other requests.
+    if entry is not None:
+        record_event(
+            actor_id=actor.id,
+            action="leave_entry.leave_taken",
+            entity="leave_entries",
+            entity_id=entry["id"],
+            old_value={},
+            new_value={"employee_id": str(leave["employee_id"]), "request_id": str(leave["id"]), "days": str(-paid)},
+        )
+
+
 def take_back(actor: AuthenticatedUser, leave: dict, *, note: str | None = None) -> dict:
     """End locked leave and return its days once. The caller has checked who may do this."""
     request_id, old_status = leave["id"], leave["status"]
@@ -295,7 +328,10 @@ def take_back(actor: AuthenticatedUser, leave: dict, *, note: str | None = None)
 
 @audited_transaction
 def cancel_leave_request(actor: AuthenticatedUser, *, request_id: UUID, note: str | None = None) -> dict:
-    """The applicant withdraws a waiting request, or someone with leave.approve takes back another person's leave."""
+    """The applicant withdraws a waiting request, or someone with leave.approve takes back another person's leave.
+
+    A super admin also ends their own approved leave before it starts, and nobody is told.
+    """
     locked = request_queries.get_leave_request_for_update(request_id)
     if locked is None:
         raise HttpError(404, "Leave request not found")
@@ -313,11 +349,17 @@ def cancel_leave_request(actor: AuthenticatedUser, *, request_id: UUID, note: st
         request_employee_id=locked["employee_id"],
         request_status=locked["status"],
         leave_type=locked["leave_type"],
+        actor_role=actor.role,
     ):
         raise HttpError(403, "This leave is approved. Ask to withdraw it, so your approver can decide" if is_owner
                         else "You are not allowed to cancel this leave request")
 
+    alone = is_owner and needs_no_approval(actor.role)
+    if alone and locked["status"] == "approved" and locked["from_day"] <= today_ist():
+        raise HttpError(409, "This leave has already started. Ask HR to take it back")
+
     withdrawal_queries.approve_waiting(request_id, decided_by=actor.id)
     updated = take_back(actor, locked, note=note)
-    notification_service.notify_leave_decision(actor_user_id=actor.id, request_id=request_id, decision="cancelled")
+    if not alone or locked["approver_id"] is not None:  # Someone was asked to decide this, so they need to know.
+        notification_service.notify_leave_decision(actor_user_id=actor.id, request_id=request_id, decision="cancelled")
     return updated

@@ -17,8 +17,8 @@
 - **Unpaid leave:** days above the balance can be asked for and count as unpaid. The applicant agrees when sending. Decided on
   30 December 2026; it replaces refusing such requests, in 1.1 below.
 - **Partial approval:** the approver can approve one run of days inside a request, and says why the others are refused.
-- **Leave of a super admin** without a manager: another super admin decides, and HR if there is none. It replaces the order in 3.2 below for
-  super admins. Nobody decides their own leave.
+- **Leave of a super admin** needs no approval. It counts at once, the days come off the balance, and nobody gets a message. They can
+  withdraw it themselves before it starts. It replaces 3.2 below for super admins. Nobody else decides their own leave.
 - **Holidays & corrections (H6):** Holidays are changed with `holidays.manage` (admins, HR, super admins), for this year and the next. Balance corrections need `leave.manage`, and show who made them and why.
 - **Approval & escalation (H4):** Manager approves; escalates to HR (`leave.approve`) if manager is on leave or misses the `settings.escalate_after_days` (default 2 working days) deadline. Self-approval is always forbidden. *(Note: PRD v2 flags MJ confirmation for H4 HR approval.)*
 - **Notifications (H7, H8):** Apply notifies manager; decision notifies applicant; chosen CC people get both; HR is not auto-copied. Portal + Email + Slack DM; alerts never carry private notes, the type of leave or PII.

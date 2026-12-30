@@ -20,7 +20,7 @@ REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION app_user_id(), app_employee_id(), app_has_permission(text), app_manages(uuid),
     app_approves_for(uuid), app_is_leave_cc(uuid), app_on_approved_leave(uuid, date),
     app_leave_access(), app_visible_leave(date, date), app_birthdays(date, date),
-    app_leave_days(), app_recount_unpaid(uuid), app_decides_withdrawal(uuid), app_withdrawal_waiting(uuid), app_has_leave_on(uuid, date) TO pravi_app, pravi_jobs;
+    app_leave_days(), app_recount_unpaid(uuid), app_is_super_admin(), app_decides_withdrawal(uuid), app_withdrawal_waiting(uuid), app_has_leave_on(uuid, date) TO pravi_app, pravi_jobs;
 
 -- Scheduled jobs act for everyone and have no signed-in user.
 DROP POLICY IF EXISTS jobs_all_rows ON leave_requests;
