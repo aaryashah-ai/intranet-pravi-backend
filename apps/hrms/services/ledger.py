@@ -14,7 +14,6 @@ from apps.common.authorization import has_permission
 from apps.common.db.rls import rls_context
 from apps.common.services.audit import audited_transaction, record_event
 from apps.hrms.queries import employees as employee_queries
-from apps.hrms.queries import leave_types as type_queries
 from apps.hrms.queries import ledger as ledger_queries
 from apps.hrms.queries import requests as request_queries
 from apps.hrms.queries import settings as settings_queries
@@ -30,7 +29,7 @@ from apps.hrms.services.leave_rules import (
     summarize_ledger,
     today_ist,
 )
-from apps.hrms.services.leave_types import requestable
+from apps.hrms.services.leave_types import list_with_balance, requestable
 from apps.hrms.services.special_days import describe_special_days
 from apps.people.queries.team_settings import get_company
 
@@ -104,25 +103,27 @@ def list_balances(actor: AuthenticatedUser) -> list[dict]:
     """The balance of everyone who works here now."""
     require_balance_access(actor)
     people = employee_queries.list_current_employees(today_ist())
-    types = type_queries.list_types()
+    types, active = list_with_balance(), get_company()["leave_is_active"]
     balances = summarize_balances(actor, [person["employee_id"] for person in people], [row["id"] for row in types])
-    return [{**person, **asdict(balances[person["employee_id"], None]),
+    return [{**person, "leave_is_active": active, **asdict(balances[person["employee_id"], None]),
              "types": _type_balances(balances, types, person["employee_id"])} for person in people]
 
 
 def get_balance_summary(actor: AuthenticatedUser, *, employee_id: UUID | None = None) -> dict:
     target = resolve_target_employee(actor, employee_id=employee_id)
     policy = settings_queries.get_employee_leave_settings(target["id"])
-    types = type_queries.list_types()
+    types = list_with_balance()
     balances = summarize_balances(actor, [target["id"]], [row["id"] for row in types])
     summary = balances[target["id"], None]
     # These dates are private. Looking at balances does not show them.
     sees_dates = target["user_id"] == actor.id or has_permission(actor, LEAVE_MANAGE_PERMISSION)
 
-    rule = credit_rule(get_company(), today_ist())
+    company = get_company()
+    rule = credit_rule(company, today_ist())
     credit_days = rule.days if policy["team_leave_days"] is None else policy["team_leave_days"]
     return {
         "employee_id": target["id"],
+        "leave_is_active": company["leave_is_active"],
         "available_balance": summary.available_balance,
         "annual_entitlement": quantize_days(credit_days * 12 / CREDIT_MONTHS[rule.every]),
         "credit_days": quantize_days(credit_days),

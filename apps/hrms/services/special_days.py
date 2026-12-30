@@ -1,7 +1,8 @@
 """Birthday and wedding anniversary leave.
 
 One day off on the date itself, once a year. It needs no approval and never uses the leave balance. On a weekend or
-holiday there is no day off that year, and it is never moved to another day.
+holiday there is no day off that year, and it is never moved to another day. The leave policy can also give them on a day
+of the month instead. Then they are ordinary leave types with a balance, see leave_types.py.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from apps.common.authentication import AuthenticatedUser
 from apps.common.authorization import require_permission
 from apps.common.services.audit import audited_transaction, record_event
 from apps.hrms.queries import employees as employee_queries
+from apps.hrms.queries import leave_types as type_queries
 from apps.hrms.queries import requests as request_queries
 from apps.hrms.services import notifications
 from apps.hrms.services.approver import resolve_approver
@@ -27,6 +29,7 @@ from apps.hrms.services.leave_rules import (
     SPECIAL_LEAVE_NAMES,
     calculate_working_days,
     date_in_year,
+    given_on_date,
     today_ist,
 )
 from apps.hrms.services.requests import days_off
@@ -39,6 +42,7 @@ CELEBRATION_DAYS = 30
 
 # Why there is no day to credit, for someone who tries to do it by hand.
 REFUSALS = {
+    "not_given": (409, "The leave policy does not give {name} leave on the date itself in that year"),
     "no_date": (422, "This employee has no {date_name} on record"),
     "too_early": (422, "The first wedding anniversary is one year after the wedding"),
     "on_birthday": (409, "The wedding anniversary is on their birthday, so it is one day off"),
@@ -56,8 +60,16 @@ class CreditResult:
     failed: int
 
 
-def _find_day(record: dict, leave_type: str, year: int) -> tuple[date | None, str | None]:
+def _given_on_date(year: int) -> list[str]:
+    """Which of the two are a day off on the date itself. Birthdays first: when both are on one date, that is the day."""
+    given = {row["special"] for row in type_queries.list_special() if given_on_date(row, year)}
+    return [leave_type for leave_type in (BIRTHDAY_LEAVE, ANNIVERSARY_LEAVE) if leave_type in given]
+
+
+def _find_day(record: dict, leave_type: str, year: int, given: list[str]) -> tuple[date | None, str | None]:
     """The day in this year, or why there is none. The dates themselves are private."""
+    if leave_type not in given:
+        return None, "not_given"
     birthday = date_in_year(year, record["date_of_birth"]) if record["date_of_birth"] else None
     if leave_type == BIRTHDAY_LEAVE:
         return birthday, None if birthday else "no_date"
@@ -67,16 +79,16 @@ def _find_day(record: dict, leave_type: str, year: int) -> tuple[date | None, st
     if year <= wedding_date.year:
         return None, "too_early"
     day = date_in_year(year, wedding_date)
-    return day, "on_birthday" if day == birthday else None
+    return day, "on_birthday" if day == birthday and BIRTHDAY_LEAVE in given else None
 
 
 def _is_day_off(day: date) -> bool:
     return calculate_working_days(day, day, days_off(None, day, day)).working_days == 0
 
 
-def _check(employee: dict, record: dict, leave_type: str, year: int) -> tuple[date | None, str | None]:
+def _check(employee: dict, record: dict, leave_type: str, year: int, given: list[str]) -> tuple[date | None, str | None]:
     """The day to credit, or why it cannot be. The employee row is locked."""
-    day, problem = _find_day(record, leave_type, year)
+    day, problem = _find_day(record, leave_type, year, given)
     if problem:
         return day, problem
     if not employee["is_active"] or day < employee["joined_on"] or (employee["left_on"] and day > employee["left_on"]):
@@ -123,7 +135,7 @@ def credit_special_day(
     employee = employee_queries.get_employee_for_update(employee_id)
     if employee is None:
         raise HttpError(404, "Employee not found")
-    day, problem = _check(employee, people_queries.get_record(employee_id), leave_type, year)
+    day, problem = _check(employee, people_queries.get_record(employee_id), leave_type, year, _given_on_date(year))
     if problem:
         status, message = REFUSALS[problem]
         date_name = "date of birth" if leave_type == BIRTHDAY_LEAVE else "wedding date"
@@ -135,17 +147,16 @@ def credit_special_day(
 
 
 @audited_transaction
-def _credit_person(actor: AuthenticatedUser, employee_id: UUID, today: date) -> tuple[int, int]:
+def _credit_person(actor: AuthenticatedUser, employee_id: UUID, today: date, given: list[str]) -> tuple[int, int]:
     employee = employee_queries.get_employee_for_update(employee_id)
     record = people_queries.get_record(employee_id)
     credited = skipped = 0
-    # Birthdays first: when both are on one date, that is the day they get.
-    for leave_type in (BIRTHDAY_LEAVE, ANNIVERSARY_LEAVE):
+    for leave_type in given:
         # Also a day that HR took back. Crediting it again is for HR to decide.
         if request_queries.list_special_days(
                 employee_id, date(today.year, 1, 1), date(today.year, 12, 31), leave_type=leave_type, taken_back=True):
             continue
-        day, problem = _check(employee, record, leave_type, today.year)
+        day, problem = _check(employee, record, leave_type, today.year, given)
         if day is None or day < today:
             continue  # A date added after it had passed is left to HR.
         if problem == "has_leave":
@@ -165,9 +176,10 @@ def credit_upcoming_days(actor: AuthenticatedUser, *, today: date | None = None)
     """
     today = today or today_ist()
     credited = skipped = failed = 0
+    given = _given_on_date(today.year)
     for person in employee_queries.list_current_employees(today):
         try:
-            new, left_out = _credit_person(actor, person["employee_id"], today)
+            new, left_out = _credit_person(actor, person["employee_id"], today, given)
         except Exception:
             logger.exception("Birthday and anniversary leave failed for employee %s", person["employee_id"])
             failed += 1
@@ -177,17 +189,23 @@ def credit_upcoming_days(actor: AuthenticatedUser, *, today: date | None = None)
     return CreditResult(credited=credited, skipped_for_leave=skipped, failed=failed)
 
 
-def describe_special_days(employee_id: UUID) -> dict[str, dict]:
-    """This year's days, for the employee and leave managers. The year of birth or of the wedding is never shown."""
+def describe_special_days(employee_id: UUID) -> dict[str, dict | None]:
+    """This year's days, for the employee and leave managers. The year of birth or of the wedding is never shown.
+
+    None when it is not given on the date itself this year.
+    """
     record = people_queries.get_record(employee_id)
     year = today_ist().year
+    given = _given_on_date(year)
 
-    def describe(leave_type: str, no_date: str) -> dict:
+    def describe(leave_type: str, no_date: str) -> dict | None:
         credited = request_queries.list_special_days(
             employee_id, date(year, 1, 1), date(year, 12, 31), leave_type=leave_type)
         if credited:
             return {"status": "credited", "day": credited[0]["day"]}
-        day, problem = _find_day(record, leave_type, year)
+        day, problem = _find_day(record, leave_type, year, given)
+        if problem == "not_given":
+            return None
         if problem:
             return {"status": no_date if problem == "no_date" else problem, "day": day}
         return {"status": "day_off" if _is_day_off(day) else "not_credited", "day": day}
