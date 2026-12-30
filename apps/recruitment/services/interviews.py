@@ -154,10 +154,11 @@ def schedule(actor, application_id, payload):
         if q.conflict(payload.panel_ids,payload.starts_at,payload.ends_at):
             raise HttpError(409, 'An interviewer already has an overlapping interview')
         zoom_capacity(panel[0]['meeting_provider'],payload.starts_at,payload.ends_at)
-        interview = q.insert(application_id,payload,form,needs_feedback(panel),panel[0]['meeting_provider'],actor.id)
+        interview = q.insert(application_id,payload,form,payload.feedback_needed and needs_feedback(panel),panel[0]['meeting_provider'],actor.id)
         q.change(interview,actor.id,'scheduled')
         transition(application,'scheduled',actor.id)
-        audit(actor.id,'interviews.scheduled',application_id,interview_id=interview['id'],round=payload.round)
+        audit(actor.id,'interviews.scheduled',application_id,interview_id=interview['id'],round=payload.round,
+              feedback_needed=interview['feedback_required'])
         queue_change(interview,actor,'scheduled')
         return {'id':str(interview['id'])}
     result = once(actor,f'interview.schedule:{application_id}',payload.request_id,payload.model_dump(),run,application_id)
@@ -219,12 +220,17 @@ def update_time(actor, interview_id, payload, cancel=False):
             q.reschedule(interview_id,payload)
             if changed:
                 # The meeting itself stays the same, so its provider does too.
-                q.replace_panel(interview_id,payload.panel_ids,needs_feedback(panel))
+                q.replace_panel(interview_id,payload.panel_ids)
                 removed = [p for p in before if p['id'] not in payload.panel_ids]
+            wanted = payload.feedback_needed
+            if wanted is None:  # A panel of only super admins needs no feedback, which says nothing about the next one.
+                wanted = interview['feedback_required'] or not needs_feedback(before)
+            q.require_feedback(interview_id,wanted and needs_feedback(panel))
         new = q.get(interview_id)
         action = 'cancelled' if cancel else 'rescheduled'
         q.change(new,actor.id,action,payload.reason,interview)
-        audit(actor.id,f'interviews.{action}',interview['application_id'],interview_id=interview_id,revision=new['revision'])
+        audit(actor.id,f'interviews.{action}',interview['application_id'],interview_id=interview_id,revision=new['revision'],
+              feedback_needed=new['feedback_required'])
         queue_change(new,actor,action)
         for person in removed:
             staff_alert(key=f"interview:{interview_id}:{new['revision']}:{person['user_id']}",recipient=person,

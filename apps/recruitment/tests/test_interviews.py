@@ -358,3 +358,37 @@ def test_permissions_csrf_and_stale_actor(setup_interviews,admin,staff):
     with pytest.raises(HttpError) as exc:
         service.schedule(admin[0],data['application']['id'],Schedule(request_id=uuid4(),**booking(data)))
     assert exc.value.status_code==403
+
+
+def test_a_round_can_be_booked_without_feedback(setup_interviews,admin):
+    data=setup_interviews
+    interview=schedule(admin,data,feedback_needed=False)
+    assert interview['feedback_required'] is False
+    finish(interview)
+    assert q_reminders()==[]
+    assert confirm(data,interview).status_code==200
+    # HR decides next. Nobody waits for the form.
+    assert fetch_one('SELECT step FROM applications WHERE id=%s',(data['application']['id'],))['step']=='feedback_submitted'
+    following=schedule(admin,data,round=2)
+    assert following['feedback_required'] is True
+
+
+def test_feedback_can_be_switched_while_the_interview_is_still_to_come(setup_interviews,admin):
+    data=setup_interviews
+    interview=schedule(admin,data,feedback_needed=False)
+    def move(**values):
+        nonlocal interview
+        response=post(admin[1],f"interviews/{interview['id']}/reschedule/",{**{k:v for k,v in booking(data).items() if k not in ('round','panel_ids')},
+            'reason':'x','expected_revision':interview['revision'],**values})
+        assert response.status_code==200,response.content
+        interview=response.json()
+        return interview['feedback_required']
+    assert move() is False  # Another time changes nothing about it.
+    assert move(panel_ids=[str(data['panel'][1][2])]) is False
+    assert move(feedback_needed=True) is True
+    assert move(feedback_needed=False) is False
+
+
+def q_reminders():
+    from apps.recruitment.queries import interviews
+    return interviews.reminder_rows()
