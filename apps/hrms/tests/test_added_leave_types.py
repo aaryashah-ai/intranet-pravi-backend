@@ -76,7 +76,7 @@ def test_only_someone_with_the_access_adds_renames_and_removes(people, boss):  #
     assert browser(people['hr']).delete(address).status_code == 403
     execute(GRANT, (people['hr'].id, boss.id, 'leave.types'))  # Passed on.
     assert browser(people['hr']).delete(address).status_code == 204
-    assert browser(people['employee']).get(API + 'leave/types').json() == []
+    assert [row['name'] for row in browser(people['employee']).get(API + 'leave/types').json() if not row['special']] == []
     actions = {row['action'] for row in fetch_all("SELECT action FROM audit_events WHERE entity='leave_types'")}
     assert actions == {'leave_type.created', 'leave_types.updated', 'leave_type.removed'}
 
@@ -120,6 +120,23 @@ def test_each_type_has_its_own_balance_and_unpaid_days(people, boss):  # noqa: F
     assert left(people, sick['id']) == 4 and ledger.get_balance_summary(people['employee'])['available_balance'] == 10
 
 
+def test_only_a_super_admin_changes_their_own_balance(people, boss, become):  # noqa: F811
+    own = fetch_one("INSERT INTO employees (user_id,job_title,joined_on,phone,personal_email,address) VALUES (%s,'x','2020-01-01','x','x','x') RETURNING id", (boss.id,))['id']
+    sick = add(boss)
+    become('pravi_app')
+    with rls_context(boss.id):
+        ledger.create_correction(boss, employee_id=own, days=Decimal(3), note='x')
+        ledger.create_correction(boss, employee_id=own, days=Decimal(-1), note='x')
+        ledger.create_correction(boss, employee_id=own, days=Decimal(-2), note='x', leave_type_id=sick['id'])
+        summary = ledger.get_balance_summary(boss)
+    execute('RESET ROLE')
+    assert (summary['available_balance'], summary['types'][0]['available_balance']) == (2, 4)
+    assert fetch_all("SELECT id FROM notifications WHERE user_id=%s", (boss.id,)) == []  # They know it already.
+    assert len(fetch_all("SELECT id FROM audit_events WHERE action='leave_entry.correction_created' AND actor_id=%s", (boss.id,))) == 3
+    execute("UPDATE users SET role='hr' WHERE id=%s", (boss.id,))  # A role that was taken away counts at once.
+    refused(403, ledger.create_correction, boss, employee_id=own, days=Decimal(1), note='x')
+
+
 def test_messages_and_copied_people_do_not_get_the_type(people, boss):  # noqa: F811
     request_id = ask(people, leave_type_id=add(boss)['id'], cc_employee_ids=[people['ids']['other']])
     approvals.approve_leave_request(people['manager'], request_id=request_id)
@@ -147,7 +164,7 @@ def test_the_first_days_come_now_or_with_the_next_period(people, boss, on):  # n
     daily(on, (2028, 4, 11), (2028, 7, 1), (2028, 7, 2))
     assert credits(people, now['id']) == [('2028-Q2', 6), ('2028-Q3', 6)]
     assert credits(people, later['id']) == [('2028-Q3', 6)]
-    shown = {row['name']: row['leave_next_credit'] for row in leave_types.list_types()}
+    shown = {row['name']: row['leave_next_credit'] for row in leave_types.list_types() if not row['special']}
     assert shown == {'Now': date(2028, 10, 1), 'Later': date(2028, 10, 1)}
 
 
@@ -235,4 +252,4 @@ def test_undoing_the_migration_never_loses_an_added_type(people, boss):  # noqa:
     add(boss)
     with pytest.raises(DatabaseError, match='added leave types'), transaction.atomic(), connection.cursor() as cursor:
         cursor.execute(migration.reverse_sql)
-    assert len(leave_types.list_types()) == 1
+    assert 'Sick leave' in {row['name'] for row in leave_types.list_types()}

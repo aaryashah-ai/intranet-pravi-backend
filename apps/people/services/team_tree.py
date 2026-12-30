@@ -68,3 +68,28 @@ def team_tree(actor, team_id):
     team = found(organization.get_team(team_id), "Team")
     return {"team_id": team_id, "has_manager": employees.active_employee(team["manager_id"], today()) is not None,
             "people": build(team_id, team["manager_id"])}
+
+
+def seen_by(person_id, people):
+    """The part of a tree that a member may see: from the person directly above them down, and nobody higher up."""
+    own = next((person for person in people if person["id"] == person_id), None)
+    if own is None:
+        return []
+    root = own["under_id"] or person_id
+    seen, found_new = {root}, True
+    while found_new:
+        below = {person["id"] for person in people if person["under_id"] in seen} - seen
+        seen |= below
+        found_new = bool(below)
+    # Whom others report to can be someone higher up. Everybody knows their own manager.
+    return [{**person, "under_id": None if person["id"] == root else person["under_id"],
+             "reports_to": person["reports_to"] if person["id"] == person_id else None}
+            for person in people if person["id"] in seen]
+
+
+def own_teams(actor):
+    """For everyone in a team. The whole tree needs departments.manage."""
+    trees = [{"team_id": team["id"], "team_name": team["name"],
+              "people": seen_by(team["employee_id"], build(team["id"], team["manager_id"]))}
+             for team in organization.teams_of(actor.id)]
+    return [tree for tree in trees if tree["people"]]

@@ -9,7 +9,8 @@
 - **Leave types:** `leave`, `birthday` and wedding `anniversary`, and since 30 December 2026 the ones that someone with `leave.types`
   adds. That is a super admin, or whoever they give it to. Each added type has its own days, schedule and balance.
   Birthday and anniversary days are given automatically on the date itself, once a year, with no effect on the balance. On a
-  weekend or holiday there is no day off that year. See [LEAVE_API.md](LEAVE_API.md#birthday-leave).
+  weekend or holiday there is no day off that year. See [LEAVE_API.md](LEAVE_API.md#birthday-leave). No type is fixed: every one can be
+  changed and removed, and birthday and anniversary can be given on a day of the month instead. See [LEAVE_API.md](LEAVE_API.md#leave-types).
 - **Visibility:** employees see only their own leave. Managers see their team and direct reports, and
   `leave.requests` sees everyone. On the dashboard everyone sees everyone's birthdays and anniversaries, never the year. Decided on 30 December 2026; it replaces teammates seeing approved dates. A super admin
   can open leave, but not birthdays, to teammates for the company or a team. See [LEAVE_API.md](LEAVE_API.md#who-sees-whose-leave).

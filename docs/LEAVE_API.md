@@ -61,6 +61,7 @@ Managers need none of them: they see and decide the leave of their own people. T
 | `GET /leave/celebrations` | [list_celebrations](../apps/hrms/api/routes.py#L232) | [special_days.py](../apps/hrms/services/special_days.py) | Any signed-in user; name and day, never the year |
 | `POST /leave/calculate-days` | [calculate_leave_days](../apps/hrms/api/routes.py#L148) | [calendar.py](../apps/hrms/services/calendar.py) | Any signed-in user |
 
+- `leave_is_active` in `settings` and in a balance is `false` when ordinary leave was [removed](#leave-types). Then only `types` counts.
 - `settings` returns the company's numbers. `balance` uses the employee's own team, which may have different ones.
   `PATCH` changes the company's numbers: `leave_days`, `leave_every` (`month`, `quarter`, `half_year` or `year`),
   `leave_credit_day`, `leave_carry_limit` and `escalate_after_days`. A new schedule starts when the current period ends; until then `settings`
@@ -68,9 +69,10 @@ Managers need none of them: they see and decide the leave of their own people. T
 - `leave_credit_day` is 1 to 28, in the first month of each period. `leave_next_credit` is the next date. If the day is moved to one
   that has passed, days not given yet come with the next daily run in that month. After that month they wait for the next period.
 - `balance` takes an optional `employee_id` query parameter. It and `dashboard` include `birthday_leave` and
-  `anniversary_leave`: whether this year's day was credited, and the day or `null`.
-- `unpaid_days` in a balance counts the unpaid days of approved leave. `types` has the same numbers for each added leave type; the
-  other numbers are ordinary leave.
+  `anniversary_leave`: whether this year's day was credited, and the day or `null`. The whole value is `null` when the policy does not
+  give that day on the date itself this year.
+- `unpaid_days` in a balance counts the unpaid days of approved leave. `types` has the same numbers for each other leave type with a
+  balance; the other numbers are ordinary leave.
 - `total_taken` leaves out approved leave that was withdrawn later.
 - `calculate-days` takes `from_day`, `to_day` and optionally `day_part` and `leave_type_id` in the body. It returns working days, how many
   of them would be [unpaid](#unpaid-days), and lists the
@@ -84,8 +86,20 @@ Managers need none of them: they see and decide the leave of their own people. T
 | `POST /leave/types` | [create_leave_type](../apps/hrms/api/routes.py#L94) | [leave_types.py](../apps/hrms/services/leave_types.py) | `leave.types` |
 | `PATCH /leave/types/{type_id}` | [update_leave_type](../apps/hrms/api/routes.py#L99) | [leave_types.py](../apps/hrms/services/leave_types.py) | `leave.types` for the name; `leave.manage` is enough for the numbers |
 | `DELETE /leave/types/{type_id}` | [remove_leave_type](../apps/hrms/api/routes.py#L104) | [leave_types.py](../apps/hrms/services/leave_types.py) | `leave.types` |
+| `POST /leave/types/{type_id}/restore` | [routes.py](../apps/hrms/api/routes.py) | [leave_types.py](../apps/hrms/services/leave_types.py) | `leave.types` |
+| `GET /leave/types/removed` | [routes.py](../apps/hrms/api/routes.py) | [leave_types.py](../apps/hrms/services/leave_types.py) | Any signed-in user |
+| `DELETE /leave/types/ordinary` and `POST …/ordinary/restore` | [routes.py](../apps/hrms/api/routes.py) | [leave_types.py](../apps/hrms/services/leave_types.py) | `leave.types` |
 
-- These are the types that were added, such as sick leave. Ordinary leave, birthdays and anniversaries are not in the list.
+- The list has every type except ordinary leave, which is in `settings`. `special` is `birthday` or `anniversary` for those two, and
+  `null` for added types such as sick leave.
+- **Birthday and wedding anniversary** start with `on_date` true: one day off on the [date itself](#birthday-leave), and
+  `leave_next_credit` is `null`. With `PATCH` and `on_date` false they are given like other types: `leave_days` on a day of the month,
+  into a balance, and people ask for them. Only people whose date is on record get days, the first anniversary a year after the wedding.
+- A change of `on_date` starts on 1 January, so nobody gets both in one year. `other_way_until` is the last day of the old way. Changing it
+  back before that day undoes it at once.
+- **Removing** works for every type. Ordinary leave, birthday and wedding anniversary can be restored with the numbers and balances they
+  had; credits missed meanwhile are not made up. `removed` lists the last two. Days off that were already given stay. While ordinary leave is
+  removed, a request or correction without `leave_type_id` returns 400.
 - `POST` takes `name`, `leave_days`, `leave_every`, `leave_credit_day`, `leave_carry_limit` and `starts`. With `now` everyone gets the
   days of the current period at once; with `next` they come with the next period.
 - Each type has its own balance and credits, and is requested and approved like ordinary leave.
@@ -180,7 +194,7 @@ Supporting files such as a medical certificate. They are optional.
 
 ### Birthday leave
 
-The same rules apply to the wedding anniversary. The daily job `credit_special_days` gives both days on the date itself, once a
+This is how it works while `on_date` is set for the [leave type](#leave-types). The same rules apply to the wedding anniversary. The daily job `credit_special_days` gives both days on the date itself, once a
 year. On a weekend or holiday there is no day off that year. If the person already has leave that day, the job skips it and
 tells the people with `leave.manage`. For exceptions they credit it with `POST /leave/birthdays` and `{"employee_id": "…", "leave_type": "birthday", "year": 2027}`. `year` is this year or the next, and
 this year if left out. It returns 201 with the approved leave.
@@ -196,7 +210,7 @@ this year if left out. It returns 201 with the approved leave.
 | 400 | Another year |
 | 403 | No `leave.manage`, or their own birthday |
 | 404 | No such employee |
-| 409 | Already credited for that year, or the employee has leave that day |
+| 409 | Already credited for that year, the employee has leave that day, or the policy does not give the date itself that year |
 | 422 | No date of birth, a weekend or holiday, or not employed on that day |
 
 ## Approvals
@@ -252,7 +266,7 @@ Emails that ask for a decision have two buttons, for requests, withdrawals, and 
   `leave_taken`, `year_end_expiry` or `correction`.
 - **Corrections** return 201. The body needs `employee_id`, a non-zero `days` and a `note`; `request_id`
   is optional and must belong to the same employee. `leave_type_id` changes the balance of an added type. `days` is from -60 to 60. Nobody corrects their own
-  balance; someone else with `leave.manage` must do it. The employee is told. Entries cannot be edited or deleted, so fix a mistake with another correction.
+  balance, except super admins; for others someone else with `leave.manage` must do it. The employee is told, unless they did it themselves. Entries cannot be edited or deleted, so fix a mistake with another correction.
 
 ## Calendar and holidays
 
@@ -305,7 +319,8 @@ their own rules. Seeing leave never allows deciding it. The rules are applied in
 [0013_team_settings.sql](../apps/common/db/schema/0013_team_settings.sql) and
 [0014_birthday_credit.sql](../apps/common/db/schema/0014_birthday_credit.sql). `app_birthdays` is in
 [0017_private_leave.sql](../apps/common/db/schema/0017_private_leave.sql). The current `app_visible_leave` is in
-[0026_leave_types_and_unpaid.sql](../apps/common/db/schema/0026_leave_types_and_unpaid.sql), and `app_leave_access` in
+[0026_leave_types_and_unpaid.sql](../apps/common/db/schema/0026_leave_types_and_unpaid.sql), birthday and anniversary as types in
+[0033_every_leave_type_changes.sql](../apps/common/db/schema/0033_every_leave_type_changes.sql), and `app_leave_access` in
 [0024_leave_request_access.sql](../apps/common/db/schema/0024_leave_request_access.sql).
 
 ## Notifications
@@ -365,4 +380,5 @@ and documents, [test_withdrawals.py](../apps/hrms/tests/test_withdrawals.py) wit
 [test_leave_request_access.py](../apps/hrms/tests/test_leave_request_access.py) the separate permissions, and
 [test_email_answers.py](../apps/hrms/tests/test_email_answers.py) the buttons in emails.
 [test_unpaid_and_part_approval.py](../apps/hrms/tests/test_unpaid_and_part_approval.py) covers unpaid days, partial approval and the
-approver of a super admin, and [test_added_leave_types.py](../apps/hrms/tests/test_added_leave_types.py) added types and the credit day.
+approver of a super admin, and [test_added_leave_types.py](../apps/hrms/tests/test_added_leave_types.py) added types and the credit day,
+and [test_standard_leave_types.py](../apps/hrms/tests/test_standard_leave_types.py) changing, removing and restoring ordinary leave, birthday and anniversary.

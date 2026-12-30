@@ -2,12 +2,15 @@ import json
 from apps.common.db.queries import execute, fetch_all, fetch_one
 
 
-def enqueue(*, dedupe_key, application_id, created_by, channel, to_email, subject, body, template_id=None, data=None):
+def enqueue(*, dedupe_key, application_id, created_by, channel, to_email, subject, body, template_id=None, data=None,
+            body_html=None, reply_to=None, expires_at=None, interview_id=None, interview_revision=None, recipient_id=None, mail_kind=None):
     return fetch_one("""INSERT INTO email_outbox
-        (dedupe_key,application_id,created_by,channel,to_email,subject,body,template_id,data)
-        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb)
+        (dedupe_key,application_id,created_by,channel,to_email,subject,body,template_id,data,
+         body_html,reply_to,expires_at,interview_id,interview_revision,recipient_id,mail_kind)
+        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s,%s,%s,%s,%s,%s,%s)
         ON CONFLICT (dedupe_key) DO NOTHING RETURNING id""",
-        (dedupe_key, application_id, created_by, channel, to_email, subject, body, template_id, json.dumps(data or {})))
+        (dedupe_key, application_id, created_by, channel, to_email, subject, body, template_id, json.dumps(data or {}),
+         body_html, reply_to, expires_at, interview_id, interview_revision, recipient_id, mail_kind))
 
 
 def notify(*, dedupe_key, user_id, kind, title, link):
@@ -36,7 +39,7 @@ def mark_read(user_id, notification_id):
 
 def expire(channel, days):
     return execute("""UPDATE email_outbox SET status='failed',last_error='expired'
-        WHERE status='queued' AND channel=%s AND created_at < now()-make_interval(days=>%s)
+        WHERE status='queued' AND channel=%s AND (created_at < now()-make_interval(days=>%s) OR expires_at<=now())
         AND (lease_until IS NULL OR lease_until < clock_timestamp())""", (channel, days))
 
 
@@ -44,9 +47,10 @@ def claim(channel):
     """Take the next due message for five minutes. A crash during delivery makes it due again."""
     row = fetch_one("""UPDATE email_outbox SET attempts=attempts+1,lease_until=clock_timestamp()+interval '5 minutes'
         WHERE id=(SELECT id FROM email_outbox WHERE status='queued' AND channel=%s AND next_attempt_at<=clock_timestamp()
+            AND (expires_at IS NULL OR expires_at>clock_timestamp())
             AND (lease_until IS NULL OR lease_until < clock_timestamp())
             ORDER BY next_attempt_at,id LIMIT 1 FOR UPDATE SKIP LOCKED)
-        RETURNING id,to_email,cc_emails,subject,body,data,attempts,lease_until""", (channel,))
+        RETURNING id,to_email,cc_emails,subject,body,body_html,reply_to,application_id,interview_id,data,attempts,lease_until""", (channel,))
     return row and {**row, 'cc_emails': json.loads(row['cc_emails']), 'data': json.loads(row['data'])}
 
 

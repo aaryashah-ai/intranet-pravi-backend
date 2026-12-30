@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 
 from django.core.mail import EmailMultiAlternatives
-from django.utils.html import format_html, format_html_join, linebreaks, urlize
+from django.utils.html import conditional_escape, format_html, format_html_join, linebreaks, urlize
 from django.utils.safestring import mark_safe
 
 from apps.common.services.formatting import to_html
@@ -38,7 +38,7 @@ class PraviEmail(EmailMultiAlternatives):
     def message(self, **options):
         message = super().message(**options)
         page = message.get_body(("html",))
-        if page is not None:
+        if page is not None and f"cid:{LOGO_ID}" in page.get_content():
             page.add_related(LOGO, "image", "png", cid=f"<{LOGO_ID}>", disposition="inline", filename="pravi-logo.png")
         return message
 
@@ -51,6 +51,11 @@ def _button(address, label):
         '<a href="{3}" style="display:inline-block;padding:11px 25px;border:1px solid {1};border-radius:10px;background:{0};'
         'color:{2};{4};font-size:15px;line-height:20px;font-weight:600;text-decoration:none">{5}</a></td></tr></table></td>',
         background, border, color, address, mark_safe(SANS), label)
+
+
+def button(address, label):
+    """One button on a line of its own."""
+    return format_html('<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 16px"><tr>{}</tr></table>', _button(address, label))
 
 
 def _styled(html):
@@ -70,8 +75,13 @@ def _styled(html):
     return html.replace("<a ", '<a style="color:#1a4fbd" ')
 
 
-def render(*, body, title="", details=(), buttons=(), note="", footer="Pravi Research", formatted=False):
-    """details are (name, value) and buttons (label, full address). Everything is escaped, except the formatting of a formatted body."""
+def paragraphs(text):
+    return mark_safe(_styled(linebreaks(urlize(text, autoescape=True))))
+
+
+def render(*, body, title="", details=(), buttons=(), after="", note="", footer="Pravi Research", formatted=False):
+    """details are (name, value) and buttons (label, full address). Everything is escaped, except the formatting of a formatted body
+    and HTML marked safe in after."""
     sans, serif = mark_safe(SANS), mark_safe(SERIF)
     parts = []
     if title:
@@ -79,7 +89,7 @@ def render(*, body, title="", details=(), buttons=(), note="", footer="Pravi Res
             '<h1 style="margin:0;color:{};{};font-size:25px;line-height:32px;font-weight:400">{}</h1>'
             '<div style="width:28px;height:3px;margin:10px 0 18px;border-radius:3px;background:{};font-size:0;line-height:0">&nbsp;</div>',
             INK, serif, title, ORANGE))
-    parts.append(mark_safe(_styled(urlize(to_html(body)) if formatted else linebreaks(urlize(body, autoescape=True)))))
+    parts.append(mark_safe(_styled(urlize(to_html(body)))) if formatted else paragraphs(body))
     if details:
         rows = format_html_join("", (
             '<tr><td style="padding:9px 24px 9px 0;border-top:1px solid ' + RULE + ';color:' + SOFT + ';' + SANS + ';font-size:14px">{}</td>'
@@ -91,6 +101,8 @@ def render(*, body, title="", details=(), buttons=(), note="", footer="Pravi Res
     if buttons:
         cells = mark_safe("".join(_button(address, label) for label, address in buttons))
         parts.append(format_html('<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 4px"><tr>{}</tr></table>', cells))
+    if after:
+        parts.append(conditional_escape(after))
     if note:
         parts.append(format_html('<p style="margin:16px 0 0;color:{};{};font-size:13px;line-height:19px">{}</p>', SOFT, sans, note))
     return format_html(

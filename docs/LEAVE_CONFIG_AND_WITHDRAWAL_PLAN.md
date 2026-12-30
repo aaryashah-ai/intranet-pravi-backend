@@ -76,7 +76,7 @@ of a request.
 | See everyone's balances and the leave policy | No | No | **Yes** | Yes | Yes |
 | Change holidays | No | No | **Yes** | Yes | Yes |
 | Change the leave policy | No | No | No | Yes | Yes |
-| Credit or remove days | No | No | No | Yes, not their own | Yes, not their own |
+| Credit or remove days | No | No | No | Yes, not their own | Yes, also their own |
 | Change who can see whose leave | No | No | No | No | Yes |
 | Create roles and give them to people | No | No | No | No | Yes |
 

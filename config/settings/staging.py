@@ -16,5 +16,7 @@ EMAIL_REDIRECT_TO = tuple(
     address.strip() for address in os.environ.get("EMAIL_REDIRECT_TO", "").split(",") if address.strip())
 if SMTP_HOST and not EMAIL_REDIRECT_TO:  # noqa: F405
     raise RuntimeError("EMAIL_REDIRECT_TO must name the testers who receive email from staging.")
+if GOOGLE_CALENDAR_REFRESH_TOKEN and not EMAIL_REDIRECT_TO:  # noqa: F405
+    raise RuntimeError("EMAIL_REDIRECT_TO must name the testers who are invited to interviews from staging.")
 if not all(address.count("@") == 1 for address in EMAIL_REDIRECT_TO):
     raise RuntimeError("EMAIL_REDIRECT_TO must be email addresses separated by commas.")

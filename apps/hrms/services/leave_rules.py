@@ -379,6 +379,20 @@ def can_cancel_request(
     return is_manager
 
 
+def given_on_date(leave_type: Mapping[str, object], year: int) -> bool:
+    """Whether a birthday or anniversary is a day off on the date itself in this year, instead of days in a balance."""
+    if leave_type.get("special") is None:
+        return False
+    return bool(leave_type["on_date"]) == (date(year, 1, 1) >= leave_type["starts_on"])  # type: ignore[operator]
+
+
+def is_scheduled(policy: Mapping[str, object], first: date) -> bool:
+    """Whether days are given for the period that begins on this day. Ordinary leave has no first day."""
+    if policy.get("special") is not None:
+        return not given_on_date(policy, first.year)
+    return policy.get("starts_on", first) <= first  # type: ignore[operator]
+
+
 def earliest_leave_start(today: date) -> date:
     return max(date(today.year, 1, 1), today - timedelta(days=MAX_BACKDATE_DAYS))
 

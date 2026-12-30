@@ -1,4 +1,4 @@
-"""Referred candidates: HR uploads a ZIP of resumes, checks who they are, and then adds them to one job.
+"""Referred or imported candidates: HR uploads a ZIP of resumes, checks who they are, and then adds them to one job.
 
 Nothing is stored until HR has checked the list. The ZIP is therefore sent twice: once to read it and once to save it.
 """
@@ -117,9 +117,11 @@ def read_zip(actor, job_id, upload):
     return {'resumes': rows}
 
 
-def add_referred(actor, job_id, request_id, people, upload):
+def add_people(actor, job_id, request_id, channel, people, upload):
     """Add the people HR has checked, each with their resume. All of them, or nobody."""
     require_permission(actor, 'candidates.manage')
+    if channel != 'referral' and any(person.referred_by for person in people):
+        raise HttpError(400, 'Only referred candidates have someone who referred them')
     content, archive, members = open_zip(upload)
     files = {member.filename: member for _, member in members}
     if len({person.file for person in people}) != len(people):
@@ -140,11 +142,11 @@ def add_referred(actor, job_id, request_id, people, upload):
             resumes[person.file] = resume_in(archive, files[person.file])
         except HttpError as exc:
             raise HttpError(400, f'{PurePosixPath(person.file).name}: {exc.message}') from exc
-    return persist(actor, job_id, request_id, people, resumes, hashlib.sha256(content).hexdigest())
+    return persist(actor, job_id, request_id, channel, people, resumes, hashlib.sha256(content).hexdigest())
 
 
 @write_transaction
-def persist(actor, job_id, request_id, people, resumes, digest):
+def persist(actor, job_id, request_id, channel, people, resumes, digest):
     actor = current_actor(actor)
     require_permission(actor, 'candidates.manage')
     found(jobs.get(job_id), 'Job')
@@ -163,13 +165,13 @@ def persist(actor, job_id, request_id, people, resumes, digest):
             values = {**person.model_dump(exclude={'file', 'referred_by'}), 'email': person.email.lower()}
             # Someone who is known from another job keeps the details they gave themselves.
             candidate = candidates.create(values, delete_after) or candidates.find(values['email'])
-            application_id = queries.insert_application(candidate['id'], job_id, person.referred_by, actor.id)
+            application_id = queries.insert_application(candidate['id'], job_id, channel, person.referred_by, actor.id)
             if application_id is None:
                 already.append(person.file)
                 continue
             intake.save_resume(application_id, *resumes[person.file])
-            record_event(actor_id=actor.id, action='applications.referred', entity='applications', entity_id=application_id,
-                         old_value={}, new_value={'job_id': str(job_id), 'step': 'applied', 'channel': 'referral',
+            record_event(actor_id=actor.id, action='applications.referred' if channel == 'referral' else 'applications.imported', entity='applications', entity_id=application_id,
+                         old_value={}, new_value={'job_id': str(job_id), 'step': 'applied', 'channel': channel,
                                                   'referred_by': str(person.referred_by) if person.referred_by else None})
             added += 1
         return {'added': added, 'already_applied': already}
@@ -177,6 +179,6 @@ def persist(actor, job_id, request_id, people, resumes, digest):
     def stored():
         result = run()
         return {**result, 'already_applied': [index for index, person in enumerate(people) if person.file in result['already_applied']]}
-    payload = {'job_id': str(job_id), 'digest': digest, 'people': [person.model_dump() for person in people]}
-    result = once(actor, 'referred', request_id, payload, stored)
+    payload = {'job_id': str(job_id), 'channel': channel, 'digest': digest, 'people': [person.model_dump() for person in people]}
+    result = once(actor, 'resume_zip', request_id, payload, stored)
     return {**result, 'already_applied': [people[index].full_name for index in result['already_applied']]}

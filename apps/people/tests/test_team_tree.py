@@ -120,3 +120,59 @@ def test_the_tree_needs_departments_manage(company, staff):
     _, client = staff(role="employee")
     assert client.get(BASE + f"/teams/{company['team']}/tree/").status_code == 403
     assert fetch_one("SELECT COUNT(*) AS n FROM teams")["n"] == 1
+
+
+# What a member sees of their own team
+
+def seen(client):
+    response = client.get(BASE + "/my-teams/")
+    assert response.status_code == 200, response.content
+    return [{person["id"]: person for person in team["people"]} for team in response.json()]
+
+
+@pytest.fixture
+def member(company, staff, employee_record):
+    """Add someone to the team and return their record and browser."""
+    def add(**values):
+        user, client = staff(role="employee")
+        return employee_record(user.id, **{"team_id": company["team"], "manager_id": company["manager"], **values}), client
+    return add
+
+
+def test_a_member_sees_their_team_up_to_the_person_above_them(company, member):
+    senior, senior_client = member()
+    junior, junior_client = member(manager_id=senior)
+    other, other_client = member()
+    people, = seen(other_client)
+    assert set(people) == {str(i) for i in (company["manager"], senior, junior, other)}
+    assert people[str(company["manager"])]["under_id"] is None and people[str(junior)]["under_id"] == str(senior)
+    # One step lower, the manager is already too high.
+    assert set(seen(junior_client)[0]) == {str(senior), str(junior)}
+    assert set(seen(senior_client)[0]) == set(people)
+
+
+def test_nobody_higher_up_is_named(company, member):
+    boss, boss_client = member(manager_id=company["top"])
+    execute("UPDATE employees SET manager_id = %s WHERE id = %s", (boss, company["manager"]))
+    helper, helper_client = member(manager_id=boss)
+    _, client = member()
+    people, = seen(client)
+    assert not {str(boss), str(company["top"])} & set(people)
+    assert {person["reports_to"] for person in people.values()} == {None}
+    assert seen(helper_client)[0][str(helper)]["reports_to"]  # their own manager
+    assert str(company["top"]) in seen(boss_client)[0]
+
+
+def test_a_manager_sees_every_team_they_run_and_others_see_none(company, staff, employee_record, department):
+    user, client = staff(role="employee")
+    leader = employee_record(user.id, team_id=company["team"], manager_id=company["manager"])
+    assert len(seen(client)) == 1
+    post(company["client"], "/teams/", {"name": "Second", "department_id": str(department), "manager_id": str(leader)})
+    own, led = seen(client)
+    assert str(company["top"]) not in own and led[str(leader)]["under_id"] == str(company["top"])
+    execute("UPDATE teams SET is_active = false WHERE name = 'Second'")
+    assert len(seen(client)) == 1
+    user, client = staff(role="employee")
+    assert seen(client) == []
+    employee_record(user.id)
+    assert seen(client) == []

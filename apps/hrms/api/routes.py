@@ -86,8 +86,25 @@ def update_leave_settings(request, payload: LeavePolicyPatch):
 
 @router.get("/leave/types", response=list[LeaveTypeOut])
 def list_leave_types(request):
-    """The types that were added. Ordinary leave, birthdays and anniversaries are not among them."""
+    """Every type except ordinary leave, which is in the settings."""
     return type_service.list_types()
+
+
+@router.get("/leave/types/removed", response=list[LeaveTypeOut])
+def list_removed_leave_types(request):
+    """Birthday and wedding anniversary, when they were removed."""
+    return type_service.list_removed()
+
+
+@router.delete("/leave/types/ordinary", response={204: None})
+def remove_ordinary_leave(request):
+    type_service.switch_ordinary(request.auth, active=False)
+    return Status(204, None)
+
+
+@router.post("/leave/types/ordinary/restore", response=LeavePolicyOut)
+def restore_ordinary_leave(request):
+    return type_service.switch_ordinary(request.auth, active=True)
 
 
 @router.post("/leave/types", response={201: LeaveTypeOut})
@@ -104,6 +121,11 @@ def update_leave_type(request, type_id: UUID, payload: LeaveTypePatch):
 def remove_leave_type(request, type_id: UUID):
     type_service.remove_type(request.auth, type_id)
     return Status(204, None)
+
+
+@router.post("/leave/types/{type_id}/restore", response=LeaveTypeOut)
+def restore_leave_type(request, type_id: UUID):
+    return type_service.restore_type(request.auth, type_id)
 
 
 @router.get("/leave/approver", response=ApproverOut)

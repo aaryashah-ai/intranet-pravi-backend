@@ -1,17 +1,22 @@
-"""Leave types that a super admin added. Column names below are fixed by this file."""
+"""Birthday, wedding anniversary and the leave types that a super admin added. Column names below are fixed by this file."""
 
 from uuid import UUID
 
 from apps.common.db.queries import execute, fetch_all, fetch_one
 
 FIELDS = ("name", "leave_days", "leave_every", "leave_credit_day", "leave_next_days", "leave_next_every", "leave_next_from",
-          "leave_carry_limit", "is_active")
-COLUMNS = f"id, {', '.join(FIELDS)}, starts_on"
+          "leave_carry_limit", "is_active", "on_date", "starts_on")
+COLUMNS = f"id, {', '.join(FIELDS)}, special"
 
 
 def list_types(*, removed: bool = False) -> list[dict]:
     """The types in use, by name. removed adds those that were taken out of use."""
     return fetch_all(f"SELECT {COLUMNS} FROM leave_types WHERE is_active OR %s ORDER BY lower(name), id", (removed,))
+
+
+def list_special(*, active: bool = True) -> list[dict]:
+    """Birthday and wedding anniversary: those in use, or those that were removed."""
+    return fetch_all(f"SELECT {COLUMNS} FROM leave_types WHERE special IS NOT NULL AND is_active = %s ORDER BY name", (active,))
 
 
 def get_type(type_id: UUID, *, lock: bool = False) -> dict | None:
