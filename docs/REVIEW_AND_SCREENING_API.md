@@ -26,6 +26,8 @@ The OpenAPI schema describes exact fields and response types.
 | `GET /applications/{id}/calls/` | `pay.view` plus existing application read scope; paginated call history |
 | `GET /screening-callbacks/` | `pay.view`; scoped latest callbacks, through the end of today in Asia/Kolkata by default |
 | `POST /imports/` | `candidates.manage`; CSV/XLSX preview or import with row-level reports |
+| `POST /resume-zips/read/` | `candidates.manage`; suggest a name, email and phone number for each resume in a ZIP, saves nothing |
+| `POST /resume-zips/` | `candidates.manage`; add the people HR has checked to one job, each with their resume |
 | `GET /email-templates/` | `candidates.manage` sees active rejection, on-hold and offer templates; `templates.edit` also sees retired ones |
 | `POST /email-templates/` | `templates.edit`; create rejection, on-hold or offer wording |
 | `PATCH /email-templates/{id}/` | `templates.edit`; edit or retire wording, no hard delete |
@@ -113,6 +115,26 @@ time is the server import time. No false consent is invented. Deletion-review da
 three years from import. A database/audit failure rolls back all successful rows in that
 request. The original spreadsheet is not stored. Row reports can contain the supplied
 email for HR to resolve duplicates, but audit/idempotency records retain no spreadsheet PII.
+
+## Referred candidates from a ZIP of resumes
+
+HR uploads one ZIP for one job, checks the list, and only then are people added. Nothing is stored between the two
+requests, so the ZIP is sent twice.
+
+1. `POST /resume-zips/read/`: multipart `job_id` and `file`. Answers `resumes`, one for each file, with `file` (its path in
+   the ZIP), `full_name`, `email`, `phone`, `city`, `experience_years`, `notice_period_days`,
+   `class_10`, `class_12`, `degree`, `masters`, `problem` (why it cannot be added, or null), `was_read` and `already_applied`.
+   The details are guesses and can be empty. A scan or an old `.doc` file has `was_read` false, and HR types the details.
+2. `POST /resume-zips/`: multipart `job_id`, `request_id`, the same `file`, and `people`, a JSON list of `file`, `full_name`,
+   `email`, optionally the other details above, and optional `referred_by` (an employee ID, of someone who works here). Files that are not in
+   the list are left out. Answers `added` and `already_applied`, the names of people who applied for this job before.
+
+Limits: 25 MB, 50 resumes, 5 MB for each resume and 50 MB together when expanded. The resumes pass the same checks as on the
+career page. ZIPs with a password are refused. All the people in the list are added, or nobody.
+
+They start at `applied` with channel `referral`, no reviewer and no consent. Someone who is known from another job keeps the
+details that are already stored. The text is read in a separate process with limits on time (20 seconds for the whole ZIP)
+and memory. Audit and idempotency records hold no names, emails or file names.
 
 ## Candidate email templates and explicit email queueing
 

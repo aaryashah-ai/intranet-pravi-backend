@@ -35,11 +35,15 @@ def create_application(candidate_id, job_id, platform):
 def save_material(application_id, now, version, file_name, mime_type, content):
     execute('INSERT INTO application_consents (application_id,accepted_at,notice_version) VALUES (%s,%s,%s)',
             (application_id, now, version))
+    save_resume(application_id, file_name, mime_type, content)
+    execute("""INSERT INTO stage_events (application_id,from_stage,to_stage,changed_by)
+        VALUES (%s,NULL,'applied',NULL)""", (application_id,))
+
+
+def save_resume(application_id, file_name, mime_type, content):
     resume = fetch_one("""INSERT INTO resumes (application_id,storage_key,file_name,mime_type,size_bytes,content_sha256)
         VALUES (%s,%s,%s,%s,%s,%s) RETURNING id""",
         (application_id, f'db/resumes/{application_id}', file_name, mime_type, len(content),
          hashlib.sha256(content).hexdigest()))
     execute('INSERT INTO resume_contents (resume_id,content_enc) VALUES (%s,%s)', (resume['id'],
             crypto.encrypt_bytes(content, table='resume_contents', column='content', row_id=resume['id'])))
-    execute("""INSERT INTO stage_events (application_id,from_stage,to_stage,changed_by)
-        VALUES (%s,NULL,'applied',NULL)""", (application_id,))

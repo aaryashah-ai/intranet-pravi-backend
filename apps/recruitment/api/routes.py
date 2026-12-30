@@ -24,6 +24,7 @@ from .reviews import router as reviews_router
 from .screening import router as screening_router
 from .templates import router as templates_router
 from .imports import router as imports_router
+from .resume_zips import router as resume_zips_router
 from .interviews import router as interviews_router
 from .offers import router as offers_router
 
@@ -160,5 +161,6 @@ router.add_router('', reviews_router)
 router.add_router('', screening_router)
 router.add_router('', templates_router)
 router.add_router('', imports_router)
+router.add_router('', resume_zips_router)
 router.add_router('', interviews_router)
 router.add_router('', offers_router)

@@ -158,6 +158,7 @@ class ApplicationOut(Schema):
     hr_owner_id: UUID | None
     hiring_manager_id: UUID | None
     channel: Source
+    referred_by: UUID | None  # The employee who referred them.
     step: Step
     step_since: datetime
     round: int | None
