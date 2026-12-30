@@ -63,11 +63,11 @@ decides read it there. Copied people get their own email without unpaid days and
 
 | Button | What it does |
 |---|---|
-| Accept | Opens the intranet and approves everything at once. To approve a part, open the request in the intranet. The employee gets the email that it was approved |
+| Approve | Opens the intranet and approves everything at once. To approve a part, open the request in the intranet. The employee gets the email that it was approved |
 | Reject | Opens the intranet, which asks for the reason. The employee gets the email that it was rejected |
 
-The approver has to be signed in, and Accept works for 30 days and only for them. How it is protected:
-[LEAVE_API.md](LEAVE_API.md#accept-and-reject-in-emails). Without `SITE_URL` there are no buttons. On staging the buttons work for a
+The approver has to be signed in, and Approve works for 30 days and only for them. How it is protected:
+[LEAVE_API.md](LEAVE_API.md#approve-and-reject-in-emails). Without `SITE_URL` there are no buttons. On staging the buttons work for a
 tester who is signed in as the person in `[For …]`.
 
 ## Automatic interview and feedback emails
@@ -98,6 +98,15 @@ placeholders and built-in designs are in [automatic_emails.py](../apps/recruitme
 
 The HTML may contain styles, but no scripts, forms or frames. Pictures need a public `https` address, or `cid:logo@pravi` for our logo.
 Values are escaped, because candidates type their own name.
+
+## Hiring messages to staff
+
+The subject names the candidate, the job and, with an interview, the round and the time, for example
+"Interview scheduled: Asha Rao, Research Analyst, round 1, 5 Jan at 11:00". The notification in the portal leaves the
+name out of the stored text, and the screen adds it for people who may see the candidate. Messages never contain pay,
+call notes, feedback or resume text. An email is cleared together with the candidate's details.
+
+Interview changes reach staff this way only in the portal. Their emails are the automatic ones above.
 
 ## What happens to a message
 

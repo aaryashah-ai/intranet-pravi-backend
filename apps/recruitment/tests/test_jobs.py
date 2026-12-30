@@ -26,7 +26,7 @@ def test_job_channels_publication_and_counts(admin, make_job, client, submit):
     assert client.get(public).status_code == 404
     detail = client.get(public, {'tracking_code': linkedin['tracking_code']})
     assert detail.status_code == 200
-    assert set(detail.json()) == {'slug', 'title', 'description', 'location', 'department_name'}
+    assert set(detail.json()) == {'slug', 'title', 'description', 'description_html', 'location', 'department_name'}
     submit(job, tracking_code=linkedin['tracking_code'])
     assert private.get(f"{BASE}{job['id']}/").json()['candidate_count'] == 1
     assert private.get(BASE, {'search': 'Engineer', 'status': 'open', 'department_id': job['department_id']}).json()['total'] == 1
@@ -108,3 +108,14 @@ def test_mutations_require_csrf(staff, make_job):
     assert client.patch(f"{BASE}{job['id']}/", {'title': 'Changed'}, content_type='application/json').status_code == 403
     csrf = client.get('/accounts/csrf/').json()['csrfToken']
     assert client.patch(f"{BASE}{job['id']}/", {'title': 'Changed'}, content_type='application/json', HTTP_X_CSRFTOKEN=csrf).status_code == 200
+
+
+def test_visitors_get_formatting_as_html_or_none_at_all(admin, make_job, client):
+    text = 'We need **someone** <u>good</u>.\n\n- One\n  - Inside<br>same point\n- Two <script>alert(1)</script>'
+    job = make_job()
+    url = f"{BASE}{job['id']}/"
+    assert admin[1].patch(url, data={'description': text}, content_type='application/json').status_code == 200
+    assert admin[1].get(url).json()['description'] == text  # The editor gets what was written.
+    for shown in (client.get(f"/api/v1/careers/jobs/{job['slug']}/").json(), client.get('/api/v1/careers/jobs/').json()['items'][0]):
+        assert shown['description'] == 'We need someone good.\n\n• One\n    • Inside\n      same point\n• Two <script>alert(1)</script>'
+        assert '<strong>someone</strong> <u>good</u>' in shown['description_html'] and '<script' not in shown['description_html']

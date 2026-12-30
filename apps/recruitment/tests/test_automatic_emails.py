@@ -73,7 +73,7 @@ def test_everybody_gets_one_email_with_the_link_after_the_calendar_booking(setup
     assert sync_pending() == (1, 0)
     assert sync_pending() == (0, 0)
     assert told(interview) == expected('scheduled', everyone(data, admin))
-    assert fetch_one("SELECT COUNT(*) AS n FROM notifications WHERE title='Interview scheduled'")['n'] == 3
+    assert fetch_one("SELECT COUNT(*) AS n FROM notifications WHERE title LIKE 'Interview scheduled: %%, round 1, %%'")['n'] == 3
     call_command('send_messages', stdout=io.StringIO())
     assert len(mail.outbox) == 4
     letter = next(m for m in mail.outbox if m.to == ['applicant@example.test'])
@@ -220,7 +220,7 @@ def test_refused_address_is_shown_to_hr_and_can_be_sent_again(setup_interviews, 
         return original(self, *args, **kwargs)
     monkeypatch.setattr('django.core.mail.EmailMessage.send', send)
     call_command('send_messages', stdout=io.StringIO())
-    assert fetch_one("SELECT COUNT(*) AS n FROM notifications WHERE title='An interview email could not be delivered'")['n'] == 1
+    assert fetch_one("SELECT COUNT(*) AS n FROM notifications WHERE title LIKE 'An interview email could not be delivered: %%'")['n'] == 1
     path = f"interviews/{interview['id']}/"
     failed, = [e for e in admin[1].get(BASE + path).json()['emails'] if e['status'] == 'failed']
     assert (failed['recipient'], failed['error'], failed['can_resend']) == ('Candidate', 'email_address_refused', True)

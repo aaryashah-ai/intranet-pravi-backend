@@ -222,11 +222,11 @@ this year if left out. It returns 201 with the approved leave.
 
 The decision rules are `can_decide_request` and `can_cancel_request` in [leave_rules.py](../apps/hrms/services/leave_rules.py).
 
-### Accept and Reject in emails
+### Approve and Reject in emails
 
 Emails that ask for a decision have two buttons, for requests, withdrawals, and both after they moved to HR or to a new manager.
 
-- **Accept** approves everything that was asked for. It opens `/leave/approvals/{id}?answer=accept&key=…`. The page sends the `key` to `accept-from-email`, which approves, and the
+- **Approve** approves everything that was asked for. It opens `/leave/approvals/{id}?answer=accept&key=…`. The page sends the `key` to `accept-from-email`, which approves, and the
   applicant gets the usual email.
 - **Reject** opens the same page with the box for the reason, which is required.
 - The approver has to be signed in. Someone who is not signs in first and then continues.

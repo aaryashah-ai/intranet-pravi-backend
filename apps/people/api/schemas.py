@@ -71,6 +71,7 @@ class UserCreate(Input):
     custom_role_id: UUID | None = None
     permissions: dict[str, StrictBool] = Field(default_factory=dict, max_length=100)
     employee: EmployeeFields | None = None
+    application_id: UUID | None = None  # The application of the candidate who joined.
 
 
 class UserPatch(Input):

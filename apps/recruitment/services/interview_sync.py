@@ -74,7 +74,8 @@ def record_failure(interview, error):
         if scheduler:
             staff_alert(key=f"interview:{interview['id']}:{interview['revision']}:sync_failed:{timezone.now().isoformat()}",
                         recipient=scheduler, application_id=interview['application_id'],
-                        title='Interview calendar booking failed')
+                        title='The calendar invitation could not be sent',
+                        round=interview['round'], when=interview['starts_at'])
     q.release(interview)
 
 

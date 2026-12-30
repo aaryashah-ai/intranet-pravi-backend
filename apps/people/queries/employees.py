@@ -146,12 +146,20 @@ def reporting_chain(employee_id):
     ) SELECT id FROM chain""", (employee_id,))
 
 
-def create(user_id, values):
+def lock_joined(application_id):
+    return fetch_one("SELECT joined_at FROM applications WHERE id=%s FOR UPDATE", (application_id,))
+
+
+def of_application(application_id):
+    return fetch_one("SELECT id FROM employees WHERE application_id=%s", (application_id,))
+
+
+def create(user_id, values, application_id=None):
     # The ID is part of the encryption context, so it must exist before the insert.
     employee_id = uuid4()
-    execute("INSERT INTO employees (id, user_id, " + ", ".join(WRITE_COLUMNS) + ") VALUES ("
-            + ", ".join(["%s"] * (len(WRITE_COLUMNS) + 2)) + ")",
-            (employee_id, user_id, *write_values(employee_id, values)))
+    execute("INSERT INTO employees (id, user_id, application_id, " + ", ".join(WRITE_COLUMNS) + ") VALUES ("
+            + ", ".join(["%s"] * (len(WRITE_COLUMNS) + 3)) + ")",
+            (employee_id, user_id, application_id, *write_values(employee_id, values)))
     return employee_id
 
 

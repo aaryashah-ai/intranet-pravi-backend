@@ -16,7 +16,7 @@ registration or development login header.
 |---|---|
 | `GET /permissions/` | `people.manage`; fixed catalog of powers; `default_roles` lists the roles that come with each |
 | `GET /users/` | `people.manage`; paginated work-account summaries |
-| `POST /users/` | `people.manage`; creates account with its role's powers, optional additional access (super admin only) and employee record atomically |
+| `POST /users/` | `people.manage`; creates account with its role's powers, optional additional access (super admin only) and employee record atomically. `application_id` links a candidate who joined, and also needs `candidates.manage` |
 | `GET /users/{user_id}/` | `people.manage`; account and explicit permission keys |
 | `PATCH /users/{user_id}/` | `people.manage`; name, role, created role (super admin only) and optional additional access (super admin only) |
 | `PATCH /users/{user_id}/permissions/` | Super admin with `people.manage`; atomic batch of additional access, preserving unmentioned powers |

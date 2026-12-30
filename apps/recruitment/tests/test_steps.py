@@ -1,4 +1,5 @@
 """The whole path of a candidate, and proof that nothing outside the plan is possible."""
+import json
 from datetime import timedelta
 from uuid import uuid4
 
@@ -321,6 +322,35 @@ def test_joining(submit, admin):
 
 
 # ---------- who sees what ----------
+def test_an_employee_account_for_someone_who_joined(submit, admin, staff, settings):
+    settings.GOOGLE_ALLOWED_DOMAINS = ('example.test',)
+    _, application = submit()
+    employee = {'job_title': 'Analyst', 'joined_on': '2026-01-05'}
+
+    def create(person=admin, name='new', **changes):
+        body = {'email': f'{name}@example.test', 'name': 'New Person', 'role': 'employee', 'employee': employee,
+                'application_id': str(application['id']), **changes}
+        return person[1].post('/api/v1/people/users/', data=json.dumps(body), content_type='application/json')
+
+    def linked():
+        return admin[1].get(f"{BASE}applications/{application['id']}/").json()['has_employee']
+    put_at(application, 'accepted')
+    assert create().status_code == 409  # They have not joined yet.
+    execute('UPDATE applications SET joined_at=now() WHERE id=%s', (application['id'],))
+    assert create(staff(role='admin', permissions={'people.manage'})).status_code == 403
+    assert create(employee=None).status_code == 400
+    person = staff(role='hr')  # HR makes employees and HR, never admins.
+    for role in ('admin', 'super_admin'):
+        assert create(person, role=role).status_code == 403
+    assert create(application_id=str(uuid4())).status_code == 404
+    assert not linked() and fetch_one('SELECT COUNT(*) AS n FROM employees WHERE application_id IS NOT NULL')['n'] == 0
+    assert create(person).status_code == 201 and linked()
+    assert fetch_one("SELECT e.application_id FROM employees e JOIN users u ON u.id=e.user_id WHERE u.email='new@example.test'") == {
+        'application_id': application['id']}
+    assert create(name='second').status_code == 409
+    assert not fetch_all("SELECT id FROM users WHERE email='second@example.test'")
+
+
 def test_a_permitted_scheduler_sees_only_candidates_at_interviews(submit, staff):
     _, application = submit()
     _, client = staff(role='employee', permissions={'interviews.schedule'})

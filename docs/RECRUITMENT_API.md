@@ -56,15 +56,21 @@ Example job creation:
   "title": "Backend Engineer",
   "department_id": "REPLACE_WITH_DEPARTMENT_UUID",
   "location": "Ahmedabad",
-  "description": "Plain-text job description supplied by HR.",
+  "description": "Job description with **bold**, *italic*, <u>underline</u> and lists.",
   "status": "draft"
 }
 ```
 
 `hiring_manager_id` is the manager who shortlists. A draft can leave it out; opening the job requires one with `reviews.do`.
 `hr_owner_id` is the user in HR who is in charge; when empty, the work goes to all of HR. Slugs are immutable through
-the API to preserve existing links. Names, descriptions and URLs are data; render them
-as text in frontend components, never unsanitized HTML.
+the API to preserve existing links. Names and URLs are data; render them as text, never as HTML.
+
+**Job descriptions on a website.** The editor saves formatting as markdown, which only the staff API returns. The public
+`/api/v1/careers/jobs/` endpoints give it ready to use, so no signs such as `**` ever show:
+
+- `description_html`: with formatting. It holds only `p`, `br`, `strong`, `em`, `u`, `h3`, `ul`, `ol` and `li`, without
+  attributes or links, and everything else is escaped. Put it in the page as HTML.
+- `description`: the same as plain text, with `•` for bullets. Keep its line breaks, for example with `white-space: pre-line`.
 
 New jobs and department changes require an active department. Opening a job or publishing
 a channel also checks that department. Closing sets `closed_at`; reopening clears it.

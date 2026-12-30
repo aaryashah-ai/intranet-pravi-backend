@@ -44,11 +44,17 @@ class PublicJob(Schema):
     slug: str
     title: str
     location: str
-    description: str
+    description: str  # Plain text, without signs of formatting.
+    description_html: str  # The same with formatting. Safe to show: everything else is escaped.
     department_name: str
 
 
-class JobOut(PublicJob):
+class JobOut(Schema):
+    slug: str
+    title: str
+    location: str
+    description: str  # As it was written, for the editor.
+    department_name: str
     id: UUID
     department_id: UUID
     hiring_manager_id: UUID | None
@@ -152,6 +158,7 @@ class ApplicationOut(Schema):
     hr_owner_id: UUID | None
     hiring_manager_id: UUID | None
     channel: Source
+    referred_by: UUID | None  # The employee who referred them.
     step: Step
     step_since: datetime
     round: int | None
@@ -168,6 +175,7 @@ class ApplicationOut(Schema):
     offer_email: str | None
     joining_on: date | None
     joined_at: datetime | None
+    has_employee: bool  # Whether an employee account was made for them after they joined.
     applied_at: datetime
     updated_at: datetime
     full_name: str
