@@ -231,11 +231,11 @@ which **replaces all current data**:
 source /opt/pravi/server.env
 aws s3 ls s3://$BUCKET/backups/
 aws s3 cp s3://$BUCKET/backups/<file> /root/restore.dump
-docker stop pravi-backend-1 pravi-jobs-1
+docker stop $(docker ps -qf name=pravi-backend) pravi-jobs-1
 docker exec -i pravi-db-1 pg_restore -U postgres -d pravi_intranet --clean --if-exists --single-transaction < /root/restore.dump
 # The audit check remembers the newest event, which a restore moves back.
 rm -f /opt/pravi/state/audit-head
-docker start pravi-backend-1 pravi-jobs-1
+docker start $(docker ps -aqf name=pravi-backend) pravi-jobs-1
 rm /root/restore.dump
 ```
 
