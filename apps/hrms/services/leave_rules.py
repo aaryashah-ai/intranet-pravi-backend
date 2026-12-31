@@ -92,6 +92,9 @@ class WorkingDayBreakdown:
     holiday_days: int
     working_dates: tuple[date, ...]
     excluded_days: tuple[ExcludedDay, ...]
+    # Only true when that day is a working day. Half of a day off is nothing.
+    starts_midday: bool = False
+    ends_midday: bool = False
 
 
 def _normalize_holidays(holidays: Mapping[date, str] | Collection[date]) -> dict[date, str]:
@@ -105,12 +108,19 @@ def calculate_working_days(
     to_day: date,
     holidays: Mapping[date, str] | Collection[date],
     day_part: str = FULL_DAY,
+    starts_midday: bool = False,
+    ends_midday: bool = False,
 ) -> WorkingDayBreakdown:
-    """Calculate working days between inclusive dates in the Asia/Kolkata calendar."""
+    """Calculate working days between inclusive dates in the Asia/Kolkata calendar.
+
+    day_part is for one day. Leave of more days can start at midday on its first day and end at midday on its last.
+    """
     if to_day < from_day:
         raise ValueError("End date cannot be earlier than start date.")
     if day_part != FULL_DAY and from_day != to_day:
         raise ValueError("Half-day leave is for one day.")
+    if (starts_midday or ends_midday) and from_day == to_day:
+        raise ValueError("Leave that starts or ends at midday needs more than one day.")
 
     holiday_map = _normalize_holidays(holidays)
     working_dates: list[date] = []
@@ -133,16 +143,31 @@ def calculate_working_days(
         current += timedelta(days=1)
 
     calendar_days = (to_day - from_day).days + 1
+    starts_midday = starts_midday and from_day in working_dates
+    ends_midday = ends_midday and to_day in working_dates
+    halves = len(working_dates) if day_part != FULL_DAY else starts_midday + ends_midday
     return WorkingDayBreakdown(
         from_day=from_day,
         to_day=to_day,
         calendar_days=calendar_days,
-        working_days=quantize_days(len(working_dates) * (Decimal(1) if day_part == FULL_DAY else HALF_DAY)),
+        working_days=quantize_days(len(working_dates) - halves * HALF_DAY),
         weekend_days=weekend_count,
         holiday_days=weekday_holiday_count,
         working_dates=tuple(working_dates),
         excluded_days=tuple(excluded_days),
+        starts_midday=starts_midday,
+        ends_midday=ends_midday,
     )
+
+
+def part_of_day(leave: Mapping, day: date) -> str | None:
+    """How much of this day the leave covers. Without dates, the viewer may only know that the person is away."""
+    if leave["from_day"] is not None and leave["day_part"] == FULL_DAY:
+        if leave.get("starts_midday") and day == leave["from_day"]:
+            return "second_half"
+        if leave.get("ends_midday") and day == leave["to_day"]:
+            return "first_half"
+    return leave["day_part"]
 
 
 def count_working_days_elapsed(

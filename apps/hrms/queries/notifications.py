@@ -114,7 +114,7 @@ def get_request_notification_context(request_id: UUID, withdrawal_id: UUID | Non
             lr.leave_type,
             lr.from_day,
             lr.to_day,
-            lr.day_part,
+            lr.day_part, lr.starts_midday, lr.ends_midday,
             lr.days,
             lr.unpaid_days,
             lr.asked_from_day,

@@ -11,7 +11,7 @@ def list_visible_leave(*, from_day: date, to_day: date, team_id: UUID | None = N
     return fetch_all(
         """
         SELECT id, employee_id, employee_name, job_title, team_id, leave_type, leave_type_name, from_day, to_day, day_part,
-            days, unpaid_days, status, access
+            starts_midday, ends_midday, days, unpaid_days, status, access
         FROM app_visible_leave(%s, %s)
         WHERE %s::uuid IS NULL OR team_id = %s
         ORDER BY from_day ASC NULLS FIRST, employee_name ASC, id ASC

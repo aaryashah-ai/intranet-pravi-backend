@@ -170,6 +170,7 @@ def list_leave_balances(request):
 def calculate_leave_days(request, payload: WorkingDayPreviewIn):
     return calendar_service.preview_working_days(
         request.auth, from_day=payload.from_day, to_day=payload.to_day, day_part=payload.day_part,
+        starts_midday=payload.starts_midday, ends_midday=payload.ends_midday,
         leave_type_id=payload.leave_type_id,
     )
 

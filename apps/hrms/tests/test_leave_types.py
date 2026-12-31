@@ -210,6 +210,7 @@ def test_copied_people_get_no_buttons(people):  # noqa: F811
 
 
 def test_migration_stops_while_a_birthday_request_waits(people, born, day):  # noqa: F811
+    execute((SCHEMA / '0036_midday_starts_and_ends_down.sql').read_text(encoding='utf-8'), None)
     execute((SCHEMA / '0021_wedding_anniversary_down.sql').read_text(encoding='utf-8'), None)
     execute((SCHEMA / '0018_half_days_and_documents_down.sql').read_text(encoding='utf-8'), None)
     execute((SCHEMA / '0014_birthday_credit_down.sql').read_text(encoding='utf-8'), None)

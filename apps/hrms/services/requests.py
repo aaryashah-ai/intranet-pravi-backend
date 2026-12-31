@@ -67,6 +67,8 @@ def _submit(
     from_day: date,
     to_day: date,
     day_part: str = FULL_DAY,
+    starts_midday: bool = False,
+    ends_midday: bool = False,
     leave_type_id: UUID | None = None,
     accept_unpaid: Decimal = Decimal(0),
     reason: str,
@@ -96,6 +98,8 @@ def _submit(
         raise HttpError(400, "End date cannot be earlier than start date")
     if day_part != FULL_DAY and from_day != to_day:
         raise HttpError(400, "Half-day leave is for one day")
+    if (starts_midday or ends_midday) and from_day == to_day:
+        raise HttpError(400, "Leave that starts or ends at midday needs more than one day")
 
     if (to_day - from_day).days > MAX_REQUEST_SPAN_DAYS:
         raise HttpError(400, "Leave range cannot exceed 366 days")
@@ -103,11 +107,13 @@ def _submit(
     if from_day < earliest_leave_start(today):
         raise HttpError(400, "Leave start date is outside the allowed backdate window")
 
-    breakdown = calculate_working_days(from_day, to_day, days_off(employee["id"], from_day, to_day), day_part)
+    breakdown = calculate_working_days(
+        from_day, to_day, days_off(employee["id"], from_day, to_day), day_part, starts_midday, ends_midday)
+    halves = {"day_part": day_part, "starts_midday": breakdown.starts_midday, "ends_midday": breakdown.ends_midday}
     if breakdown.working_days <= Decimal("0.00"):
         raise HttpError(400, "Selected range contains no working days")
 
-    if request_queries.has_overlapping_request(employee["id"], from_day, to_day, day_part):
+    if request_queries.has_overlapping_request(employee["id"], from_day, to_day, **halves):
         raise HttpError(409, "Leave request overlaps an existing pending or approved request")
 
     requestable(leave_type_id)
@@ -136,7 +142,7 @@ def _submit(
         employee_id=employee["id"],
         from_day=from_day,
         to_day=to_day,
-        day_part=day_part,
+        **halves,
         days=breakdown.working_days,
         unpaid_days=unpaid,
         leave_type_id=leave_type_id,
@@ -160,7 +166,7 @@ def _submit(
             "approver_id": str(approver_id) if approver_id is not None else None,
             "from_day": from_day.isoformat(),
             "to_day": to_day.isoformat(),
-            "day_part": day_part,
+            **halves,
             "days": str(breakdown.working_days),
             "unpaid_days": str(unpaid),
             **({"leave_type_id": str(leave_type_id)} if leave_type_id is not None else {}),

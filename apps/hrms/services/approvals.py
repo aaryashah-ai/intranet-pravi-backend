@@ -88,21 +88,26 @@ def get_approval_detail(actor: AuthenticatedUser, *, request_id: UUID) -> dict:
     return detail
 
 
-def _days_of_part(leave: dict, from_day: date, to_day: date) -> Decimal:
-    """The working days when only from_day to to_day of a request are approved."""
+def _part(leave: dict, from_day: date, to_day: date) -> dict:
+    """The days and halves when only from_day to to_day of a request are approved."""
     if leave["day_part"] != FULL_DAY or not leave["from_day"] <= from_day <= to_day <= leave["to_day"]:
         raise HttpError(400, "Choose days inside this request")
-    days = calculate_working_days(from_day, to_day, days_off(leave["employee_id"], from_day, to_day)).working_days
+    # Someone who asked to start or end at midday does not get more than that.
+    starts, ends = leave["starts_midday"] and from_day == leave["from_day"], leave["ends_midday"] and to_day == leave["to_day"]
+    halves = {"day_part": FULL_DAY, "starts_midday": starts, "ends_midday": ends}
+    if from_day == to_day and (starts or ends):
+        halves = {"day_part": "second_half" if starts else "first_half", "starts_midday": False, "ends_midday": False}
+    days = calculate_working_days(from_day, to_day, days_off(leave["employee_id"], from_day, to_day), **halves).working_days
     if days <= 0:
         raise HttpError(400, "There are no working days in that part")
-    return min(days, leave["days"])
+    return {"from_day": from_day, "to_day": to_day, **halves, "days": min(days, leave["days"])}
 
 
 def preview_part(actor: AuthenticatedUser, *, request_id: UUID, from_day: date, to_day: date) -> dict:
     leave = get_approval_detail(actor, request_id=request_id)
     if leave["status"] != "pending":
         raise HttpError(409, f"Leave request is already {leave['status']}")
-    days = _days_of_part(leave, from_day, to_day)
+    days = _part(leave, from_day, to_day)["days"]
     # The balance pays the first days, also when there are fewer of them.
     return {"working_days": days, "unpaid_days": unpaid_part(days, leave["days"] - leave["unpaid_days"])}
 
@@ -144,18 +149,18 @@ def approve_leave_request(
     if (from_day is None) != (to_day is None):
         raise HttpError(400, "Choose the first and the last day to approve")
     asked = {field: locked[field] for field in ("from_day", "to_day", "days")}
-    part_days = None
+    part = None
     if from_day is not None and (from_day, to_day) != (locked["from_day"], locked["to_day"]):
-        part_days = _days_of_part(locked, from_day, to_day)
-        if part_days == locked["days"]:
+        part = _part(locked, from_day, to_day)
+        if part["days"] == locked["days"]:
             raise HttpError(400, "Those are all the working days of this request. Approve all of it instead")
         if cleaned_note is None:
             raise HttpError(400, "Say why the other days are not approved")
 
     # Lock the applicant employee row so concurrent approvals serialize on the balance and the debit.
     employee_queries.get_employee_for_update(locked["employee_id"])
-    if part_days is not None:
-        request_queries.keep_part(request_id, from_day=from_day, to_day=to_day, days=part_days)
+    if part is not None:
+        request_queries.keep_part(request_id, **part)
     request_queries.recount_unpaid(locked["employee_id"])
     locked = request_queries.get_leave_request_for_update(request_id)
     requested_days = quantize_days(locked["days"])
@@ -177,7 +182,7 @@ def approve_leave_request(
             "unpaid_days": str(locked["unpaid_days"]),
             "has_note": bool(cleaned_note),
             **({"asked": {field: str(value) for field, value in asked.items()},
-                "from_day": from_day.isoformat(), "to_day": to_day.isoformat()} if part_days is not None else {}),
+                "from_day": from_day.isoformat(), "to_day": to_day.isoformat()} if part is not None else {}),
         },
     )
     take_from_balance(actor, locked)

@@ -189,7 +189,7 @@ Governance Practice                                   Delivery        [ Edit ]
 ```
 
 - **Order:** a super admin, the team's manager, and then everyone else by reporting line. The backend decides it.
-- **Someone the manager reports to:** beside the manager, never between them and the super admin.
+- **Someone the manager reports to:** between the super admin and the manager, if they are in this team.
 - **Own manager in another team:** the card says "Reports to ...". That person still approves their leave.
 - **No manager yet:** an old team without one shows an empty place with "Choose a manager".
 - **Smaller teams inside this one:** listed below the tree as links.

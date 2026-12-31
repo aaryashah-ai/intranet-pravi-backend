@@ -10,15 +10,17 @@ from apps.common.db.queries import execute, fetch_all, fetch_one
 
 TYPE_NAME = "(SELECT name FROM leave_types WHERE id = {}.leave_type_id) AS leave_type_name"
 # What was asked for is only set when part of it was approved.
-RETURNED = f"""id, employee_id, leave_type, leave_type_id, {TYPE_NAME.format("leave_requests")}, from_day, to_day, day_part, days,
-            unpaid_days, asked_from_day, asked_to_day, asked_days, reason, status, approver_id, escalated_at, decided_by,
+RETURNED = f"""id, employee_id, leave_type, leave_type_id, {TYPE_NAME.format("leave_requests")}, from_day, to_day, day_part,
+            starts_midday, ends_midday, days, unpaid_days, asked_from_day, asked_to_day, asked_days, reason, status, approver_id, escalated_at, decided_by,
             decision_note, requested_at, decided_at"""
 DETAILS = f"""lr.leave_type, lr.leave_type_id, {TYPE_NAME.format("lr")}, lr.unpaid_days, lr.asked_from_day, lr.asked_to_day,
             lr.asked_days"""
 
 
-def has_overlapping_request(employee_id: UUID, from_day: date, to_day: date, day_part: str = "full") -> bool:
-    """The first and the second half of one day do not overlap. Half-day leave is always for one day."""
+def has_overlapping_request(
+    employee_id: UUID, from_day: date, to_day: date, *, day_part: str = "full", starts_midday: bool = False, ends_midday: bool = False,
+) -> bool:
+    """The first and the second half of one day do not overlap, also when one of them belongs to longer leave."""
     row = fetch_one(
         """
         SELECT 1 AS exists
@@ -28,10 +30,13 @@ def has_overlapping_request(employee_id: UUID, from_day: date, to_day: date, day
           AND status IN ('pending', 'approved')
           AND from_day <= %s
           AND to_day >= %s
-          AND NOT (day_part <> 'full' AND %s <> 'full' AND day_part <> %s)
+          -- On a day that both touch, one ends at midday and the other starts then.
+          AND NOT (to_day = %s AND (day_part = 'first_half' OR ends_midday) AND %s)
+          AND NOT (from_day = %s AND (day_part = 'second_half' OR starts_midday) AND %s)
         LIMIT 1
         """,
-        (employee_id, to_day, from_day, day_part, day_part),
+        (employee_id, to_day, from_day,
+         from_day, day_part == "second_half" or starts_midday, to_day, day_part == "first_half" or ends_midday),
     )
     return row is not None
 
@@ -82,6 +87,8 @@ def insert_leave_request(
     from_day: date,
     to_day: date,
     day_part: str,
+    starts_midday: bool,
+    ends_midday: bool,
     days: Decimal,
     unpaid_days: Decimal,
     leave_type_id: UUID | None,
@@ -94,14 +101,14 @@ def insert_leave_request(
     row = fetch_one(
         f"""
         INSERT INTO leave_requests (
-            employee_id, from_day, to_day, day_part, days, unpaid_days, leave_type_id, reason, status, approver_id, escalated_at,
-            decided_by, decided_at
+            employee_id, from_day, to_day, day_part, starts_midday, ends_midday, days, unpaid_days, leave_type_id, reason, status,
+            approver_id, escalated_at, decided_by, decided_at
         )
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, CASE WHEN %s::uuid IS NOT NULL THEN now() END)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, CASE WHEN %s::uuid IS NOT NULL THEN now() END)
         RETURNING
             {RETURNED}
         """,
-        (employee_id, from_day, to_day, day_part, days, unpaid_days, leave_type_id, reason,
+        (employee_id, from_day, to_day, day_part, starts_midday, ends_midday, days, unpaid_days, leave_type_id, reason,
          "pending" if approved_by is None else "approved", approver_id, escalated_at, approved_by, approved_by),
     )
     if row is None:
@@ -130,7 +137,7 @@ def get_leave_request_for_update(request_id: UUID) -> dict | None:
             {DETAILS},
             lr.from_day,
             lr.to_day,
-            lr.day_part,
+            lr.day_part, lr.starts_midday, lr.ends_midday,
             lr.days,
             lr.reason,
             lr.status,
@@ -165,7 +172,7 @@ def get_leave_request_detail(request_id: UUID) -> dict | None:
             {DETAILS},
             lr.from_day,
             lr.to_day,
-            lr.day_part,
+            lr.day_part, lr.starts_midday, lr.ends_midday,
             lr.days,
             lr.reason,
             lr.status,
@@ -278,7 +285,7 @@ def list_leave_requests(
             {DETAILS},
             lr.from_day,
             lr.to_day,
-            lr.day_part,
+            lr.day_part, lr.starts_midday, lr.ends_midday,
             lr.days,
             lr.status,
             lr.approver_id,
@@ -353,7 +360,7 @@ def list_approval_queue(
             {DETAILS},
             lr.from_day,
             lr.to_day,
-            lr.day_part,
+            lr.day_part, lr.starts_midday, lr.ends_midday,
             lr.days,
             lr.status,
             lr.approver_id,
@@ -379,16 +386,18 @@ def list_approval_queue(
     )
 
 
-def keep_part(request_id: UUID, *, from_day: date, to_day: date, days: Decimal) -> None:
+def keep_part(
+    request_id: UUID, *, from_day: date, to_day: date, day_part: str, starts_midday: bool, ends_midday: bool, days: Decimal,
+) -> None:
     """Shorten a waiting request to what will be approved, and remember what was asked for."""
     changed = execute(
         """
         UPDATE leave_requests
-        SET asked_from_day = from_day, asked_to_day = to_day, asked_days = days, from_day = %s, to_day = %s, days = %s,
-            unpaid_days = LEAST(unpaid_days, %s)
+        SET asked_from_day = from_day, asked_to_day = to_day, asked_days = days, from_day = %s, to_day = %s, day_part = %s,
+            starts_midday = %s, ends_midday = %s, days = %s, unpaid_days = LEAST(unpaid_days, %s)
         WHERE id = %s AND status = 'pending'
         """,
-        (from_day, to_day, days, days, request_id),
+        (from_day, to_day, day_part, starts_midday, ends_midday, days, days, request_id),
     )
     if not changed:
         raise RuntimeError("Leave request could not be shortened")

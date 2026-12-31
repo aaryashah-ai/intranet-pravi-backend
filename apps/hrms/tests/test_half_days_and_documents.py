@@ -103,6 +103,98 @@ def test_messages_and_the_calendar_name_the_half(people, day):  # noqa: F811
     assert (row['id'], row['day_part'], row['days']) == (created['id'], 'first_half', Decimal('0.5'))
 
 
+# Longer leave that starts or ends at midday
+
+@pytest.fixture
+def monday(day):
+    return day + timedelta(days=(7 - day.weekday()) % 7)
+
+
+def longer(people, first, last, person='employee', **halves):  # noqa: F811
+    return requests.submit_leave_request(people[person], from_day=first, to_day=last, reason='Private medical reason', **halves)
+
+
+@pytest.mark.parametrize('halves,days', [
+    ({}, 4), ({'starts_midday': True}, '3.5'), ({'ends_midday': True}, '3.5'), ({'starts_midday': True, 'ends_midday': True}, 3)])
+def test_longer_leave_can_start_and_end_at_midday(people, monday, halves, days):  # noqa: F811
+    values = {'from_day': monday, 'to_day': monday + timedelta(days=3), **halves}
+    assert Decimal(send(people['employee'], 'leave/calculate-days', **values).json()['working_days']) == Decimal(days)
+    created = send(people['employee'], 'leave/requests', reason='x', **values).json()
+    assert (Decimal(created['days']), created['day_part']) == (Decimal(days), 'full')
+    assert (created['starts_midday'], created['ends_midday']) == (halves.get('starts_midday', False), halves.get('ends_midday', False))
+    approvals.approve_leave_request(people['manager'], request_id=created['id'])
+    assert ledger.get_balance_summary(people['employee'])['available_balance'] == 10 - Decimal(days)
+    withdraw(people, created['id'])
+    assert ledger.get_balance_summary(people['employee'])['available_balance'] == 10
+
+
+def test_longer_leave_with_documents_keeps_its_halves(people, monday):  # noqa: F811
+    created = apply(people, ('note.png', PNG), from_day=monday, to_day=monday + timedelta(days=1), starts_midday='true').json()
+    assert (created['starts_midday'], created['ends_midday'], Decimal(created['days'])) == (True, False, Decimal('1.5'))
+
+
+def test_midday_needs_more_than_one_day_and_a_working_day(people, monday):  # noqa: F811
+    for path, extra in (('leave/calculate-days', {}), ('leave/requests', {'reason': 'x'})):
+        for field in ('starts_midday', 'ends_midday'):
+            assert send(people['employee'], path, from_day=monday, to_day=monday, **{field: True}, **extra).status_code == 400
+    created = longer(people, monday - timedelta(days=1), monday + timedelta(days=1), starts_midday=True, ends_midday=True)
+    assert (created['starts_midday'], created['ends_midday'], created['days']) == (False, True, Decimal('1.5'))  # A Sunday.
+    with pytest.raises(IntegrityError), transaction.atomic():
+        execute('UPDATE leave_requests SET to_day=from_day WHERE id=%s', (created['id'],))
+
+
+def test_the_free_half_of_the_first_and_last_day_can_be_used(people, monday):  # noqa: F811
+    tuesday, thursday = monday + timedelta(days=1), monday + timedelta(days=3)
+    longer(people, tuesday, thursday, starts_midday=True, ends_midday=True)
+    for part, day in (('second_half', tuesday), ('first_half', thursday), ('first_half', tuesday + timedelta(days=1))):
+        refused(409, half, people, day, part)
+    refused(409, longer, people, monday, tuesday)
+    refused(409, longer, people, thursday, thursday + timedelta(days=1))
+    longer(people, monday, tuesday, ends_midday=True)
+    half(people, thursday, 'second_half')
+    refused(409, half, people, tuesday, 'first_half')
+
+
+def test_approving_part_keeps_only_the_halves_in_it(people, monday):  # noqa: F811
+    def part(first, last):
+        request_id = longer(people, monday, monday + timedelta(days=3), starts_midday=True, ends_midday=True)['id']
+        chosen = {'from_day': monday + timedelta(days=first), 'to_day': monday + timedelta(days=last)}
+        counted = approvals.preview_part(people['manager'], request_id=request_id, **chosen)['working_days']
+        approved = approvals.approve_leave_request(people['manager'], request_id=request_id, decision_note='x', **chosen)
+        withdraw(people, request_id)
+        assert counted == approved['days']
+        return approved['days'], approved['day_part'], approved['starts_midday'], approved['ends_midday']
+    assert part(0, 1) == (Decimal('1.5'), 'full', True, False)
+    assert part(1, 2) == (2, 'full', False, False)
+    assert part(0, 0) == (Decimal('0.5'), 'second_half', False, False)
+    assert part(3, 3) == (Decimal('0.5'), 'first_half', False, False)
+    assert ledger.get_balance_summary(people['employee'])['available_balance'] == 10
+
+
+def test_messages_and_the_calendar_say_which_days_are_half(people, monday):  # noqa: F811
+    last = monday + timedelta(days=2)
+    longer(people, monday, last, starts_midday=True, ends_midday=True)
+    body = fetch_one("SELECT body FROM email_outbox WHERE channel='email' AND to_email='manager@example.test'")['body']
+    assert body == (f'employee requested 2 working days of leave for {monday.day} {monday:%b %Y} (second half)'
+                    f' to {last.day} {last:%b %Y} (first half).')
+    row, = calendar.get_calendar_feed(people['manager'], from_day=monday, to_day=monday)['leaves']
+    assert (row['day_part'], row['starts_midday'], row['ends_midday']) == ('full', True, True)
+
+
+@pytest.mark.parametrize('first,last,halves,shown', [
+    (0, 2, {'starts_midday': True}, 'second_half'), (-2, 0, {'ends_midday': True}, 'first_half'), (0, 2, {'ends_midday': True}, 'full')])
+def test_team_today_and_approvers_know_the_half_of_longer_leave(people, first, last, halves, shown):  # noqa: F811
+    today = today_ist()
+    for person in ('employee', 'manager'):
+        execute('''INSERT INTO leave_requests (employee_id,from_day,to_day,starts_midday,ends_midday,days,reason,status,approver_id,decided_by,decided_at)
+            VALUES (%s,%s,%s,%s,%s,2,'x','approved',%s,%s,now())''',
+                (people['ids'][person], today + timedelta(days=first), today + timedelta(days=last),
+                 halves.get('starts_midday', False), halves.get('ends_midday', False), people['ids']['hr'], people['hr'].id))
+    person = next(row for row in get(people, 'manager', 'leave/team-today').json()['people'] if row['employee_name'] == 'employee')
+    assert (person['away'], person['day_part'], person['returns_on'] == str(today)) == (True, shown, shown == 'first_half')
+    assert employee_queries.is_manager_away_on_date(people['ids']['manager'], today) is (shown == 'full')
+
+
 def test_an_approver_away_for_half_a_day_is_still_there(people):  # noqa: F811
     today = _next_weekday(today_ist())
     away = lambda: employee_queries.is_manager_away_on_date(people['ids']['manager'], today)  # noqa: E731
