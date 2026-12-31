@@ -4,7 +4,9 @@ from uuid import UUID
 
 from apps.common.authentication import AuthenticatedUser
 
-from .schemas import CurrentUserOut, HealthOut, NotificationOut, NotificationReadOut, PendingWorkOut
+from .schemas import (
+    CurrentUserOut, HealthOut, NotificationOut, NotificationReadOut, NotificationsReadIn, NotificationsReadOut, PendingWorkOut,
+)
 from apps.common.db.rls import with_rls
 from apps.common.queries import messaging
 from apps.people.api.schemas import Page
@@ -41,6 +43,12 @@ def pending_work(request):
 @with_rls
 def notifications(request, unread: bool = False, limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
     return messaging.inbox(request.auth.id, unread, limit, offset)
+
+
+@router.post('/notifications/read-all/', response=NotificationsReadOut)
+@with_rls
+def read_all_notifications(request, payload: NotificationsReadIn):
+    return found(messaging.mark_all_read(request.auth.id, payload.newest_id), 'Notification')
 
 
 @router.post('/notifications/{notification_id}/read/', response=NotificationReadOut)

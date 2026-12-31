@@ -38,6 +38,7 @@ The OpenAPI schema describes exact fields and response types.
 Shared portal notification routes are `GET /api/v1/notifications/?unread=true` and
 `POST /api/v1/notifications/{id}/read/`. Only the signed-in recipient can list or mark
 their notifications read. Reading is idempotent; another recipient's ID returns 404.
+`POST /api/v1/notifications/read-all/` with `{newest_id}` marks that one and every earlier one read.
 Lists use `{items,total,limit,offset}`, default 50 and maximum 100 unless stated otherwise.
 
 ## Assignment

@@ -37,6 +37,13 @@ def mark_read(user_id, notification_id):
                      (notification_id, user_id))
 
 
+def mark_all_read(user_id, newest_id):
+    """Read this notification and all before it. Later ones arrived while the person was looking, so they stay unread."""
+    newest = fetch_one('SELECT created_at FROM notifications WHERE id=%s AND user_id=%s', (newest_id, user_id))
+    return newest and {'read': execute('UPDATE notifications SET read_at=now() WHERE user_id=%s AND read_at IS NULL AND created_at<=%s',
+                                       (user_id, newest['created_at']))}
+
+
 def expire(channel, days):
     return execute("""UPDATE email_outbox SET status='failed',last_error='expired'
         WHERE status='queued' AND channel=%s AND (created_at < now()-make_interval(days=>%s) OR expires_at<=now())

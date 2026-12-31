@@ -158,6 +158,24 @@ def test_overdue_reminders_once_and_notifications_are_private(pending, staff, ad
     assert hr_client.get('/api/v1/notifications/', {'unread':True}).json()['total'] == 0
 
 
+def test_reading_all_leaves_later_and_other_peoples_notifications(staff):
+    hr, hr_client = staff(role='hr')
+    other, other_client = staff(role='employee', permissions=set())
+    for number, (person, minutes) in enumerate([(hr, 3), (hr, 2), (hr, 1), (other, 5)]):
+        execute("""INSERT INTO notifications (dedupe_key,user_id,kind,title,link,created_at)
+            VALUES (%s,%s,'recruitment','Resume to review','/recruitment/',now()-make_interval(mins=>%s))""",
+            (f'read-all:{number}', person.id, minutes))
+    latest, seen, _ = hr_client.get('/api/v1/notifications/').json()['items']
+    path = '/api/v1/notifications/read-all/'
+    body = {'newest_id': seen['id']}
+    assert other_client.post(path, body, content_type='application/json').status_code == 404
+    answer = hr_client.post(path, body, content_type='application/json')
+    assert answer.status_code == 200 and answer.json() == {'read': 2}
+    unread = hr_client.get('/api/v1/notifications/', {'unread':True}).json()['items']
+    assert [item['id'] for item in unread] == [latest['id']]
+    assert other_client.get('/api/v1/notifications/', {'unread':True}).json()['total'] == 1
+
+
 def test_no_late_reminder_after_they_withdrew(pending, admin):
     _, application = pending
     execute("UPDATE reviews SET assigned_at=now()-interval '2 days',due_at=now()-interval '1 day'")
