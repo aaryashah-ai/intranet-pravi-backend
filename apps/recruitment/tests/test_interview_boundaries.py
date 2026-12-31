@@ -39,8 +39,8 @@ def test_scheduling_rolls_back_interview_stage_history_and_notifications(setup_i
     assert fetch_one('SELECT COUNT(*) AS n FROM recruitment_commands')['n']==0
 
 
-@pytest.mark.parametrize('value,kind,expected',[(True,'yes_no',201),('Detailed explanation','written',201),
-    (1,'yes_no',400),(False,'written',400),('', 'written',422)])
+@pytest.mark.parametrize('value,kind,expected',[(True,'yes_no',201),(False,'yes_no',201),('Clarified, yes','yes_no',400),('Detailed explanation','written',201),
+    (1,'yes_no',400),('Yes','yes_no',400),('Clarified, yes','rating',400),('Clarified, yes','agreement',400),(False,'written',400),('', 'written',422)])
 def test_question_types_and_notes(setup_interviews,admin,value,kind,expected):
     data=setup_interviews
     data['question']['kind']=kind
@@ -50,6 +50,10 @@ def test_question_types_and_notes(setup_interviews,admin,value,kind,expected):
     finish(interview)
     response=send_feedback(data,interview,answers=[{'question_id':data['question']['id'],'value':value}])
     assert response.status_code==expected,response.content
+    if expected==201:
+        saved=fetch_one('SELECT answers FROM feedback WHERE interview_id=%s',(interview['id'],))['answers']
+        saved=json.loads(saved) if isinstance(saved,str) else saved
+        assert saved==[{'question_id':data['question']['id'],'value':value}]
 
 
 def test_workflow_config_bounds_and_strict_settings_policy(setup_interviews,admin,staff):

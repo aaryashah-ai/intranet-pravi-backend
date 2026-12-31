@@ -70,12 +70,43 @@ The approver has to be signed in, and Approve works for 30 days and only for the
 [LEAVE_API.md](LEAVE_API.md#approve-and-reject-in-emails). Without `SITE_URL` there are no buttons. On staging the buttons work for a
 tester who is signed in as the person in `[For …]`.
 
+## Automatic interview and feedback emails
+
+| Email | Goes to | When |
+|---|---|---|
+| Interview scheduled, moved, cancelled | Candidate, interviewers, HR | After `sync_interviews` has booked the change in Google Calendar, so the link is always there |
+| Feedback pending | Interviewer | Each working day after the reminder time (10:00), for interviews that ended before it |
+
+HR is whoever scheduled the interview and the HR owner of the job. Somebody who has two parts gets one email. The rules:
+
+- `interviews.told` remembers who knows about the booking and which time. Somebody new reads "scheduled", a new time reads "moved", and
+  an interviewer who was replaced reads that they are no longer needed. Nobody hears twice about the same change.
+- A newer change replaces emails that have not left yet (`last_error` is `superseded`).
+- Invitations expire when the interview starts. If an address is refused, HR gets a notification and can send it again from the interview.
+- Candidates' replies go to HR. Candidate emails can never contain the reason for a change or a link to the intranet.
+
+People with `templates.edit` can replace the subject and HTML of each email under Email templates, or switch it off. The ten emails, their
+placeholders and built-in designs are in [automatic_emails.py](../apps/recruitment/services/automatic_emails.py).
+
+| Endpoint under `/api/v1/recruitment/` | What it does |
+|---|---|
+| `GET automatic-emails/` | All ten, with placeholders and built-in design |
+| `PUT automatic-emails/{key}/` | Save `subject`, `html` and `is_active`. Saving the built-in design goes back to it |
+| `POST automatic-emails/{key}/preview/` | The email filled in with invented details |
+| `POST automatic-emails/{key}/test/` | Sends that to the person asking, and nobody else |
+| `POST interviews/{id}/emails/{message_id}/send-again/` | Repeats a failed email (`interviews.schedule`) |
+
+The HTML may contain styles, but no scripts, forms or frames. Pictures need a public `https` address, or `cid:logo@pravi` for our logo.
+Values are escaped, because candidates type their own name.
+
 ## Hiring messages to staff
 
 The subject names the candidate, the job and, with an interview, the round and the time, for example
 "Interview scheduled: Asha Rao, Research Analyst, round 1, 5 Jan at 11:00". The notification in the portal leaves the
 name out of the stored text, and the screen adds it for people who may see the candidate. Messages never contain pay,
 call notes, feedback or resume text. An email is cleared together with the candidate's details.
+
+Interview changes reach staff this way only in the portal. Their emails are the automatic ones above.
 
 ## What happens to a message
 
@@ -85,7 +116,8 @@ call notes, feedback or resume text. An email is cleared together with the candi
 | `queued` | set | The mail server or Slack was unavailable. Tried again after 1, 2, 4 minutes, up to every hour |
 | `sent` | empty | Accepted by the mail server or Slack |
 | `failed` | `email_address_refused`, `slack_users_not_found` | The person cannot be reached. Not tried again |
-| `failed` | `expired` | Not delivered within 7 days |
+| `failed` | `expired` | Not delivered within 7 days, or before the interview started |
+| `failed` | `superseded` | A newer change of the interview replaced it before it was sent |
 | `failed` | `unexpected_error` | See the jobs log |
 
 - Messages older than 7 days are never sent. This stops a flood of old alerts when sending is first turned on, but

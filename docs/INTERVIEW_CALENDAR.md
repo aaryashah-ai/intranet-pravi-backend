@@ -1,8 +1,9 @@
 # Interview calendar, Google Meet and Zoom
 
 Each scheduled interview gets one Google Calendar event owned by a dedicated company
-organizer account. The interviewers, the HR user who scheduled it and the candidate are
-guests, so it appears in their calendars and Google emails the invitation. The first panel
+organizer account. The interviewers, the HR user who scheduled it, the job's HR owner and the candidate are
+guests, so it appears in their calendars. Our own email tells them ([MESSAGES.md](MESSAGES.md)); Google writes only to
+guests who do not use Google Calendar. On staging the only guests are the testers in `EMAIL_REDIRECT_TO`. The first panel
 member's saved preference selects one link: Google Meet, Zoom, or none for in person.
 
 ## How it works

@@ -71,10 +71,11 @@ def test_moving_an_interview_can_change_who_interviews(setup_interviews, admin, 
     titles = {row['user_id']: row['title'] for row in fetch_all('SELECT user_id,title FROM notifications ORDER BY created_at')}
     assert titles[removed[0].id].startswith('You no longer take this interview: ')
     assert titles[added[0].id].startswith('Interview rescheduled: ') and ', round 1, ' in titles[added[0].id]
-    # The portal adds the name for people who may see the candidate. The email says it.
-    mail = fetch_one("SELECT subject,data FROM email_outbox WHERE to_email=%s ORDER BY created_at DESC LIMIT 1", (added[0].email,))
+    # The portal adds the name for people who may see the candidate.
     name = fetch_one('SELECT full_name FROM candidates')['full_name']
-    assert name in mail['subject'] and not any(name in title for title in titles.values())
+    assert not any(name in title for title in titles.values())
+    # The email says it, but only goes out once the interview is in the calendar (test_automatic_emails.py).
+    assert not fetch_one('SELECT id FROM email_outbox WHERE to_email=%s', (added[0].email,))
 
 
 def test_moving_without_a_panel_keeps_it_and_bad_panels_are_refused(setup_interviews, admin, staff):  # noqa: F811

@@ -116,7 +116,7 @@ three years from import. A database/audit failure rolls back all successful rows
 request. The original spreadsheet is not stored. Row reports can contain the supplied
 email for HR to resolve duplicates, but audit/idempotency records retain no spreadsheet PII.
 
-## Referred candidates from a ZIP of resumes
+## Candidates from a ZIP of resumes
 
 HR uploads one ZIP for one job, checks the list, and only then are people added. Nothing is stored between the two
 requests, so the ZIP is sent twice.
@@ -125,14 +125,14 @@ requests, so the ZIP is sent twice.
    the ZIP), `full_name`, `email`, `phone`, `city`, `experience_years`, `notice_period_days`,
    `class_10`, `class_12`, `degree`, `masters`, `problem` (why it cannot be added, or null), `was_read` and `already_applied`.
    The details are guesses and can be empty. A scan or an old `.doc` file has `was_read` false, and HR types the details.
-2. `POST /resume-zips/`: multipart `job_id`, `request_id`, the same `file`, and `people`, a JSON list of `file`, `full_name`,
-   `email`, optionally the other details above, and optional `referred_by` (an employee ID, of someone who works here). Files that are not in
+2. `POST /resume-zips/`: multipart `job_id`, `request_id`, `channel` (`referral` or `import`), the same `file`, and `people`, a JSON list of `file`, `full_name`,
+   `email`, optionally the other details above, and optional `referred_by` (an employee ID, of someone who works here, only for `referral`). Files that are not in
    the list are left out. Answers `added` and `already_applied`, the names of people who applied for this job before.
 
 Limits: 25 MB, 50 resumes, 5 MB for each resume and 50 MB together when expanded. The resumes pass the same checks as on the
 career page. ZIPs with a password are refused. All the people in the list are added, or nobody.
 
-They start at `applied` with channel `referral`, no reviewer and no consent. Someone who is known from another job keeps the
+They start at `applied` with the chosen channel, no reviewer and no consent. Someone who is known from another job keeps the
 details that are already stored. The text is read in a separate process with limits on time (20 seconds for the whole ZIP)
 and memory. Audit and idempotency records hold no names, emails or file names.
 

@@ -1,3 +1,10 @@
+# deploy.sh puts the names of the running containers in here. The second address is for when somebody replaced them by hand.
+(first_that_answers) {
+	lb_policy first
+	lb_try_duration 5s
+	fail_duration 10s
+}
+
 # Caddy gets and renews the HTTPS certificate for this name by itself.
 {$DOMAIN} {
 	# "route" keeps this order. Otherwise Caddy would forward the API reference before refusing it.
@@ -7,8 +14,12 @@
 		respond @reference 404
 
 		@backend path /api/* /accounts/*
-		reverse_proxy @backend backend:8000
+		reverse_proxy @backend BACKEND_NAME:8000 backend:8000 {
+			import first_that_answers
+		}
 
-		reverse_proxy frontend:3000
+		reverse_proxy FRONTEND_NAME:3000 frontend:3000 {
+			import first_that_answers
+		}
 	}
 }

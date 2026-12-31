@@ -3,9 +3,11 @@ from ninja import Query, Router, Status
 from apps.common.authorization import require_permission
 from apps.people.api.schemas import Page
 from apps.people.services.common import found
-from apps.recruitment.api.workflow_schemas import EmailOut, RejectionRequest, TemplateCreate, TemplateOut, TemplatePatch
+from apps.recruitment.api.workflow_schemas import (
+    AutomaticEmailIn, AutomaticEmailOut, EmailDraft, EmailOut, PreviewOut, RejectionRequest, TemplateCreate, TemplateOut, TemplatePatch, TestSentOut,
+)
 from apps.recruitment.queries import applications, templates as queries
-from apps.recruitment.services import templates
+from apps.recruitment.services import automatic_emails, templates
 
 router = Router(tags=['candidate email templates and messages'])
 
@@ -23,6 +25,26 @@ def create_template(request, payload: TemplateCreate):
 @router.patch('/email-templates/{template_id}/', response=TemplateOut)
 def update_template(request, template_id: UUID, payload: TemplatePatch):
     return templates.patch(request.auth, template_id, payload.model_dump(exclude_unset=True))
+
+
+@router.get('/automatic-emails/', response=list[AutomaticEmailOut])
+def automatic_catalog(request):
+    return automatic_emails.catalog(request.auth)
+
+
+@router.put('/automatic-emails/{key}/', response=AutomaticEmailOut)
+def save_automatic(request, key: str, payload: AutomaticEmailIn):
+    return automatic_emails.save(request.auth, key, payload)
+
+
+@router.post('/automatic-emails/{key}/preview/', response=PreviewOut)
+def preview_automatic(request, key: str, payload: EmailDraft):
+    return automatic_emails.preview(request.auth, key, payload)
+
+
+@router.post('/automatic-emails/{key}/test/', response={202: TestSentOut})
+def test_automatic(request, key: str, payload: EmailDraft):
+    return Status(202, automatic_emails.send_test(request.auth, key, payload))
 
 
 @router.post('/applications/{application_id}/rejection-email/', response={202: EmailOut})

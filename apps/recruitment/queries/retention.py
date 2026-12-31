@@ -1,7 +1,7 @@
 """SQL that removes message text and candidate details once they are no longer needed."""
 from apps.common.db.queries import execute, fetch_all, fetch_one
 
-REDACTED = """subject='',body='',data='{}',cc_emails='[]',to_email='redacted@invalid',redacted_at=now()"""
+REDACTED = """subject='',body='',body_html=NULL,reply_to=NULL,data='{}',cc_emails='[]',to_email='redacted@invalid',redacted_at=now()"""
 EXPIRED = """redacted_at IS NULL AND ((status='sent' AND sent_at < now()-make_interval(days=>%s))
     OR (status='failed' AND created_at < now()-make_interval(days=>%s)))"""
 

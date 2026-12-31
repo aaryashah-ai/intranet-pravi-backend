@@ -251,6 +251,48 @@ class EmailOut(Schema):
     redacted_at: datetime | None  # Set once retention has removed the recipient, subject and body.
 
 
+# Gmail cuts off emails that are longer than about this.
+Html = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100000)]
+
+
+class EmailDraft(Input):
+    subject: Subject
+    html: Html
+
+
+class AutomaticEmailIn(EmailDraft):
+    is_active: StrictBool = True
+
+
+class PlaceholderOut(Schema):
+    name: str
+    label: str
+    in_subject: bool
+
+
+class AutomaticEmailOut(Schema):
+    key: str
+    name: str
+    reader: Literal['candidate', 'interviewer', 'hr']
+    subject: str
+    html: str
+    is_active: bool
+    is_custom: bool
+    updated_at: datetime | None
+    default_subject: str
+    default_html: str
+    placeholders: list[PlaceholderOut]
+
+
+class PreviewOut(Schema):
+    subject: str
+    html: str
+
+
+class TestSentOut(Schema):
+    sent_to: str
+
+
 class ZipResume(Schema):
     file: str
     full_name: str
@@ -285,15 +327,15 @@ class ImportRow(Input):
     masters: ShortText | None = None
 
 
-class ReferredPerson(ImportRow):
+class ZipPerson(ImportRow):
     file: Annotated[str, StringConstraints(min_length=1, max_length=1000)]
     referred_by: UUID | None = None
 
 
-ReferredPeople = Annotated[list[ReferredPerson], Field(min_length=1, max_length=50)]
+ZipPeople = Annotated[list[ZipPerson], Field(min_length=1, max_length=50)]
 
 
-class ReferredResult(Schema):
+class ZipResult(Schema):
     added: int
     already_applied: list[str]  # Names of the people who already applied for this job.
 

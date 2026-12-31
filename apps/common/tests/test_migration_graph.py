@@ -4,7 +4,7 @@ from django.db.migrations.loader import MigrationLoader
 def test_leave_and_recruitment_have_one_combined_migration_leaf():
     loader = MigrationLoader(None)
     app = 'database_schema'
-    leaf = (app, '0033_every_leave_type_changes')
+    leaf = (app, '0035_clarified_verdict')
     assert loader.detect_conflicts() == {}
     assert loader.graph.leaf_nodes(app) == [leaf]
     plan = loader.graph.forwards_plan(leaf)

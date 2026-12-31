@@ -62,7 +62,7 @@ def get(interview_id):
 
 
 def panel(interview_id):
-    return fetch_all('SELECT e.id,e.user_id,u.email,u.role FROM interview_panel p JOIN employees e ON e.id=p.interviewer_id JOIN users u ON u.id=e.user_id WHERE p.interview_id=%s ORDER BY p.id', (interview_id,))
+    return fetch_all('SELECT e.id,e.user_id,u.email,u.name,u.role FROM interview_panel p JOIN employees e ON e.id=p.interviewer_id JOIN users u ON u.id=e.user_id WHERE p.interview_id=%s ORDER BY p.id', (interview_id,))
 
 
 def for_application(application_id):
@@ -109,11 +109,14 @@ def reschedule(interview_id, payload):
         integration_status='pending',sync_attempts=0,sync_error=NULL,next_sync_at=now() WHERE id=%s""", (payload.starts_at,payload.ends_at,payload.reason,interview_id))
 
 
-def replace_panel(interview_id, employee_ids, feedback_required):
+def replace_panel(interview_id, employee_ids):
     execute('DELETE FROM interview_panel WHERE interview_id=%s AND NOT interviewer_id=ANY(%s::uuid[])', (interview_id,list(employee_ids)))
     for employee_id in employee_ids:
         execute('INSERT INTO interview_panel(interview_id,interviewer_id) VALUES (%s,%s) ON CONFLICT DO NOTHING', (interview_id,employee_id))
-    execute('UPDATE interviews SET feedback_required=%s WHERE id=%s', (feedback_required,interview_id))
+
+
+def require_feedback(interview_id, required):
+    execute('UPDATE interviews SET feedback_required=%s WHERE id=%s', (required,interview_id))
 
 
 def cancel(interview_id):
@@ -226,11 +229,11 @@ def answer_extra(extra_id, value, employee_id):
             (json.dumps(value),employee_id,extra_id))
 
 
-def reminder_rows(user_id=None):
-    return fetch_all('''SELECT i.id,i.application_id,i.round,i.starts_at,c.full_name,j.title AS job_title,e.user_id,u.email FROM interviews i
+def reminder_rows(user_id=None, ended_by=None):
+    return fetch_all('''SELECT i.id,i.application_id,i.round,i.round_name,i.starts_at,e.user_id,u.email,u.name,c.full_name,j.title AS job_title FROM interviews i
         JOIN applications a ON a.id=i.application_id JOIN candidates c ON c.id=a.candidate_id JOIN jobs j ON j.id=a.job_id JOIN interview_panel p ON p.interview_id=i.id
         JOIN employees e ON e.id=p.interviewer_id JOIN users u ON u.id=e.user_id
-        WHERE i.status='scheduled' AND i.ends_at<=now() AND i.feedback_required AND a.step IN ('scheduled','feedback_pending') AND a.round=i.round
+        WHERE i.status='scheduled' AND i.ends_at<=COALESCE(%s,now()) AND i.feedback_required AND a.step IN ('scheduled','feedback_pending') AND a.round=i.round
         AND u.is_active AND u.role<>'super_admin' AND e.joined_on<=%s
         AND (e.left_on IS NULL OR e.left_on>%s)
         AND EXISTS(SELECT 1 FROM user_permissions up JOIN permissions pm ON pm.id=up.permission_id
@@ -238,4 +241,4 @@ def reminder_rows(user_id=None):
         AND NOT EXISTS(SELECT 1 FROM feedback f WHERE f.interview_id=i.id)
         AND NOT EXISTS(SELECT 1 FROM feedback_skips s WHERE s.interview_id=i.id AND s.status IN ('approved','excused'))
         AND (%s::uuid IS NULL OR e.user_id=%s)
-        ORDER BY e.user_id,i.starts_at,i.id''', (today(),today(),user_id,user_id))
+        ORDER BY e.user_id,i.starts_at,i.id''', (ended_by,today(),today(),user_id,user_id))

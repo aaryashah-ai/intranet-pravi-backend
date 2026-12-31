@@ -56,11 +56,13 @@ class TimedCommand(Command):
 class Schedule(TimedCommand):
     round: int = Field(ge=1, le=6)
     panel_ids: list[UUID] = Field(min_length=1, max_length=2)
+    feedback_needed: StrictBool = True
 
 
 class Reschedule(TimedCommand):
     # Left out, the same people interview.
     panel_ids: list[UUID] | None = Field(None, min_length=1, max_length=2)
+    feedback_needed: StrictBool | None = None  # Left out, it stays as it was booked.
     reason: Text
     expected_revision: int = Field(ge=1)
 
@@ -78,7 +80,7 @@ class Answer(Input):
 class Submission(Command):
     answers: list[Answer] = Field(max_length=50)
     note: Text
-    result: Literal['cleared', 'rejected']
+    result: Literal['cleared', 'rejected', 'clarified']
     confidential: StrictBool = False
 
 
@@ -141,6 +143,17 @@ class ChangeOut(Schema):
     changed_at: datetime
 
 
+class InterviewEmailOut(Schema):
+    id: UUID
+    kind: Literal['scheduled','rescheduled','cancelled']
+    recipient: str
+    status: Literal['queued','sent','failed']
+    error: str | None
+    created_at: datetime
+    sent_at: datetime | None
+    can_resend: bool
+
+
 class InterviewOut(Schema):
     id: UUID
     application_id: UUID
@@ -162,6 +175,7 @@ class InterviewOut(Schema):
     panel_ids: list[UUID]
     feedback_complete: bool
     history: list[ChangeOut]
+    emails: list[InterviewEmailOut]  # Only for people who see every interview.
 
 
 class ExtraOut(Schema):
@@ -181,7 +195,7 @@ class FeedbackOut(Schema):
     submitted_by: UUID
     answers: list[Answer]
     note: str | None
-    result: Literal['cleared','rejected']
+    result: Literal['cleared','rejected','clarified']
     confidential: bool
     submitted_at: datetime
     questions: list[Question]
