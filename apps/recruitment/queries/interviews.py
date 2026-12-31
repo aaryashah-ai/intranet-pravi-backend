@@ -27,6 +27,27 @@ def update_questions(position, questions, actor_id):
             (json.dumps(questions),actor_id,position))
 
 
+def job_forms(job_id):
+    """The rounds a job has its own questions for, by position."""
+    rows = fetch_all('SELECT position,questions FROM job_feedback_forms WHERE job_id=%s ORDER BY position', (job_id,))
+    return {row['position']: decoded(row)['questions'] for row in rows}
+
+
+def save_job_form(job_id, position, questions, actor_id):
+    execute("""INSERT INTO job_feedback_forms(job_id,position,questions,updated_by) VALUES (%s,%s,%s::jsonb,%s)
+        ON CONFLICT(job_id,position) DO UPDATE SET questions=EXCLUDED.questions,updated_by=EXCLUDED.updated_by,updated_at=now()""",
+        (job_id,position,json.dumps(questions),actor_id))
+
+
+def drop_job_form(job_id, position):
+    execute('DELETE FROM job_feedback_forms WHERE job_id=%s AND position=%s', (job_id,position))
+
+
+def copy_job_forms(from_job_id, job_id, actor_id):
+    execute("""INSERT INTO job_feedback_forms(job_id,position,questions,updated_by)
+        SELECT %s,position,questions,%s FROM job_feedback_forms WHERE job_id=%s""", (job_id,actor_id,from_job_id))
+
+
 def scheduler(user_id):
     return fetch_one('SELECT id AS user_id,email FROM users WHERE id=%s AND is_active', (user_id,))
 

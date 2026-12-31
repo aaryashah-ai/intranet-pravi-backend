@@ -124,6 +124,10 @@ class ConfiguredRound(Schema):
     questions: list[Question]
 
 
+class JobRound(ConfiguredRound):
+    own: bool  # False while the job uses the standard form for this round.
+
+
 class ConfigurationOut(Schema):
     rounds: list[ConfiguredRound]
     reminder_time: time

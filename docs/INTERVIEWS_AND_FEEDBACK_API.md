@@ -24,6 +24,11 @@ A panel made up entirely of super admins has optional feedback. The legacy globa
   each with `name` and `questions`) and `reminder_time` (`HH:MM`, Asia/Kolkata).
 - `PUT /interview-rounds/{position}/questions/`: `forms.edit`. Body:
   `{"questions": [...]}`; does not rename a round or change the number of rounds.
+- `GET /jobs/{id}/feedback-forms/`: `forms.edit`. The form of every round of that job. `own` is true when the job has its
+  own questions for the round, otherwise it uses the standard form above.
+- `PUT /jobs/{id}/feedback-forms/{position}/`: `forms.edit`. Body: `{"questions": [...]}`. Only this job changes.
+- `DELETE /jobs/{id}/feedback-forms/{position}/`: `forms.edit`. Back to the standard form.
+  A new version of a job starts with the forms of the version it was opened from.
 - Each question has a UUID `id`, `label`, and `kind`: `agreement`, `rating`, `yes_no`, or `written`.
   A `yes_no` answer is `true` or `false`. The `result` of feedback is `cleared`, `rejected` or `clarified` (not sure).
   Up to 50 questions per round; IDs are unique within that round. Ratings use 1–5.

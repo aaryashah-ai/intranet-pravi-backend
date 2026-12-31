@@ -403,3 +403,67 @@ def test_an_interviewer_who_is_not_sure(setup_interviews,admin):
     assert admin[1].get(BASE+f"interviews/{interview['id']}/feedback/").json()['result']=='clarified'
     # Like after every verdict, HR decides next.
     assert fetch_one('SELECT step FROM applications WHERE id=%s',(data['application']['id'],))['step']=='feedback_submitted'
+
+
+def job_form(client,job,position=1,questions=None):
+    path=f"{BASE}jobs/{job['id']}/feedback-forms/{position}/"
+    if questions is None:
+        return client.delete(path)
+    return client.put(path,{'questions':questions},content_type='application/json')
+
+
+def test_job_has_its_own_form_and_goes_back_to_the_standard_one(setup_interviews,staff,make_job,admin):
+    data=setup_interviews
+    hr=staff(role='hr')[1]
+    own={'id':str(uuid4()),'label':'Knows policy work','kind':'yes_no'}
+    response=job_form(hr,data['job'],1,[own])
+    assert response.status_code==200,response.content
+    assert [(r['position'],r['own'],r['questions']) for r in response.json()]==[(1,True,[own]),(2,False,[])]
+    # Nobody else's form changes.
+    other=make_job()
+    assert hr.get(BASE+f"jobs/{other['id']}/feedback-forms/").json()[0]['questions']==[data['question']]
+    assert hr.get(BASE+'settings/interviews/').json()['rounds'][0]['questions']==[data['question']]
+    interview=schedule(admin,data)
+    assert interview['form_snapshot']==[own]
+    # The booked interview keeps its questions.
+    response=job_form(hr,data['job'])
+    assert response.json()[0]=={'position':1,'name':'Technical','own':False,'questions':[data['question']]}
+    assert admin[1].get(BASE+f"interviews/{interview['id']}/").json()['form_snapshot']==[own]
+    actions=[r['action'] for r in fetch_all("SELECT action FROM audit_events WHERE action='jobs.feedback_form_updated'")]
+    assert len(actions)==2
+
+
+def test_job_form_access_and_validation(setup_interviews,staff):
+    data=setup_interviews
+    interviewer=data['panel'][0][1]
+    assert interviewer.get(BASE+f"jobs/{data['job']['id']}/feedback-forms/").status_code==403
+    assert job_form(interviewer,data['job'],1,[]).status_code==403
+    assert job_form(interviewer,data['job']).status_code==403
+    hr=staff(role='hr')[1]
+    assert job_form(hr,data['job'],3,[]).status_code==404
+    assert job_form(hr,{'id':uuid4()},1,[]).status_code==404
+    assert job_form(hr,data['job'],1,[data['question']]*2).status_code==400
+
+
+def test_new_version_starts_with_the_forms_of_the_job(setup_interviews,admin):
+    data=setup_interviews
+    own={'id':str(uuid4()),'label':'Portfolio','kind':'rating'}
+    assert job_form(admin[1],data['job'],2,[own]).status_code==200
+    job=admin[1].get(BASE+f"jobs/{data['job']['id']}/").json()
+    values={key:job[key] for key in ('title','department_id','location','description','hiring_manager_id')}
+    response=admin[1].post(BASE+f"jobs/{job['id']}/versions/",{**values,'slug':'again-'+uuid4().hex[:8],'status':'draft'},content_type='application/json')
+    assert response.status_code==201,response.content
+    rounds=admin[1].get(BASE+f"jobs/{response.json()['id']}/feedback-forms/").json()
+    assert [r['own'] for r in rounds]==[False,True] and rounds[1]['questions']==[own]
+
+
+def test_extra_question_joins_the_form_of_the_job_only(setup_interviews,admin):
+    data=setup_interviews
+    assert job_form(admin[1],data['job'],1,[data['question']]).status_code==200
+    interview=schedule(admin,data)
+    finish(interview)
+    assert send_feedback(data,interview).status_code==201
+    extra={'id':str(uuid4()),'label':'One more','kind':'written'}
+    assert post(admin[1],f"interviews/{interview['id']}/feedback/questions/",{'question':extra}).status_code==201
+    assert admin[1].get(BASE+f"jobs/{data['job']['id']}/feedback-forms/").json()[0]['questions']==[data['question'],extra]
+    assert admin[1].get(BASE+'settings/interviews/').json()['rounds'][0]['questions']==[data['question']]

@@ -11,7 +11,7 @@ REVOKE UPDATE ON leave_documents FROM pravi_app;
 REVOKE INSERT, UPDATE ON django_migrations FROM pravi_app, pravi_jobs;
 
 -- The only tables whose rows the application deletes.
-GRANT DELETE ON user_permissions, roles, role_permissions, holidays, interview_rounds, interview_panel, google_login_attempts, django_session
+GRANT DELETE ON user_permissions, roles, role_permissions, holidays, interview_rounds, job_feedback_forms, interview_panel, google_login_attempts, django_session
     TO pravi_app, pravi_jobs;
 -- Scheduled cleanup. Résumé contents are removed by the cascade from resumes.
 GRANT DELETE ON recruitment_bot_tokens, recruitment_rate_buckets, resumes TO pravi_jobs;

@@ -4,7 +4,7 @@ from apps.recruitment.api.interview_schemas import (
     Configuration, QuestionSet, Schedule, Reschedule, Cancel, Submission, Confidential,
     Reason, SkipDecision, AccessDecision, ExtraQuestion, ExtraAnswer, Confirmation,
     ConfigurationOut, InterviewOut, FeedbackOut, SkipOut, AccessOut, AccessRecord, Identifier, ConfidentialOut,
-    InterviewEmailOut,
+    InterviewEmailOut, JobRound,
 )
 from apps.recruitment.queries import interviews as queries
 from apps.recruitment.services import interview_emails, interview_sync, interviews as service
@@ -31,6 +31,21 @@ def configure(request, payload: Configuration):
 @router.put('/interview-rounds/{position}/questions/', response=ConfigurationOut)
 def questions(request, position: int, payload: QuestionSet):
     return service.edit_questions(request.auth,position,payload)
+
+
+@router.get('/jobs/{job_id}/feedback-forms/', response=list[JobRound])
+def job_forms(request, job_id: UUID):
+    return service.job_forms(request.auth,job_id)
+
+
+@router.put('/jobs/{job_id}/feedback-forms/{position}/', response=list[JobRound])
+def job_form(request, job_id: UUID, position: int, payload: QuestionSet):
+    return service.edit_job_form(request.auth,job_id,position,payload)
+
+
+@router.delete('/jobs/{job_id}/feedback-forms/{position}/', response=list[JobRound])
+def standard_form(request, job_id: UUID, position: int):
+    return service.edit_job_form(request.auth,job_id,position)
 
 
 @router.get('/applications/{application_id}/interviews/', response=list[InterviewOut])
