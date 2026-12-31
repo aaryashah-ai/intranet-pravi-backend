@@ -142,7 +142,7 @@ def test_changing_the_role_swaps_its_access_and_keeps_additional_access(admin, s
     _, client = admin
     created = post(client, "/users/", {"email": "p@example.test", "name": "P", "role": "employee",
                                        "permissions": {"reviews.do": True}}).json()
-    assert created["permissions"] == ["reviews.do"]
+    assert set(created["permissions"]) == comes_with("employee") | {"reviews.do"}
     _, hr_client = staff(role="hr")  # HR may change the role, but not the additional access.
     path = f"/users/{created['id']}/"
     promoted = patch(hr_client, path, {"role": "hr"})
@@ -151,7 +151,7 @@ def test_changing_the_role_swaps_its_access_and_keeps_additional_access(admin, s
     moved = patch(client, path, {"role": "admin"}).json()["permissions"]
     assert set(moved) == comes_with("admin") | {"reviews.do"} and "calls.log" not in moved
     back = patch(client, path, {"role": "employee", "permissions": {"reviews.do": False}})
-    assert back.status_code == 200 and back.json()["permissions"] == []
+    assert back.status_code == 200 and back.json()["permissions"] == ["ai.use"]
 
 
 def test_saving_the_role_gives_back_its_missing_access_but_other_edits_do_not(admin, staff):
@@ -370,7 +370,7 @@ def test_user_and_employee_lists_catalog_and_reporting_tree(admin, staff, employ
     _, limited_admin = staff(role="admin")
     assert client.get(BASE + "/users/?limit=1&offset=100").json()["total"] == 3
     assert len(client.get(BASE + "/users/?limit=1").json()["items"]) == 1
-    assert client.get(BASE + f"/users/{ordinary.id}/").json()["permissions"] == []
+    assert client.get(BASE + f"/users/{ordinary.id}/").json()["permissions"] == ["ai.use"]
     assert "departments.manage" in {p["key"] for p in client.get(BASE + "/permissions/").json()}
     assert client.get(BASE + f"/departments/{department}/").status_code == 200
     assert client.get(BASE + "/employees/").json()["total"] == 2

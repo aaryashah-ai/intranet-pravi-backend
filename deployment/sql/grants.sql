@@ -8,11 +8,15 @@ GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA public TO pravi_app, pravi_
 REVOKE UPDATE ON audit_events, leave_entries FROM pravi_app, pravi_jobs;
 -- Only the job that changes encryption keys rewrites a leave document.
 REVOKE UPDATE ON leave_documents FROM pravi_app;
+REVOKE UPDATE ON ai_tool_calls FROM pravi_app, pravi_jobs;
 REVOKE INSERT, UPDATE ON django_migrations FROM pravi_app, pravi_jobs;
 
 -- The only tables whose rows the application deletes.
 GRANT DELETE ON user_permissions, roles, role_permissions, holidays, interview_rounds, job_feedback_forms, interview_panel, google_login_attempts, django_session
     TO pravi_app, pravi_jobs;
+-- People delete their own conversations. The daily job deletes old ones.
+GRANT DELETE ON ai_conversations, ai_messages, ai_drafts TO pravi_app, pravi_jobs;
+GRANT DELETE ON ai_tool_calls, ai_usage TO pravi_jobs;
 -- Scheduled cleanup. Résumé contents are removed by the cascade from resumes.
 GRANT DELETE ON recruitment_bot_tokens, recruitment_rate_buckets, resumes TO pravi_jobs;
 
@@ -33,3 +37,13 @@ CREATE POLICY jobs_all_rows ON leave_entries TO pravi_jobs USING (true) WITH CHE
 CREATE POLICY jobs_all_rows ON notifications TO pravi_jobs USING (true) WITH CHECK (true);
 CREATE POLICY jobs_all_rows ON leave_documents TO pravi_jobs USING (true) WITH CHECK (true);
 CREATE POLICY jobs_all_rows ON leave_withdrawals TO pravi_jobs USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS jobs_all_rows ON ai_conversations;
+CREATE POLICY jobs_all_rows ON ai_conversations TO pravi_jobs USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS jobs_all_rows ON ai_messages;
+CREATE POLICY jobs_all_rows ON ai_messages TO pravi_jobs USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS jobs_all_rows ON ai_drafts;
+CREATE POLICY jobs_all_rows ON ai_drafts TO pravi_jobs USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS jobs_all_rows ON ai_tool_calls;
+CREATE POLICY jobs_all_rows ON ai_tool_calls TO pravi_jobs USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS jobs_all_rows ON ai_usage;
+CREATE POLICY jobs_all_rows ON ai_usage TO pravi_jobs USING (true) WITH CHECK (true);

@@ -53,4 +53,8 @@ SCREENING_CALLS = EncryptedTable('screening_calls', {
     'current_pay': int, 'current_pay_variable': int, 'expected_pay': int, 'expected_pay_variable': int,
     'notes': str, 'other_offers': str, 'reason_for_moving': str,
 })
+# Not in TABLES: conversations are deleted after 30 days, so an old key is needed for that long and no re-encryption.
+AI_CONVERSATIONS = EncryptedTable('ai_conversations', {'title': str})
+AI_MESSAGES = EncryptedTable('ai_messages', {'body': str})
+AI_DRAFTS = EncryptedTable('ai_drafts', {'values': str})
 TABLES = (EMPLOYEES, CANDIDATES, SCREENING_CALLS)

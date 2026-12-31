@@ -12,6 +12,7 @@ What the backend protects, how to deploy it, and which jobs to run.
 | Résumé files | SHA-256 checked on every download |
 | Audit events | HMAC-SHA256 chain; edits and deletions are detectable |
 | Leave documents, such as medical certificates | Encrypted, with row-level security. Opening one is recorded in the audit trail |
+| Conversations with the assistant and its unfinished tasks | AES-256-GCM and row-level security: only their owner, also not a super admin. One per person: a new one deletes the last. Deleted after 30 days |
 | Leave requests, leave ledger, notifications | PostgreSQL row-level security |
 
 **Still readable in the database:** work emails, names, city, qualifications, leave reasons, interview feedback,
@@ -67,6 +68,7 @@ Run these with `DB_USER=pravi_jobs`, alongside the existing jobs.
 | --- | --- | --- |
 | `verify_audit_chain --expect <saved head>` | Daily | Fails if an audit event was changed or removed |
 | `redact_outbox` | Daily | Clears messages 30 days after sending, or 90 days after creation if they failed |
+| `prune_assistant` | Daily | Deletes conversations with the assistant after 30 days, or when their owner lost a permission they had then |
 | `remind_retention_review` | Monthly | Tells HR that candidates are past their review date, if there are any |
 | `anonymize_candidates` | Daily | Lists eligible candidates. Changes nothing without `--apply` |
 

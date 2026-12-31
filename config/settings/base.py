@@ -123,6 +123,18 @@ MAILERS = {'default': {
     },
 }}
 
+# Ask Sarthi (docs/ASSISTANT.md). A blank AI_API_KEY turns it off. Any provider with an OpenAI-compatible address works.
+AI_API_KEY = os.environ.get('AI_API_KEY', '').strip()
+AI_BASE_URL = os.environ.get('AI_BASE_URL', '').strip().rstrip('/') or 'https://generativelanguage.googleapis.com/v1beta/openai'
+AI_MODEL = os.environ.get('AI_MODEL', '').strip() or 'gemini-3.8-flash'
+# Providers may keep and read what a free key sends, so production refuses to start with one.
+AI_FREE_TIER = os.environ.get('AI_FREE_TIER', 'true').lower() != 'false'
+AI_QUESTIONS_PER_DAY = int(os.environ.get('AI_QUESTIONS_PER_DAY', '30'))
+# What may be sent to the provider for summaries. Everything else that is private never is.
+AI_SEND_RESUMES = os.environ.get('AI_SEND_RESUMES', 'false').lower() == 'true'
+AI_SEND_FEEDBACK = os.environ.get('AI_SEND_FEEDBACK', 'false').lower() == 'true'
+AI_SEND_CONFIDENTIAL_FEEDBACK = os.environ.get('AI_SEND_CONFIDENTIAL_FEEDBACK', 'false').lower() == 'true'
+
 # Public recruitment intake remains disabled until bot protection and approved notice exist.
 TURNSTILE_SECRET_KEY = os.environ.get('TURNSTILE_SECRET_KEY', '').strip()
 TURNSTILE_ALLOWED_HOSTNAMES = tuple(host.strip().lower() for host in

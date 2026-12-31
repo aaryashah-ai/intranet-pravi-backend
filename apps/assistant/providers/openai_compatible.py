@@ -1,0 +1,109 @@
+"""Chat completions as Gemini, Groq, OpenAI and many others offer them."""
+import json
+import logging
+import time
+
+import requests
+from django.conf import settings
+
+from apps.assistant.providers.base import Answer, Call, ProviderError
+
+logger = logging.getLogger(__name__)
+UNAVAILABLE = 'The assistant cannot be reached now. Try again in a moment.'
+BUSY = 'The assistant has reached its limit for now. Try again in a minute.'
+SLOW = 'This took too long. Try a shorter question.'
+MAX_TEXT = 20_000
+LONGEST_WAIT = 25  # Seconds, when a provider says its limit is over soon.
+TIME_TO_ANSWER = 8
+
+
+def send(body, deadline):
+    """The first model that has room. When all have reached their limit, wait if one is free again soon."""
+    models = [name.strip() for name in settings.AI_MODEL.split(',') if name.strip()]
+    while True:
+        waits = []
+        for model in models:
+            response = requests.post(
+                f'{settings.AI_BASE_URL}/chat/completions', json={**body, 'model': model}, stream=True, allow_redirects=False,
+                headers={'Authorization': f'Bearer {settings.AI_API_KEY}'}, timeout=(5, max(1, min(30, deadline - time.monotonic()))))
+            if response.status_code == 200:
+                return response
+            response.close()
+            # Only the number: the text of an error can repeat the question.
+            logger.warning('AI provider answered %s for %s', response.status_code, model)
+            if response.status_code != 429:
+                raise ProviderError(UNAVAILABLE)
+            waits.append(seconds(response.headers.get('retry-after')))
+        wait = min(waits) + 1
+        if wait > LONGEST_WAIT or time.monotonic() + wait + TIME_TO_ANSWER > deadline:
+            raise ProviderError(BUSY)
+        time.sleep(wait)
+
+
+def seconds(text):
+    try:
+        return max(0, float(text))
+    except (TypeError, ValueError):
+        return LONGEST_WAIT  # Not said, so do not wait.
+
+
+def stream(messages, tools=(), *, deadline, as_json=False, again=True):
+    """Yields pieces of text, and at the end the whole Answer."""
+    body = {'messages': messages, 'stream': True, 'stream_options': {'include_usage': True}}
+    if tools:
+        body |= {'tools': tools, 'tool_choice': 'auto'}
+    if as_json:
+        body['response_format'] = {'type': 'json_object'}
+    answer, calls = Answer(), {}
+    try:
+        with send(body, deadline) as response:
+            for line in response.iter_lines():
+                if time.monotonic() > deadline:
+                    raise ProviderError(SLOW)
+                if not line.startswith(b'data:'):
+                    continue
+                payload = line[5:].strip()
+                if payload == b'[DONE]':
+                    break
+                chunk = json.loads(payload)
+                if chunk.get('error'):  # Groq says here that the AI called a tool wrongly. Mostly the next try is right.
+                    logger.warning('AI provider stopped with an error')
+                    if not again or answer.text:
+                        raise ProviderError(UNAVAILABLE)
+                    yield from stream(messages, tools, deadline=deadline, as_json=as_json, again=False)
+                    return
+                if usage := chunk.get('usage'):
+                    answer.sent, answer.received = usage.get('prompt_tokens') or 0, usage.get('completion_tokens') or 0
+                for choice in chunk.get('choices') or []:
+                    delta = choice.get('delta') or {}
+                    if text := delta.get('content'):
+                        answer.text += text
+                        if len(answer.text) > MAX_TEXT:
+                            raise ProviderError(SLOW)
+                        yield text
+                    for part in delta.get('tool_calls') or []:
+                        add_part(calls, part)
+    except ProviderError:
+        raise
+    except requests.Timeout as error:
+        raise ProviderError(SLOW) from error
+    except (requests.RequestException, ValueError, AttributeError, TypeError) as error:
+        logger.warning('AI provider failed: %s', type(error).__name__)
+        raise ProviderError(UNAVAILABLE) from None
+    answer.calls = [Call(raw['id'], raw['function']['name'], raw['function']['arguments'], raw) for raw in calls.values()]
+    yield answer
+
+
+def add_part(calls, part):
+    """Calls come in pieces. Gemini sends them whole and all with the same number, so a new id is a new call."""
+    index = part.get('index', 0)
+    if part.get('id') and index in calls and calls[index]['id'] != part['id']:
+        index = max(calls) + 1
+    known = calls.setdefault(index, {'id': '', 'type': 'function', 'function': {'name': '', 'arguments': ''}})
+    known['id'] = known['id'] or part.get('id') or f'call_{index}'
+    function = part.get('function') or {}
+    known['function']['name'] += function.get('name') or ''
+    known['function']['arguments'] += function.get('arguments') or ''
+    for key, value in part.items():  # Gemini wants its thought signature back.
+        if key not in ('index', 'id', 'type', 'function'):
+            known[key] = value
