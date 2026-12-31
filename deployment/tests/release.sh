@@ -9,7 +9,7 @@ root=/opt/pravi
 here=$(cd "$(dirname "$0")" && pwd)
 bin=$(mktemp -d)
 [ ! -e "$root" ] || { echo "$root exists already"; exit 1; }
-trap 'docker ps -a; docker logs --tail 40 pravi-proxy-1 2>&1 || true' ERR
+trap 'docker ps -a; docker logs --tail 40 pravi-proxy-1 2>&1 || true; ss -tanp "sport = :443"' ERR
 
 # ---------- a server like in deployment/aws/staging.yaml ----------
 mkdir -p "$root/releases" "$root/tls"
@@ -85,7 +85,14 @@ with_visitors() {
 docker tag "$frontend" pravi-test:frontend-good
 
 echo "== First release"
-release one
+# Something on GitHub's machines sometimes holds port 443 for a moment. Without visitors yet, trying again is fair.
+if ! release one; then
+  echo "Who uses port 443:"
+  ss -tanp "sport = :443"
+  sleep 20
+  docker ps -aq | xargs -r docker rm -f > /dev/null
+  release one
+fi
 running
 
 echo "== A normal release"
