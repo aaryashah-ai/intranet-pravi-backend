@@ -4,7 +4,7 @@ from ninja.errors import HttpError
 from apps.common.authorization import require_permission
 from apps.common.services.audit import record_event
 from apps.people.services.common import found, nonnull, today, write_transaction
-from apps.recruitment.queries import jobs, workflow
+from apps.recruitment.queries import interviews, jobs, workflow
 
 
 def validate_references(values, old=None):
@@ -44,11 +44,13 @@ def create(actor, values):
 
 @write_transaction
 def create_version(actor, job_id, values):
-    """Open the same job again. Earlier versions keep their own postings and candidates."""
+    """Open the same job again. Earlier versions keep their own postings and candidates. The feedback forms are copied."""
     require_permission(actor, 'jobs.manage')
     job = found(jobs.get(job_id), 'Job')
     first = job['version_of'] or job['id']
-    return add(actor, {**values, 'version_of': first, 'version_no': jobs.last_version(first) + 1})
+    new = add(actor, {**values, 'version_of': first, 'version_no': jobs.last_version(first) + 1})
+    interviews.copy_job_forms(job_id, new['id'], actor.id)
+    return new
 
 
 def add(actor, values):

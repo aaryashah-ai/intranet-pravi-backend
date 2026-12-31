@@ -12,7 +12,7 @@ from apps.common.services.audit import record_event
 from apps.common.services.messaging import staff_alert, web_address
 from apps.people.services.common import found, write_transaction
 from apps.recruitment.integrations import zoom
-from apps.recruitment.queries import automatic_emails, interview_sync, interviews as q, workflow
+from apps.recruitment.queries import automatic_emails, interview_sync, interviews as q, jobs, workflow
 from apps.recruitment.services.automatic_emails import compose, day, feedback_block
 from apps.recruitment.services.commands import once
 from apps.recruitment.services.workflow import audit, transition
@@ -98,20 +98,57 @@ def configure(actor, payload):
     return new
 
 
+def unique_questions(questions):
+    ids = [question.id for question in questions]
+    if len(ids) != len(set(ids)):
+        raise HttpError(400, 'Question IDs must be unique')
+
+
 @write_transaction
 def edit_questions(actor, position, payload):
     actor = current_actor(actor)
     require_permission(actor, 'forms.edit')
     old = found(q.round_config(position), 'Round')
-    ids = [question.id for question in payload.questions]
-    if len(ids) != len(set(ids)):
-        raise HttpError(400, 'Question IDs must be unique')
+    unique_questions(payload.questions)
     # Only the super admin may rename rounds; forms editors only change questions.
     q.update_questions(position,[question.model_dump(mode='json') for question in payload.questions],actor.id)
     record_event(actor_id=actor.id,action='interviews.questions_updated',entity='interview_rounds',
                  entity_id=str(old['id']),old_value={'round':position,'questions':old['questions']},
                  new_value={'round':position,'questions':q.round_config(position)['questions']})
     return q.configuration()
+
+
+def job_rounds(job_id):
+    """The form of every round of a job: its own one, or else the standard one."""
+    own = q.job_forms(job_id)
+    return [{**r,'questions':own.get(r['position'],r['questions']),'own':r['position'] in own} for r in q.configuration()['rounds']]
+
+
+def job_forms(actor, job_id):
+    require_permission(actor, 'forms.edit')
+    found(jobs.get(job_id), 'Job')
+    return job_rounds(job_id)
+
+
+@write_transaction
+def edit_job_form(actor, job_id, position, payload=None):
+    """Without a payload the round goes back to the standard form. Booked interviews keep their questions."""
+    actor = current_actor(actor)
+    require_permission(actor, 'forms.edit')
+    found(jobs.get(job_id), 'Job')
+    found(q.round_config(position), 'Round')
+    old = q.job_forms(job_id).get(position)
+    new = None
+    if payload:
+        unique_questions(payload.questions)
+        new = [question.model_dump(mode='json') for question in payload.questions]
+        q.save_job_form(job_id,position,new,actor.id)
+    else:
+        q.drop_job_form(job_id,position)
+    if old != new:
+        record_event(actor_id=actor.id,action='jobs.feedback_form_updated',entity='jobs',entity_id=job_id,
+                     old_value={'round':position,'questions':old},new_value={'round':position,'questions':new})
+    return job_rounds(job_id)
 
 
 def queue_change(interview, actor, action):
@@ -128,9 +165,9 @@ def queue_change(interview, actor, action):
     # provider event. Only then do the emails go out (interview_emails.tell), so they always have the link.
 
 
-def round_form(position):
+def round_form(job_id, position):
     """A round without its own form uses the last one that was set up."""
-    rounds = q.configuration()['rounds']
+    rounds = job_rounds(job_id)
     if not rounds:
         raise HttpError(409,'Set up a feedback form before scheduling')
     if position<=len(rounds):
@@ -148,7 +185,7 @@ def schedule(actor, application_id, payload):
             raise HttpError(409, 'This candidate is not waiting for this interview round to be scheduled')
         valid_times(payload.starts_at,payload.ends_at)
         panel = choose_panel(payload.panel_ids)
-        form = round_form(payload.round)
+        form = round_form(application['job_id'],payload.round)
         if q.conflict(payload.panel_ids,payload.starts_at,payload.ends_at):
             raise HttpError(409, 'An interviewer already has an overlapping interview')
         zoom_capacity(panel[0]['meeting_provider'],payload.starts_at,payload.ends_at)
@@ -462,7 +499,8 @@ def request_extra(actor, interview_id, payload):
             str(e['question']['id'])==str(payload.question.id) for e in feedback['additional_answers']):
             raise HttpError(409,'Question already exists on this form')
         # The new question is also available on the next scheduled form of this round.
-        config = next((r for r in q.configuration()['rounds'] if r['position']==interview['round']),None)
+        job_id = workflow.lock_application(interview['application_id'])['job_id']
+        config = next((r for r in job_rounds(job_id) if r['position']==interview['round']),None)
         if config:
             existing = next((question for question in config['questions'] if str(question['id'])==str(payload.question.id)),None)
             question = payload.question.model_dump(mode='json')
@@ -471,7 +509,11 @@ def request_extra(actor, interview_id, payload):
             if not existing:
                 if len(config['questions'])>=50:
                     raise HttpError(409,'Round already contains the maximum number of questions')
-                q.update_questions(interview['round'],[*config['questions'],question],actor.id)
+                questions = [*config['questions'],question]
+                if config['own']:
+                    q.save_job_form(job_id,interview['round'],questions,actor.id)
+                else:
+                    q.update_questions(interview['round'],questions,actor.id)
         result = q.request_extra(feedback['id'],payload.question,actor.id)
         for recipient in q.panel(interview_id):
             staff_alert(key=f"feedback.extra:{result['id']}:{recipient['user_id']}",recipient=recipient,

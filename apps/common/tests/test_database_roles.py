@@ -229,7 +229,7 @@ def test_configuration_and_holiday_deletes_still_work(become, people):
     with rls_context(people['hr'].id):
         holiday = holidays.create_holiday(people['hr'], day=date(today_ist().year + 1, 1, 26), name='Holiday')
         holidays.delete_holiday(people['hr'], holiday_id=holiday['id'])
-    for table in ('user_permissions', 'interview_rounds', 'google_login_attempts', 'django_session'):
+    for table in ('user_permissions', 'interview_rounds', 'job_feedback_forms', 'google_login_attempts', 'django_session'):
         execute(f'DELETE FROM {table}')
 
 
