@@ -72,6 +72,7 @@ def test_me_returns_active_user_and_explicit_permissions(client):
         "name": "Test User",
         "role": "employee",
         "permissions": ["reviews.do"],
+        "is_joining": False,
     }
 
 

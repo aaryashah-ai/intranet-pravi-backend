@@ -36,7 +36,8 @@ HOLDERS = """(CASE WHEN a.step='shortlist_pending' THEN array_remove(ARRAY[rv.re
     ELSE ARRAY(SELECT u.id FROM users u JOIN user_permissions up ON up.user_id=u.id JOIN permissions p ON p.id=up.permission_id
         WHERE u.id=j.hr_owner_id AND u.is_active AND p.key='candidates.manage') END)"""
 SELECT = f"""SELECT a.id,a.candidate_id,a.job_id,a.channel,a.referred_by,{STEP} AS step,{SINCE} AS step_since,a.round,a.left_step,
-    a.joining_on,a.joined_at,EXISTS(SELECT 1 FROM employees em WHERE em.application_id=a.id) AS has_employee,a.applied_at,a.updated_at,{HOLDERS} AS holder_ids,rv.reviewer_id,
+    a.joining_on,a.joined_at,EXISTS(SELECT 1 FROM employees em WHERE em.application_id=a.id) AS has_employee,
+    ob.id AS onboarding_id,ob.status AS onboarding_status,a.applied_at,a.updated_at,{HOLDERS} AS holder_ids,rv.reviewer_id,
     oc.outcome AS offer_call,oc.called_at AS offer_called_at,
     oe.status AS offer_email,ap.approver_id,ap.status AS approval,ap.reason AS approval_reason,
     j.title AS job_title,j.version_of,j.version_no,j.hr_owner_id,j.hiring_manager_id,j.status AS job_status,
@@ -48,6 +49,7 @@ SELECT = f"""SELECT a.id,a.candidate_id,a.job_id,a.channel,a.referred_by,{STEP} 
     JOIN jobs j ON j.id=a.job_id JOIN departments d ON d.id=j.department_id
     LEFT JOIN application_consents ac ON ac.application_id=a.id
     LEFT JOIN reviews rv ON rv.application_id=a.id AND rv.status='pending' {BOOKING}
+    LEFT JOIN onboardings ob ON ob.application_id=a.id AND ob.status<>'stopped'
     LEFT JOIN LATERAL (SELECT outcome,called_at FROM offer_calls WHERE application_id=a.id ORDER BY id DESC LIMIT 1) oc ON TRUE
     LEFT JOIN LATERAL (SELECT approver_id,status,reason FROM interview_approvals
         WHERE application_id=a.id AND status<>'withdrawn' ORDER BY asked_at DESC,id LIMIT 1) ap ON TRUE

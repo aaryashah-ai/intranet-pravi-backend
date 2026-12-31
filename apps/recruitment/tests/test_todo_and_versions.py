@@ -121,16 +121,18 @@ def test_todo_goes_to_the_owner_and_covers_missing_owners(admin, submit, hr, sta
     assert kinds(staff(role='employee', permissions=set())[1]) == []
 
 
-def test_every_hr_step_has_its_own_line_and_dormant_ones_have_none(submit, hr):  # noqa: F811
+def test_every_hr_step_has_its_own_line_and_dormant_ones_have_none(submit, hr, settings):  # noqa: F811
     _, application = submit()
     lines = {'applied': 'applied', 'screening_pending': 'screening', 'screened': 'screened', 'schedule_pending': 'schedule',
              'feedback_submitted': 'decide',
-             'call_pending': 'offer_call', 'called': 'offer_email', 'offer_sent': 'offer_answer', 'on_hold': 'on_hold', 'accepted': 'joining'}
+             'call_pending': 'offer_call', 'called': 'offer_email', 'offer_sent': 'offer_answer', 'on_hold': 'on_hold', 'accepted': 'onboarding_start'}
     from .test_steps import STORED
     for name in STORED:
         put_at(application, name)
         assert kinds(hr[1]) == ([(lines[name], 1)] if name in lines else []), name
+    settings.ONBOARDING_MODE = 'off'
     put_at(application, 'accepted')
+    assert kinds(hr[1]) == [('joining', 1)]
     execute('UPDATE applications SET joining_on=current_date+5')
     assert kinds(hr[1]) == []  # Nothing to do before the joining date.
     execute('UPDATE applications SET joining_on=current_date-1')

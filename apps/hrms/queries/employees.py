@@ -71,18 +71,18 @@ def list_eligible_employees_for_period(period_start: date, period_end: date) -> 
     )
 
 
-def list_current_employees(today: date) -> list[dict]:
-    """Everyone who works here now, by name."""
+def list_current_employees(today: date, *, joining_later: bool = False) -> list[dict]:
+    """Everyone who works here now, by name. With joining_later also those whose first day is still ahead."""
     return fetch_all(
         """
         SELECT e.id AS employee_id, u.name AS employee_name, e.job_title, e.team_id, t.name AS team_name
         FROM employees AS e
         JOIN users AS u ON u.id = e.user_id
         LEFT JOIN teams AS t ON t.id = e.team_id
-        WHERE u.is_active AND (e.left_on IS NULL OR e.left_on >= %s)
+        WHERE u.is_active AND (e.joined_on <= %s OR %s) AND (e.left_on IS NULL OR e.left_on >= %s)
         ORDER BY lower(u.name), e.id
         """,
-        (today,),
+        (today, joining_later, today),
     )
 
 

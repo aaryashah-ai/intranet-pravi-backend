@@ -49,11 +49,12 @@ def list_calendar_people(*, today: date, team_id: UUID | None = None) -> list[di
         JOIN users AS u ON u.id = e.user_id
         LEFT JOIN teams AS t ON t.id = e.team_id
         WHERE u.is_active
+          AND e.joined_on <= %s
           AND (e.left_on IS NULL OR e.left_on >= %s)
           AND (%s::uuid IS NULL OR e.team_id = %s)
         ORDER BY lower(u.name), e.id
         """,
-        (today, team_id, team_id),
+        (today, today, team_id, team_id),
     )
 
 

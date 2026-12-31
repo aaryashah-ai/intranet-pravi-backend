@@ -88,7 +88,8 @@ def colleagues(today):
                 AND ru.is_active AND (r.left_on IS NULL OR r.left_on >= %s)) THEN 'manager'
             ELSE 'employee' END AS "group",
         EXISTS (SELECT 1 FROM teams mt WHERE mt.manager_id = e.id) AS leads_team """ + JOINS + """
-        WHERE u.is_active AND (e.left_on IS NULL OR e.left_on >= %s) ORDER BY lower(u.name), e.id""", (today, today))
+        WHERE u.is_active AND e.joined_on <= %s AND (e.left_on IS NULL OR e.left_on >= %s) ORDER BY lower(u.name), e.id""",
+        (today, today, today))
 
 
 def get_role(employee_id):
@@ -147,7 +148,8 @@ def reporting_chain(employee_id):
 
 
 def lock_joined(application_id):
-    return fetch_one("SELECT joined_at FROM applications WHERE id=%s FOR UPDATE", (application_id,))
+    return fetch_one("""SELECT joined_at, EXISTS (SELECT 1 FROM onboardings o WHERE o.application_id = applications.id
+        AND o.status <> 'stopped' AND o.verified_at IS NOT NULL) AS is_verified FROM applications WHERE id = %s FOR UPDATE""", (application_id,))
 
 
 def of_application(application_id):

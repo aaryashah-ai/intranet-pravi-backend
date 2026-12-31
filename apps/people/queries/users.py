@@ -15,8 +15,9 @@ def get_permissions(user_id):
 
 
 def page(*, limit, offset):
-    total = fetch_one("SELECT COUNT(*) AS total FROM users")["total"]
-    items = fetch_all(f"SELECT {COLUMNS} {TABLES} ORDER BY lower(u.name), u.id LIMIT %s OFFSET %s", (limit, offset))
+    total = fetch_one("SELECT COUNT(*) AS total FROM users WHERE NOT is_joining")["total"]
+    # New joiners are under New joiners until HR has verified them.
+    items = fetch_all(f"SELECT {COLUMNS} {TABLES} WHERE NOT u.is_joining ORDER BY lower(u.name), u.id LIMIT %s OFFSET %s", (limit, offset))
     return {"items": items, "total": total, "limit": limit, "offset": offset}
 
 

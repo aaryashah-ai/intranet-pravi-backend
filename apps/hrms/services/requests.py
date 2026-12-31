@@ -107,6 +107,9 @@ def _submit(
     if from_day < earliest_leave_start(today):
         raise HttpError(400, "Leave start date is outside the allowed backdate window")
 
+    if from_day < employee["joined_on"]:
+        raise HttpError(400, "Leave cannot start before the joining date")
+
     breakdown = calculate_working_days(
         from_day, to_day, days_off(employee["id"], from_day, to_day), day_part, starts_midday, ends_midday)
     halves = {"day_part": day_part, "starts_midday": breakdown.starts_midday, "ends_midday": breakdown.ends_midday}

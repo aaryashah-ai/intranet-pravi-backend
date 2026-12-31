@@ -45,7 +45,7 @@ def test_template_placeholder_and_header_validation(template, admin, values):
 
 
 def test_template_permissions_retirement_and_validation(template, admin, staff, submit):
-    _, hr = staff(role='hr')
+    _, hr = staff(role='employee', permissions={'candidates.manage'})
     _, none = staff(role='employee', permissions=set())
     assert hr.get(BASE + 'email-templates/').status_code == 200
     assert none.get(BASE + 'email-templates/').status_code == 403

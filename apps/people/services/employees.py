@@ -73,7 +73,9 @@ def create_employee(actor, *, user_id, values, application_id=None):
     if application_id is not None:
         # Knowing that somebody applied is only for people who see candidates.
         require_permission(actor, "candidates.manage")
-        if not found(employees.lock_joined(application_id), "Application")["joined_at"]:
+        application = found(employees.lock_joined(application_id), "Application")
+        # HR verified the onboarding forms, or the person is here.
+        if not (application["joined_at"] or application["is_verified"]):
             raise HttpError(409, "Mark the candidate as joined first")
         if employees.of_application(application_id) is not None:
             raise HttpError(409, "This candidate already has an employee account")

@@ -282,7 +282,7 @@ def put(client, key='scheduled_candidate', **changes):
 
 def test_defaults_are_complete_and_pass_their_own_checks(admin):
     listed = admin[1].get(AUTO).json()
-    assert len(listed) == 10 == len(EMAILS) and not any(e['is_custom'] for e in listed) and all(e['is_active'] for e in listed)
+    assert len(listed) == 14 == len(EMAILS) and not any(e['is_custom'] for e in listed) and all(e['is_active'] for e in listed)
     for item in listed:
         response = admin[1].post(f"{AUTO}{item['key']}/preview/", {'subject': item['subject'], 'html': item['html']}, content_type='application/json')
         assert response.status_code == 200, (item['key'], response.content)
@@ -335,10 +335,11 @@ def test_unsafe_or_private_templates_are_refused(admin, changes, text):
 
 
 def test_only_template_editors_and_only_known_emails(admin, staff):
-    hr = staff(role='hr')[1]
-    assert hr.get(AUTO).status_code == put(hr).status_code == 403
+    assert put(staff(role='hr')[1]).status_code == 200  # HR has the access from the start.
+    other = staff(role='employee')[1]
+    assert other.get(AUTO).status_code == put(other).status_code == 403
     for path in ('preview', 'test'):
-        assert hr.post(f'{AUTO}scheduled_candidate/{path}/', draft(), content_type='application/json').status_code == 403
+        assert other.post(f'{AUTO}scheduled_candidate/{path}/', draft(), content_type='application/json').status_code == 403
     assert put(admin[1], 'unknown').status_code == 404
 
 

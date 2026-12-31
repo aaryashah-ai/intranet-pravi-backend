@@ -22,6 +22,15 @@ def _act_for(user_id):
     fetch_one("SELECT set_config('app.current_user_id', %s, true) AS value", (str(user_id),))
 
 
+@contextmanager
+def onboarding_context(onboarding_id):
+    """For a new joiner, who has no account: only this one form. Callers check their link and code first."""
+    with transaction.atomic():
+        fetch_one("SELECT set_config('app.onboarding_id', %s, true) AS value", (str(onboarding_id),))
+        yield
+        fetch_one("SELECT set_config('app.onboarding_id', '', true) AS value")
+
+
 def with_rls(view):
     """Run an authenticated API operation inside the signed-in user's row-level security context."""
     @wraps(view)

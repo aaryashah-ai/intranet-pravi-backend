@@ -16,8 +16,12 @@ FILE_BATCH = 10
 FIRST_ID = '00000000-0000-0000-0000-000000000000'
 
 
+def _plain(spec):
+    return tuple(spec.columns) if spec.once_plain else ()
+
+
 def _outdated(spec):
-    plain = [f'{column} IS NOT NULL' for column in spec.columns]
+    plain = [f'{column} IS NOT NULL' for column in _plain(spec)]
     old_key = [f"split_part({column}_enc, ':', 1) <> %s" for column in spec.columns]
     return '(' + ' OR '.join(plain + old_key) + ')', (crypto.active_version(),) * len(spec.columns)
 
@@ -44,17 +48,17 @@ def pending():
 
 def _seal_batch(spec, after, rebuild_index):
     where, params = _outdated(spec)
-    columns = ', '.join(('id', *spec.columns, *spec.stored))
+    columns = ', '.join(('id', *_plain(spec), *spec.stored))
     rows = fetch_all(f'SELECT {columns} FROM {spec.table} WHERE id > %s AND ({where} OR %s) ORDER BY id LIMIT %s FOR UPDATE',
                      (after, *params, rebuild_index, BATCH))
     for row in rows:
         values = spec.open(row)
         sealed = spec.seal(row['id'], values)
         # Prove the new copy is readable before the original is cleared.
-        check = spec.open({'id': row['id'], **dict.fromkeys(spec.columns), **sealed})
+        check = spec.open({'id': row['id'], **dict.fromkeys(_plain(spec)), **sealed})
         if any(check[column] != values[column] for column in spec.columns):
             raise RuntimeError(f"Encrypted copy does not match for {spec.table} row {row['id']}")
-        assignments = [f'{column}=%s' for column in sealed] + [f'{column}=NULL' for column in spec.columns]
+        assignments = [f'{column}=%s' for column in sealed] + [f'{column}=NULL' for column in _plain(spec)]
         execute(f"UPDATE {spec.table} SET {', '.join(assignments)} WHERE id=%s", (*sealed.values(), row['id']))
     return rows
 
@@ -117,7 +121,7 @@ def verify_all():
     counts = {}
     for spec in TABLES:
         def load(after, spec=spec):
-            columns = ', '.join(('id', *spec.columns, *spec.stored))
+            columns = ', '.join(('id', *_plain(spec), *spec.stored))
             rows = fetch_all(f'SELECT {columns} FROM {spec.table} WHERE id > %s ORDER BY id LIMIT %s', (after, BATCH))
             for row in rows:
                 stored = {index: row[index] for index in spec.indexes.values()}

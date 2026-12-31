@@ -31,8 +31,8 @@ HR_KIND = """CASE a.step WHEN 'applied' THEN 'applied' WHEN 'screened' THEN 'scr
     WHEN 'offer_sent' THEN CASE WHEN oe.status='failed' THEN 'offer_email_failed' ELSE 'offer_answer' END END"""
 
 
-def for_hr(user_id, end_of_today, today):
-    """Candidates the HR in charge has to move on."""
+def for_hr(user_id, end_of_today, today, *, starts_onboarding):
+    """Candidates the HR in charge has to move on. starts_onboarding: accepted offers without an onboarding have their own line."""
     return grouped(HR_KIND, """
         LEFT JOIN LATERAL (SELECT outcome,callback_at FROM screening_calls WHERE application_id=a.id
             ORDER BY called_at DESC,id DESC LIMIT 1) sc ON a.step='screening_pending'
@@ -40,9 +40,10 @@ def for_hr(user_id, end_of_today, today):
             ORDER BY created_at DESC,id LIMIT 1) oe ON a.step='offer_sent'""", f"""
         a.step IN ('applied','screening_pending','screened','feedback_submitted','call_pending','called','offer_sent','on_hold','accepted')
         AND (sc.outcome IS DISTINCT FROM 'call_back' OR sc.callback_at<=%s)
-        AND (a.step<>'accepted' OR (a.joined_at IS NULL AND (a.joining_on IS NULL OR a.joining_on<=%s)))
+        AND (a.step<>'accepted' OR (a.joined_at IS NULL AND (a.joining_on IS NULL OR a.joining_on<=%s)
+            AND (NOT %s OR EXISTS (SELECT 1 FROM onboardings ob WHERE ob.application_id=a.id AND ob.status<>'stopped'))))
         AND {OWNED}""",
-        (end_of_today, today, user_id, user_id),
+        (end_of_today, today, starts_onboarding, user_id, user_id),
         since="CASE WHEN sc.outcome='call_back' THEN sc.callback_at ELSE a.step_since END")
 
 

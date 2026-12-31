@@ -20,6 +20,7 @@ INSTALLED_APPS = [
     "apps.common.db.apps.DatabaseSchemaConfig",
     "apps.core.apps.CoreConfig",
     "apps.hrms.apps.HrmsConfig",
+    "apps.onboarding.apps.OnboardingConfig",
 ]
 
 MIDDLEWARE = [
@@ -132,6 +133,29 @@ RECRUITMENT_CONSENT_TEXT = os.environ.get('RECRUITMENT_CONSENT_TEXT', '').strip(
 RECRUITMENT_INTAKE_PER_MINUTE = int(os.environ.get('RECRUITMENT_INTAKE_PER_MINUTE', '10'))
 DATA_UPLOAD_MAX_MEMORY_SIZE = 6 * 1024 * 1024
 DATA_UPLOAD_MAX_NUMBER_FILES = 5  # A leave request. BoundedUpload keeps the public and import uploads to one.
+
+# From the accepted offer to an employee with access (docs/HIRE_TO_EMPLOYEE_PLAN.md, section 2).
+#   off       Not visible. Production starts like this.
+#   practice  Every step works with invented data, but no account, email or file leaves the server. Staging and local.
+#   live      Real Google and intranet accounts. Only config/settings/production.py may set it, with ONBOARDING_LIVE=true.
+ONBOARDING_MODE = 'off'
+ONBOARDING_ACCOUNTS_PER_DAY = 10
+# What the form says about personal data. HR and a lawyer confirm the text before live mode.
+ONBOARDING_NOTICE_VERSION = os.environ.get('ONBOARDING_NOTICE_VERSION', '').strip()
+ONBOARDING_NOTICE_TEXT = os.environ.get('ONBOARDING_NOTICE_TEXT', '').strip()
+# Google Workspace accounts: the key file of the service account as base64, and the unit in which new people are created.
+# GOOGLE_WORKSPACE_ADMIN is only needed when the service account has no Google admin role of its own.
+GOOGLE_WORKSPACE_KEY = os.environ.get('GOOGLE_WORKSPACE_KEY', '').strip()
+GOOGLE_WORKSPACE_ADMIN = os.environ.get('GOOGLE_WORKSPACE_ADMIN', '').strip()
+GOOGLE_WORKSPACE_DOMAIN = os.environ.get('GOOGLE_WORKSPACE_DOMAIN', '').strip().lower()
+GOOGLE_WORKSPACE_UNIT = os.environ.get('GOOGLE_WORKSPACE_UNIT', '').strip()
+# Documents of new joiners in S3. The first key may save and read, the second one is for the nightly job that deletes.
+DOCUMENTS_BUCKET = os.environ.get('DOCUMENTS_BUCKET', '').strip()
+DOCUMENTS_REGION = os.environ.get('DOCUMENTS_REGION', '').strip() or 'ap-south-1'
+DOCUMENTS_KEY_ID = os.environ.get('DOCUMENTS_KEY_ID', '').strip()
+DOCUMENTS_KEY_SECRET = os.environ.get('DOCUMENTS_KEY_SECRET', '').strip()
+DOCUMENTS_CLEANUP_KEY_ID = os.environ.get('DOCUMENTS_CLEANUP_KEY_ID', '').strip()
+DOCUMENTS_CLEANUP_KEY_SECRET = os.environ.get('DOCUMENTS_CLEANUP_KEY_SECRET', '').strip()
 
 # Data protection keys (docs/DATA_PROTECTION.md). The first version in each list is used for new writes.
 PII_ENCRYPTION_KEYS = os.environ.get('PII_ENCRYPTION_KEYS', '').strip()
