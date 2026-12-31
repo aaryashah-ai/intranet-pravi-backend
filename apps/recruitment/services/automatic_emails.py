@@ -3,9 +3,11 @@ from datetime import timedelta
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
+from django.conf import settings
 from django.utils import timezone
 from django.utils.html import format_html, format_html_join
 from django.utils.safestring import mark_safe
+from ninja.errors import HttpError
 
 from apps.common.authorization import require_permission
 from apps.common.queries.messaging import enqueue
@@ -13,6 +15,7 @@ from apps.common.services.actors import current_actor
 from apps.common.services.audit import record_event
 from apps.common.services.email_html import button, paragraphs, render, RULE, INK, SOFT, SANS
 from apps.common.services.messaging import web_address
+from apps.onboarding.configuration import is_on
 from apps.people.services.common import found, write_transaction
 from apps.recruitment.queries import automatic_emails as queries
 from apps.recruitment.services.email_design import check, fill
@@ -25,6 +28,8 @@ LABELS = {
     'date': 'Date', 'start_time': 'Start time', 'end_time': 'End time', 'old_date': 'Date before', 'old_start_time': 'Time before',
     'meeting_details': 'Join button', 'meeting_link': 'Meeting address', 'interviewer_names': 'Interviewers', 'hr_name': 'HR person',
     'reason': 'Reason for the change', 'notice': 'What happened', 'portal_link': 'Address in the intranet',
+    'joining_date': 'Joining date', 'due_date': 'Forms needed by', 'company_email': 'Company email', 'password_step': 'How they get the password',
+    'sign_in_link': 'Address of the sign-in page',
     'feedback_list': 'List of pending forms', 'pending_count': 'Number of pending forms',
 }
 # Whole pieces of HTML, so they cannot stand in a subject.
@@ -34,6 +39,9 @@ MEETING = {'meeting_details', 'meeting_link'}
 BEFORE = {'old_date', 'old_start_time'}
 # Never for candidates: reasons are written for colleagues, and candidates have no account.
 STAFF = {'portal_link'}
+# A new joiner has an account from the first email on.
+JOINER = {'recipient_name', 'job_title', 'joining_date', 'due_date', 'company_email', 'hr_name', 'portal_link'}
+SIGN_IN = 'onboarding_form'
 
 WHEN = (('Date', '{{date}}'), ('Time', '{{start_time}} to {{end_time}} IST'))
 WAS = (('Before', '{{old_date}}, {{old_start_time}} IST'),)
@@ -90,12 +98,32 @@ EMAILS = {
         'Interview feedback pending: {{pending_count}}',
         design('Your feedback is needed', 'Hi {{recipient_name}},\n\nThese candidates are waiting for your feedback. HR decides once you have given it.',
                (), '{{feedback_list}}')),
+    SIGN_IN: ('Onboarding started', 'joiner', JOINER | {'password_step', 'sign_in_link'}, 'Welcome to Pravi, your company account is ready',
+        design('Welcome to Pravi', 'Hello {{recipient_name}},\n\nWe are happy that you are joining us as {{job_title}}. Your company account is ready.\n\n'
+               '1. {{password_step}}. Sign in to Google with it and choose your own.\n2. Open the intranet and press Sign in with Google.\n'
+               '3. Fill in your personal details and upload your documents. You can stop and go on later.',
+               (('Company email', '{{company_email}}'), ('Forms needed by', '{{due_date}}'), ('Joining date', '{{joining_date}}')),
+               button('{{sign_in_link}}', 'See how to sign in') + portal('Open the intranet'),
+               'The sign-in page is only for you. Please do not forward this email.', 'Pravi Research')),
+    'onboarding_again': ('Forms sent back', 'joiner', JOINER, 'Please correct your onboarding forms',
+        design('A few answers need a correction', 'Hello {{recipient_name}},\n\nThank you for your forms. Sign in to the intranet as {{company_email}} to see '
+               'which answers need a correction, and why.', (), portal('Open the forms'), footer='Pravi Research')),
+    'onboarding_reminder': ('Forms still open', 'joiner', JOINER, 'Your onboarding forms are still open',
+        design('Your forms are not complete yet', 'Hello {{recipient_name}},\n\nPlease sign in to the intranet as {{company_email}} and send your forms.',
+               (('Needed by', '{{due_date}}'),), portal('Open the forms'), footer='Pravi Research')),
+    'onboarding_ready': ('Forms verified', 'joiner', JOINER, 'Welcome to the Pravi intranet',
+        design('The intranet is open for you', 'Hello {{recipient_name}},\n\nThank you, everything is verified. Sign in as {{company_email}}.', (),
+               portal('Open the intranet'), footer='Pravi Research')),
 }
 
 
 def day(moment):
     local = moment.astimezone(LOCAL)
     return f'{local:%A}, {local.day} {local:%B %Y}'
+
+
+def day_only(moment):
+    return f'{moment.day} {moment:%B %Y}'
 
 
 def clock(moment):
@@ -123,7 +151,9 @@ def sample(key, name):
     link = 'https://meet.google.com/abc-defg-hij'
     form = web_address('/recruitment')
     return {
-        'recipient_name': 'Asha Sharma' if key.endswith('_candidate') else name, 'candidate_name': 'Asha Sharma', 'job_title': 'Research Associate',
+        'joining_date': day_only(start), 'due_date': day_only(start), 'company_email': 'asha.sharma@' + (settings.GOOGLE_ALLOWED_DOMAINS or ('example.com',))[0],
+        'password_step': 'The first button shows your first password, once', 'sign_in_link': web_address('/welcome'),
+        'recipient_name': 'Asha' if key.startswith('onboarding_') else 'Asha Sharma' if key.endswith('_candidate') else name, 'candidate_name': 'Asha Sharma', 'job_title': 'Research Associate',
         'round_name': 'Round 1', 'date': day(start), 'start_time': clock(start), 'end_time': clock(start + timedelta(hours=1)),
         'old_date': day(start - timedelta(days=1)), 'old_start_time': clock(start + timedelta(hours=4)),
         'meeting_details': meeting_block('google_meet', link), 'meeting_link': link, 'interviewer_names': 'Rohan Mehta and Neha Patel',
@@ -158,13 +188,17 @@ def describe(key, saved):
 
 def validated(key, subject, html):
     fields = found(EMAILS.get(key), 'Email')[2]
-    check(subject, html, fields=fields, blocks=BLOCKS, needs=MEETING & fields)
+    if key == SIGN_IN:
+        check(subject, html, fields=fields, blocks=BLOCKS, needs={'sign_in_link'}, missing='Include {{sign_in_link}}, or new joiners cannot sign in')
+    else:
+        check(subject, html, fields=fields, blocks=BLOCKS, needs=MEETING & fields,
+              missing='Include {{meeting_details}} or {{meeting_link}}, or people cannot join the interview')
 
 
 def catalog(actor):
     require_permission(actor, 'templates.edit')
     saved = queries.saved()
-    return [describe(key, saved.get(key)) for key in EMAILS]
+    return [describe(key, saved.get(key)) for key in EMAILS if is_on() or not key.startswith('onboarding_')]
 
 
 @write_transaction
@@ -172,6 +206,8 @@ def save(actor, key, payload):
     actor = current_actor(actor)
     require_permission(actor, 'templates.edit')
     validated(key, payload.subject, payload.html)
+    if key == SIGN_IN and not payload.is_active:
+        raise HttpError(400, 'New joiners need this email to sign in, so it cannot be switched off')
     name, reader, _, subject, html = EMAILS[key]
     # Nothing is stored for the built-in design, so later improvements to it still arrive.
     custom = (payload.subject, payload.html) != (subject, html)

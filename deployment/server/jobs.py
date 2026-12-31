@@ -14,13 +14,13 @@ logger = logging.getLogger('jobs')
 
 def due_jobs(now):
     """Return the commands to run at this minute, in India time."""
-    jobs = [['sync_interviews'], ['remind_overdue_reviews'], ['remind_missing_feedback'], ['send_messages']]
+    jobs = [['sync_interviews'], ['remind_overdue_reviews'], ['remind_missing_feedback'], ['create_accounts'], ['send_messages']]
     if now.minute % 30 == 0 and now.weekday() < 5:
         jobs.append(['escalate_pending_leave'])
     if now.minute == 10:
         jobs.append(['prune_recruitment_intake'])
     if (now.hour, now.minute) == (3, 0):
-        jobs += [['clearsessions'], ['redact_outbox'], ['anonymize_candidates'], ['verify_audit_chain']]
+        jobs += [['clearsessions'], ['redact_outbox'], ['anonymize_candidates'], ['clean_onboarding'], ['verify_audit_chain']]
     # Repeated every hour of the day, so a failure or restart at midnight does not skip it.
     if (now.month, now.day, now.minute) == (1, 1, 5):
         jobs.append(['process_leave_year_end', '--year', str(now.year - 1), '--with-q1'])
@@ -29,6 +29,8 @@ def due_jobs(now):
         jobs.append(['credit_leave'])
     if (now.hour, now.minute) in ((0, 20), (9, 20)):  # The second run makes up for a failure or restart at night.
         jobs.append(['credit_special_days'])
+    if (now.hour, now.minute) == (9, 30):
+        jobs.append(['remind_onboarding'])
     if now.day == 1 and now.minute == 15 and now.hour >= 9:
         jobs.append(['remind_retention_review'])  # Sends once a month, however often it runs.
     return jobs

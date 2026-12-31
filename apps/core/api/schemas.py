@@ -15,6 +15,7 @@ class CurrentUserOut(Schema):
     name: str
     role: str
     permissions: list[str]
+    is_joining: bool  # Sees only the onboarding forms.
 
 
 class PendingWorkOut(Schema):

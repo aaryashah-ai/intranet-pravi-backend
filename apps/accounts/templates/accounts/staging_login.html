@@ -33,7 +33,7 @@
     <ul>
       {% for account in accounts %}
       <li><button class="person" name="email" value="{{ account.email }}">
-        <span>{{ account.name }}<br><small>{{ account.job_title|default:"" }}</small></span><small>{{ account.role }}</small>
+        <span>{{ account.name }}<br><small>{% if account.is_joining %}{{ account.email }}{% else %}{{ account.job_title|default:"" }}{% endif %}</small></span><small>{% if account.is_joining %}new joiner{% else %}{{ account.role }}{% endif %}</small>
       </button></li>
       {% endfor %}
     </ul>

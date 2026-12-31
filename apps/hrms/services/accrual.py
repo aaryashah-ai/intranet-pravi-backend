@@ -98,7 +98,8 @@ def run_leave_credit(
     # The ledger forbids zero-day rows, so people whose team earns nothing are left out. A team's own number is for
     # ordinary leave only.
     eligible = [
-        {**emp, "days": days} for emp in employee_queries.list_eligible_employees_for_period(period_start, period_end)
+        {**emp, "days": days} for emp in employee_queries.list_eligible_employees_for_period(
+            period_start, min(period_end, today))  # Nobody gets leave before their first day.
         if (days := rule.days if leave_type_id is not None or emp["team_leave_days"] is None else emp["team_leave_days"]) > 0
     ]
     if policy.get("special") is not None:

@@ -32,7 +32,7 @@ class Checker(HTMLParser):
                 raise HttpError(400, 'Pictures need a public https address')
 
 
-def check(subject, html, *, fields, blocks, needs=()):
+def check(subject, html, *, fields, blocks, needs=(), missing=''):
     """Refuse what would not arrive, and details this reader must not see."""
     if '\n' in subject or '\r' in subject:
         raise HttpError(400, 'Email subjects cannot contain newlines')
@@ -44,7 +44,7 @@ def check(subject, html, *, fields, blocks, needs=()):
         if '{{' in TOKEN.sub('', text):
             raise HttpError(400, 'A placeholder is not written correctly. Write it like {{candidate_name}}')
     if needs and not set(needs) & set(TOKEN.findall(html)):
-        raise HttpError(400, 'Include {{meeting_details}} or {{meeting_link}}, or people cannot join the interview')
+        raise HttpError(400, missing)
     checker = Checker()
     checker.feed(html)
     checker.close()

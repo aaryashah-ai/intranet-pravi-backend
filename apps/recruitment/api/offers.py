@@ -1,6 +1,7 @@
 from uuid import UUID
 from ninja import Router, Status
 from apps.common.authorization import require_permission
+from apps.common.db.rls import with_rls
 from apps.people.services.common import found
 from apps.recruitment.api.workflow_schemas import (
     EmailOut, Joining, OfferAnswer, OfferCall, OfferCallOut, OfferEmail, StepOut,
@@ -34,5 +35,6 @@ def record_answer(request, application_id: UUID, payload: OfferAnswer):
 
 
 @router.post('/applications/{application_id}/joining/', response=StepOut)
+@with_rls
 def record_joining(request, application_id: UUID, payload: Joining):
     return offers.record_joining(request.auth, application_id, payload)

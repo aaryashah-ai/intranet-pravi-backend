@@ -10,6 +10,7 @@ class EncryptedTable:
     table: str
     columns: dict  # Plain column name -> function turning decrypted text back into its API type.
     indexes: dict = field(default_factory=dict)  # Plain column name -> blind index column.
+    once_plain: bool = True  # Rows from before encryption still have a readable column next to the encrypted one.
 
     @property
     def stored(self):
@@ -35,6 +36,8 @@ class EncryptedTable:
             token = row.pop(f'{column}_enc')
             if token is not None:
                 row[column] = convert(crypto.decrypt(token, table=self.table, column=column, row_id=row[id_key]))
+            elif not self.once_plain:
+                row[column] = None
         for index in self.indexes.values():
             row.pop(index, None)
         return row
@@ -53,4 +56,7 @@ SCREENING_CALLS = EncryptedTable('screening_calls', {
     'current_pay': int, 'current_pay_variable': int, 'expected_pay': int, 'expected_pay_variable': int,
     'notes': str, 'other_offers': str, 'reason_for_moving': str,
 })
-TABLES = (EMPLOYEES, CANDIDATES, SCREENING_CALLS)
+ONBOARDINGS = EncryptedTable('onboardings', {'contact_email': str, 'first_password': str}, {'contact_email': 'contact_email_hmac'},
+                             once_plain=False)
+ONBOARDING_ANSWERS = EncryptedTable('onboarding_answers', {'value': str}, once_plain=False)
+TABLES = (EMPLOYEES, CANDIDATES, SCREENING_CALLS, ONBOARDINGS, ONBOARDING_ANSWERS)

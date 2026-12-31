@@ -26,6 +26,7 @@ def test_concurrent_bookings_feedback_and_rescheduling():
                 cursor.execute(sql.SQL('SET search_path TO {},public').format(sql.Identifier(schema)))
                 for name in ('0001_initial','0002_departments_and_audit','0003_google_auth','0004_recruitment_intake','0005_review_and_screening','0006_interviews','0008_interview_sync','0009_data_protection','0027_ats_steps','0028_interview_approval','0029_pay_split','0030_shortlisted_and_hr_scheduling','0034_automatic_emails'):
                     cursor.execute((scripts/(name+'.sql')).read_text(encoding='utf-8'))
+                cursor.execute('ALTER TABLE users ADD COLUMN onboarding_id uuid, ADD COLUMN is_joining boolean NOT NULL DEFAULT false')  # Of 0038.
                 cursor.execute("INSERT INTO users(email,name,role) VALUES ('interviewer@example.test','Synthetic','hr') RETURNING id")
                 user_id=cursor.fetchone()[0]
                 powers={'interviews.take','interviews.schedule'}

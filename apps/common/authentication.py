@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from django.conf import settings
+from ninja.errors import HttpError
 from ninja.security import APIKeyCookie
 
 from apps.accounts.queries import identity_matches
@@ -32,6 +33,7 @@ class AuthenticatedUser:
     name: str
     role: str
     permissions: frozenset[str]
+    joining_id: UUID | None = None  # A new joiner whose forms HR has not verified yet.
 
 
 def authenticate_session(request) -> AuthenticatedUser | None:
@@ -54,13 +56,35 @@ def authenticate_session(request) -> AuthenticatedUser | None:
         email=row["email"],
         name=row["name"],
         role=row["role"],
-        permissions=frozenset(row["permissions"]),
+        permissions=frozenset() if row["joining_id"] else frozenset(row["permissions"]),
+        joining_id=row["joining_id"],
     )
 
 
-class GoogleSessionAuth(APIKeyCookie):
+class AnySessionAuth(APIKeyCookie):
+    """Everybody who signed in, new joiners too. Only for what both need."""
     # APIKeyCookie enforces CSRF on unsafe Ninja requests; a plain callable does not.
     param_name = settings.SESSION_COOKIE_NAME
 
     def authenticate(self, request, key):
         return authenticate_session(request)
+
+
+class GoogleSessionAuth(AnySessionAuth):
+    """The normal case. Until HR has verified them, new joiners get nothing from here."""
+
+    def authenticate(self, request, key):
+        user = authenticate_session(request)
+        if user is not None and user.joining_id:
+            raise HttpError(403, "The intranet opens after HR has verified your onboarding forms")
+        return user
+
+
+class JoinerAuth(AnySessionAuth):
+    """The two forms of a new joiner, only for that person."""
+
+    def authenticate(self, request, key):
+        user = authenticate_session(request)
+        if user is not None and not user.joining_id:
+            raise HttpError(403, "You have no open onboarding forms")
+        return user

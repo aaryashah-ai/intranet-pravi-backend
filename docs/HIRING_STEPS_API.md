@@ -60,6 +60,7 @@ All need `candidates.manage`.
 - `POST /applications/{id}/offer-email/`: `subject`, `body`, optional `template_id` of an `offer` template. It is queued like
   other emails, and can only be sent again after it `failed`.
 - `POST /applications/{id}/offer-answer/`: `answer` is `accepted` or `rejected`, with optional `joining_on` or `reason`.
+  Accepting sends nothing. HR starts the onboarding afterwards ([ONBOARDING_API.md](ONBOARDING_API.md)); `did_not_join` also stops it.
 - `POST /applications/{id}/joining/`: `result` is `date` (plan a date), `joined` (today or earlier) or `did_not_join`.
   Someone who joined stays at `accepted` with `joined_at` set. `has_employee` says whether an employee account was made for them.
 
@@ -88,6 +89,7 @@ step and round, with `count` and the longest waiting candidate. Interviews of to
 | Kinds | Who gets them |
 |---|---|
 | `applied`, `screening`, `callback`, `screened`, `decide`, `offer_call`, `offer_email`, `offer_email_failed`, `offer_answer`, `on_hold`, `joining`, `posting` | The HR in charge of the job |
+| `onboarding_…` | The HR person who started the onboarding, see [ONBOARDING_API.md](ONBOARDING_API.md) |
 | `shortlist` | The manager the resume was sent to |
 | `approval` | The person asked to approve the interview |
 | `schedule` | The HR in charge of the job, and others with `interviews.schedule` for every job |

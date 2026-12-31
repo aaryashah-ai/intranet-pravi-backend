@@ -10,6 +10,7 @@ from apps.common.services.email_html import PraviEmail, render
 from apps.common.services.formatting import to_text
 from apps.common.services.messaging import web_address
 from apps.hrms.services.email_answers import answer_links
+from apps.onboarding.services import emails as onboarding_emails
 from apps.recruitment.integrations.http import ProviderError, body, call
 from apps.recruitment.services.interview_emails import alert_failure
 
@@ -51,8 +52,11 @@ def email_page(message):
 
 def send_email(message):
     to, cc, subject, content = [message['to_email']], message['cc_emails'], message['subject'], text(message)
-    page, answers = email_page(message)
-    content += answers
+    if 'onboarding' in message['data']:
+        subject, page, content = onboarding_emails.finished(message['data'])  # Its link and code exist only from now on.
+    else:
+        page, answers = email_page(message)
+        content += answers
     reply_to = [message['reply_to']] if message.get('reply_to') and not settings.EMAIL_REDIRECT_TO else None
     if settings.EMAIL_REDIRECT_TO:
         subject = f"[For {message['to_email']}] {subject}"

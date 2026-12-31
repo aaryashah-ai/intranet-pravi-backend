@@ -89,6 +89,7 @@ jobs:
           --cov=apps.common.db.rls
           --cov=apps.hrms
           --cov=apps.people
+          --cov=apps.onboarding
           --cov=apps.recruitment
           --cov=apps.common.middleware.private_api
           --cov=apps.common.db.locks

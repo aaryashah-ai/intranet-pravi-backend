@@ -85,12 +85,13 @@ HR is whoever scheduled the interview and the HR owner of the job. Somebody who 
 - Invitations expire when the interview starts. If an address is refused, HR gets a notification and can send it again from the interview.
 - Candidates' replies go to HR. Candidate emails can never contain the reason for a change or a link to the intranet.
 
-People with `templates.edit` can replace the subject and HTML of each email under Email templates, or switch it off. The ten emails, their
+People with `templates.edit` (HR, admins and super admins by default) can replace the subject and HTML of each email under Email templates, or switch it off. The emails, ten for interviews and four for
+onboarding, their
 placeholders and built-in designs are in [automatic_emails.py](../apps/recruitment/services/automatic_emails.py).
 
 | Endpoint under `/api/v1/recruitment/` | What it does |
 |---|---|
-| `GET automatic-emails/` | All ten, with placeholders and built-in design |
+| `GET automatic-emails/` | All of them, with placeholders and built-in design |
 | `PUT automatic-emails/{key}/` | Save `subject`, `html` and `is_active`. Saving the built-in design goes back to it |
 | `POST automatic-emails/{key}/preview/` | The email filled in with invented details |
 | `POST automatic-emails/{key}/test/` | Sends that to the person asking, and nobody else |
