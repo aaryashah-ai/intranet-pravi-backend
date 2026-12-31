@@ -188,6 +188,7 @@ class ApplicationOut(Schema):
     class_12: str | None
     degree: str | None
     masters: str | None
+    skills: list[str]
     resumes: list[ResumeOut] = Field(default_factory=list)
 
 

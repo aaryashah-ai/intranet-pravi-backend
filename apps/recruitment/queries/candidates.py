@@ -1,6 +1,8 @@
 """The only module that writes candidate contact details or looks candidates up by email."""
 from uuid import uuid4
 
+from psycopg.types.json import Jsonb
+
 from apps.common.db.queries import fetch_one
 from apps.common.security.fields import CANDIDATES
 
@@ -18,7 +20,7 @@ def create(values, delete_after, *, consent_at=None, consent_version=None):
     if find(values['email']):
         return None
     candidate_id = uuid4()
-    row = {**{key: values.get(key) for key in PROFILE}, **CANDIDATES.seal(candidate_id, values),
+    row = {**{key: values.get(key) for key in PROFILE}, 'skills': Jsonb(values.get('skills') or []), **CANDIDATES.seal(candidate_id, values),
            'id': candidate_id, 'delete_after': delete_after, 'consent_at': consent_at, 'consent_version': consent_version}
     return fetch_one(f"""INSERT INTO candidates ({','.join(row)}) VALUES ({','.join(['%s'] * len(row))})
         ON CONFLICT (email_hmac) DO NOTHING RETURNING id""", tuple(row.values()))

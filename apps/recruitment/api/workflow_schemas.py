@@ -305,6 +305,7 @@ class ZipResume(Schema):
     class_12: str
     degree: str
     masters: str
+    skills: list[str]
     problem: str | None  # Why this file cannot be added.
     was_read: bool  # False for a scan, or when reading took too long: HR types the details.
     already_applied: bool
@@ -328,6 +329,7 @@ class ImportRow(Input):
 
 
 class ZipPerson(ImportRow):
+    skills: Annotated[list[Name], Field(max_length=50)] = []
     file: Annotated[str, StringConstraints(min_length=1, max_length=1000)]
     referred_by: UUID | None = None
 

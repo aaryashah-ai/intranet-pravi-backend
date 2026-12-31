@@ -123,8 +123,10 @@ requests, so the ZIP is sent twice.
 
 1. `POST /resume-zips/read/`: multipart `job_id` and `file`. Answers `resumes`, one for each file, with `file` (its path in
    the ZIP), `full_name`, `email`, `phone`, `city`, `experience_years`, `notice_period_days`,
-   `class_10`, `class_12`, `degree`, `masters`, `problem` (why it cannot be added, or null), `was_read` and `already_applied`.
+   `class_10`, `class_12`, `degree`, `masters`, `skills` (a list), `problem` (why it cannot be added, or null), `was_read` and `already_applied`.
    The details are guesses and can be empty. A scan or an old `.doc` file has `was_read` false, and HR types the details.
+   `experience_years` counts full-time work only: internships, part-time, freelance and volunteer work are left out, and it is 0 when
+   there is nothing else. A degree that stands under the name instead of under Education is found too.
 2. `POST /resume-zips/`: multipart `job_id`, `request_id`, `channel` (`referral` or `import`), the same `file`, and `people`, a JSON list of `file`, `full_name`,
    `email`, optionally the other details above, and optional `referred_by` (an employee ID, of someone who works here, only for `referral`). Files that are not in
    the list are left out. Answers `added` and `already_applied`, the names of people who applied for this job before.
