@@ -47,7 +47,7 @@
 - **Ambiguity:** Should v1 support half-day (`0.5`) leave applications or full working days only?
 - **Suggested Decision:**
   - **Full working days only in v1** (whole integers `1.00, 2.00, ...`), while keeping `Decimal` / `numeric` arithmetic so half-days can be enabled later without schema changes.
-- **Decision (30 December 2026):** half days are supported. The request says first or second half, without exact times, for a single day, and counts as `0.5`. Birthday leave stays a full day. See [Leave requests](LEAVE_API.md#leave-requests).
+- **Decision (30 December 2026):** half days are supported. The request says first or second half, without exact times, for a single day, and counts as `0.5`. Since 31 December 2026 longer leave can also start at midday on its first day and end at midday on its last. Birthday leave stays a full day. See [Leave requests](LEAVE_API.md#leave-requests).
 
 ### 1.3 Mid-quarter joiners (quarterly credit proration)
 - **Context:** Default credit is `settings.leave_days_per_quarter` (`7` days/quarter) with `period = YYYY-Qn`.

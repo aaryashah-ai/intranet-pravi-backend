@@ -136,6 +136,8 @@ Managers need none of them: they see and decide the leave of their own people. T
     "from_day": "2027-01-11",
     "to_day": "2027-01-12",
     "day_part": "full",
+    "starts_midday": false,
+    "ends_midday": false,
     "reason": "Family event",
     "cc_employee_ids": [],
     "leave_type_id": null,
@@ -146,6 +148,9 @@ Managers need none of them: they see and decide the leave of their own people. T
 - **Half days:** `day_part` is `full` (default), `first_half` or `second_half`. Half a day needs the same `from_day` and
   `to_day`, or it returns 400, and counts as 0.5 days. Both halves of one day can be asked for separately. An approver who is
   away for half a day still counts as available. Birthday leave is always a full day.
+- **Half days in longer leave:** `starts_midday` leaves out the first half of `from_day`, and `ends_midday` the second half of `to_day`.
+  Each saves 0.5 days. They need more than one day, or it returns 400, and stay `false` if that day is a weekend or holiday. The free
+  half can be used for other leave. Half a day in the middle needs its own request.
 - **Submit errors:** 409 if the dates overlap another request; 422 if more days would be unpaid than `accept_unpaid` says.
 - **Who decides:** `GET /leave/approver` returns `employee_id`, `name` and `with_hr` for the next request of the signed-in employee, or
   422 when nobody can. It is the manager, then the head of the department, then HR. Nobody else ever
@@ -227,7 +232,8 @@ this year if left out. It returns 201 with the approved leave.
 - **Part of a request:** `approve` takes `from_day` and `to_day` inside the request, together or not at all. Those days are approved, the
   others are refused, and `decision_note` is required. The request then has the new dates, and `asked_from_day`, `asked_to_day` and
   `asked_days` keep what was asked for. `POST /leave/approvals/{request_id}/calculate-part` returns `working_days` and `unpaid_days`
-  for a part without saving. Half a day cannot be split.
+  for a part without saving. Half a day cannot be split. `starts_midday` and
+  `ends_midday` only stay if that day is approved; one such day alone becomes `second_half` or `first_half`.
 - `decision_note` is optional when approving everything and required when rejecting.
 - Nobody can approve or reject their own leave, including HR.
 - When an employee gets a new manager or department head, their pending requests move to that person, who is

@@ -27,9 +27,9 @@ def _number(days: Decimal) -> str:
 
 
 def _date_span_label(ctx: dict) -> str:
-    dates = _day(ctx["from_day"])
+    dates = _day(ctx["from_day"]) + (" (second half)" if ctx["starts_midday"] else "")
     if ctx["to_day"] != ctx["from_day"]:
-        dates += f" to {_day(ctx['to_day'])}"
+        dates += f" to {_day(ctx['to_day'])}" + (" (first half)" if ctx["ends_midday"] else "")
     half = DAY_PART_LABELS.get(ctx["day_part"])
     return f"{dates}, {half}" if half else dates
 
@@ -41,7 +41,8 @@ def _details(ctx: dict, *, copied: bool = False) -> list[tuple[str, str]]:
     """
     rows = [("Employee", ctx["applicant_name"]), ("Dates", _date_span_label(ctx)), ("Working days", _number(ctx["days"]))]
     if ctx["asked_from_day"] is not None:
-        rows.insert(1, ("Asked for", _date_span_label({**ctx, "from_day": ctx["asked_from_day"], "to_day": ctx["asked_to_day"]})))
+        rows.insert(1, ("Asked for", _date_span_label({
+            "from_day": ctx["asked_from_day"], "to_day": ctx["asked_to_day"], "day_part": None, "starts_midday": False, "ends_midday": False})))
     if ctx["unpaid_days"] and not copied:
         rows.append(("Of these unpaid", _number(ctx["unpaid_days"])))
     return rows

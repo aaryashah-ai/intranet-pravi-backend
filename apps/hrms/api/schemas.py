@@ -143,6 +143,8 @@ class WorkingDayPreviewIn(Schema):
     from_day: Day
     to_day: Day
     day_part: DayPart = "full"
+    starts_midday: bool = False
+    ends_midday: bool = False
     leave_type_id: UUID | None = None
 
 
@@ -200,6 +202,8 @@ class LeaveRequestCreateIn(Schema):
     from_day: Day
     to_day: Day
     day_part: DayPart = "full"  # Half a day needs the same first and last day.
+    starts_midday: bool = False  # Leave of more than one day, from the second half of the first day
+    ends_midday: bool = False  # and until the first half of the last day.
     reason: Text
     cc_employee_ids: Annotated[list[UUID], Field(max_length=10)] = []
 
@@ -235,6 +239,8 @@ class LeaveRequestSummaryOut(Schema):
     from_day: date
     to_day: date
     day_part: DayPart
+    starts_midday: bool
+    ends_midday: bool
     days: Decimal
     status: str
     approver_id: UUID | None  # Null when the leave needed no approval.
@@ -266,6 +272,8 @@ class LeaveRequestDetailOut(Schema):
     from_day: date
     to_day: date
     day_part: DayPart
+    starts_midday: bool
+    ends_midday: bool
     days: Decimal
     reason: str | None  # Hidden from people who are only copied.
     status: str
@@ -351,6 +359,8 @@ class CalendarLeaveItemOut(Schema):
     leave_type: LeaveType | None
     leave_type_name: str | None  # Null for ordinary leave, and for teammates.
     day_part: DayPart | None
+    starts_midday: bool | None
+    ends_midday: bool | None
     days: Decimal | None
     unpaid_days: Decimal | None  # Null for teammates.
     # Both are today when the viewer may only know who is away today. `days` is then null.

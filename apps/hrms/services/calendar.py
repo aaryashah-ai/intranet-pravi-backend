@@ -13,7 +13,7 @@ from apps.common.db.rls import rls_context
 from apps.hrms.queries import calendar as calendar_queries
 from apps.hrms.queries import employees as employee_queries
 from apps.hrms.queries import holidays as holiday_queries
-from apps.hrms.services.leave_rules import FULL_DAY, calculate_working_days, first_day_back, needs_no_approval, today_ist, unpaid_part
+from apps.hrms.services.leave_rules import FULL_DAY, calculate_working_days, first_day_back, needs_no_approval, part_of_day, today_ist, unpaid_part
 from apps.hrms.services.approver import resolve_approver
 from apps.hrms.services.leave_types import requestable
 from apps.hrms.services.requests import attach_details, days_left, days_off
@@ -34,7 +34,8 @@ def describe_approver(actor: AuthenticatedUser) -> dict:
 
 
 def preview_working_days(
-    actor: AuthenticatedUser, *, from_day: date, to_day: date, day_part: str = FULL_DAY, leave_type_id: UUID | None = None,
+    actor: AuthenticatedUser, *, from_day: date, to_day: date, day_part: str = FULL_DAY, starts_midday: bool = False,
+    ends_midday: bool = False, leave_type_id: UUID | None = None,
 ) -> dict:
     """Compute authoritative IST working-day breakdown for a date range, and how much of it would be unpaid."""
     if to_day < from_day:
@@ -43,10 +44,12 @@ def preview_working_days(
         raise HttpError(400, "Date range cannot exceed 366 days")
     if day_part != FULL_DAY and from_day != to_day:
         raise HttpError(400, "Half-day leave is for one day")
+    if (starts_midday or ends_midday) and from_day == to_day:
+        raise HttpError(400, "Leave that starts or ends at midday needs more than one day")
 
     employee = employee_queries.get_employee_by_user_id(actor.id)
     breakdown = calculate_working_days(
-        from_day, to_day, days_off(employee["id"] if employee else None, from_day, to_day), day_part)
+        from_day, to_day, days_off(employee["id"] if employee else None, from_day, to_day), day_part, starts_midday, ends_midday)
 
     requestable(leave_type_id)
     unpaid = unpaid_part(breakdown.working_days, days_left(employee["id"], leave_type_id)) if employee else Decimal(0)
@@ -125,13 +128,14 @@ def get_team_today(actor: AuthenticatedUser, *, team_id: UUID | None = None) -> 
         current = next((row for row in own if row["from_day"] is None or row["from_day"] <= today), None)
         person["away"] = current is not None
         person["leave_type"] = current["leave_type"] if current else None
-        person["day_part"] = current["day_part"] if current else None
+        person["day_part"] = part_of_day(current, today) if current else None
         person["returns_on"] = None
         if current and all(row["from_day"] for row in own):
-            halves = [row["from_day"] for row in own if row["day_part"] != FULL_DAY]
-            # Both halves of one day are a whole day off.
-            whole = [(row["from_day"], row["to_day"]) for row in own
-                     if row["day_part"] == FULL_DAY or halves.count(row["from_day"]) == 2]
+            halves = [day for row in own for day in {row["from_day"], row["to_day"]} if part_of_day(row, day) != FULL_DAY]
+            # Both halves of one day are a whole day off, also when they belong to different leave.
+            half = {day for day in halves if halves.count(day) < 2}
+            whole = [(row["from_day"] + timedelta(days=row["from_day"] in half), row["to_day"] - timedelta(days=row["to_day"] in half))
+                     for row in own]
             if halves.count(today) == 2:
                 person["day_part"] = FULL_DAY
             person["returns_on"] = today if person["day_part"] == "first_half" else first_day_back(today, whole, holidays)
