@@ -151,6 +151,12 @@ def test_quarterly_credit_and_year_end_rollover_idempotency():
     ledger_service.create_correction(hr, employee_id=emp_id, days=Decimal("-8.00"), note="Used 8 days")
     assert ledger_service.get_balance_summary(emp_user)["available_balance"] == Decimal("20.00")
 
+    # Entries are stamped with the real clock. Date them inside 2026, so the result does not depend on the day the test runs.
+    with connection.cursor() as cursor:
+        cursor.execute("ALTER TABLE leave_entries DISABLE TRIGGER USER")
+        cursor.execute("UPDATE leave_entries SET created_at = '2026-12-31'")
+        cursor.execute("ALTER TABLE leave_entries ENABLE TRIGGER USER")
+
     # Rollover 2026 -> 2027: 20 carried becomes 14 + 7 Q1 = 21
     expiry_res, q1_res = accrual_service.run_year_start_rollover(hr, closing_year=2026, today=date(2027, 1, 1))
     assert expiry_res.created_entries == 1
