@@ -10,7 +10,7 @@ WORK_COLUMNS = """e.id, e.user_id, u.name, e.job_title, e.team_id, t.name AS tea
     t.department_id, d.name AS department_name, e.manager_id, e.meeting_provider"""
 PRIVATE_COLUMNS = """e.joined_on, e.left_on, e.application_id, e.phone, e.personal_email,
     e.date_of_birth, e.address, e.emergency_contact_name, e.emergency_contact_phone, e.blood_group,
-    e.wedding_date, """ + ", ".join(
+    e.wedding_date, e.leave_group, """ + ", ".join(
     "e." + column for column in EMPLOYEES.stored)
 JOINS = """FROM employees e JOIN users u ON u.id = e.user_id
     LEFT JOIN teams t ON t.id = e.team_id LEFT JOIN departments d ON d.id = t.department_id """
@@ -20,7 +20,7 @@ YEARLY_DATES = replace(EMPLOYEES, columns={key: EMPLOYEES.columns[key] for key i
 # What people may change on their own record.
 PERSONAL_FIELDS = ("phone", "personal_email", "date_of_birth", "address", "emergency_contact_name",
                    "emergency_contact_phone", "blood_group", "wedding_date")
-PROFILE_FIELDS = ("job_title", "team_id", "manager_id", "meeting_provider", "joined_on", "left_on",
+PROFILE_FIELDS = ("job_title", "team_id", "manager_id", "meeting_provider", "joined_on", "left_on", "leave_group",
                   *PERSONAL_FIELDS)
 WRITE_COLUMNS = (*PROFILE_FIELDS, *EMPLOYEES.stored)
 
@@ -29,6 +29,7 @@ def write_values(employee_id, values):
     # Personal fields are stored encrypted; their original plain columns are always cleared.
     plain = {field: None if field in EMPLOYEES.columns else values.get(field) for field in PROFILE_FIELDS}
     sealed = EMPLOYEES.seal(employee_id, values)
+    plain["leave_group"] = values.get("leave_group") or "consultant"
     return tuple({**plain, **sealed}[column] for column in WRITE_COLUMNS)
 
 

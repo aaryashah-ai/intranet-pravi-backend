@@ -164,6 +164,32 @@ def insert_year_end_expiry_if_absent(
     )
 
 
+# The notes of the corrections that settle_credits makes, each followed by the period. They are how it finds them again.
+LEAVING_NOTE = "Last working day: "
+NOT_COVERED_NOTE = "Not covered by the leave policy: "
+
+
+def list_credits_to_settle(not_covered: list[str]) -> list[dict]:
+    """The ordinary leave credits that may no longer fit: of people with a last working day or outside the policy, and
+    those that were corrected for one of the two before."""
+    return fetch_all(
+        """
+        SELECT * FROM (
+            SELECT c.employee_id, c.period, c.days AS credited, e.joined_on, e.left_on, e.leave_group,
+                COALESCE((SELECT SUM(a.days) FROM leave_entries AS a WHERE a.employee_id = c.employee_id
+                    AND a.kind = 'correction' AND a.leave_type_id IS NULL AND a.note = %s || c.period), 0) AS leaving,
+                COALESCE((SELECT SUM(a.days) FROM leave_entries AS a WHERE a.employee_id = c.employee_id
+                    AND a.kind = 'correction' AND a.leave_type_id IS NULL AND a.note = %s || c.period), 0) AS uncovered
+            FROM leave_entries AS c JOIN employees AS e ON e.id = c.employee_id
+            WHERE c.kind = 'quarter_credit' AND c.leave_type_id IS NULL
+        ) AS credits
+        WHERE left_on IS NOT NULL OR leaving <> 0 OR uncovered <> 0 OR leave_group = ANY(%s)
+        ORDER BY employee_id, period
+        """,
+        (LEAVING_NOTE, NOT_COVERED_NOTE, not_covered),
+    )
+
+
 def insert_correction_entry(
     *,
     employee_id: UUID,

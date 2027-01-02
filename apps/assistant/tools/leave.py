@@ -16,7 +16,8 @@ from apps.common.authorization import has_permission
 from apps.hrms.queries import employees
 from apps.hrms.services import calendar, holidays, ledger, requests
 from apps.hrms.services.approvals import get_approval_detail
-from apps.hrms.services.leave_rules import today_ist
+from apps.hrms.services.leave_rules import today_ist, DEFAULT_SATURDAYS_OFF, is_weekend
+from apps.people.queries.team_settings import get_saturdays_off
 from apps.hrms.services.leave_types import list_types
 from apps.people.services.team_settings import company_view
 
@@ -115,8 +116,8 @@ def show_leave_request(actor, params):
     row = requests.get_request_detail(actor, request_id=params.request_id)
     facts = [('Days', f"{days(row['from_day'], row['to_day'])} ({amount(row['days'])})"), ('Status', row['status'].capitalize()),
              ('Kind', row['leave_type_name']), ('Reason', row['reason']), ('Approver', row['approver_name']), ('Answer', row['decision_note'])]
-    # Without the reason the person was only copied in, so it is not leave of their team.
-    own = row['reason'] is None or row['employee_id'] == employee_id_of(actor)
+    # Someone who was only copied in does not get the unpaid days. It is not leave of their team.
+    own = row['unpaid_days'] is None or row['employee_id'] == employee_id_of(actor)
     card = {'type': 'facts', 'title': f"Leave of {row['employee_name']}", 'href': request_href(row['id'], own=own), 'private': True,
             'rows': [{'label': label, 'value': value} for label, value in facts if value]}
     return Result({'person': row['employee_name'], 'status': row['status'], 'note': 'Shown to the person on a card.'},
@@ -127,9 +128,9 @@ def show_leave_request(actor, params):
 def who_is_away(actor, params):
     feed = calendar.get_calendar_feed(actor, from_day=params.from_day, to_day=params.to_day)
     away = [{'person': row['employee_name'], 'days': days(row['from_day'], row['to_day']), 'status': row['status']}
-            for row in feed['leaves'] if row['status'] in ('approved', 'pending')]
+            for row in feed['leaves'] if row['status'] in ('approved', 'pending') and not row['working']]
     # Birthday and anniversary leave is only said to be leave: the dates are private.
-    away += [{'person': row['employee_name'], 'days': day(row['day']), 'status': 'approved'} for row in feed['birthdays']]
+    away += [{'person': row['employee_name'], 'days': day(row['day']), 'status': 'approved'} for row in feed['birthdays'] if row['on_leave']]
     decides = has_permission(actor, P.LEAVE_REQUESTS_READ) or any(row['access'] == 'manager' for row in feed['people'])
     return Result({'away': away[:100], 'people_visible': len(feed['people']), 'note': 'Only people whose leave this person may see are included.',
                    'holidays': [{'day': day(row['day']), 'name': row['name']} for row in feed['holidays']]}, sources=[TEAM_PAGE if decides else MY_PAGE])
@@ -154,10 +155,10 @@ def leave_rules(actor, params):
     }, sources=[MY_PAGE])
 
 
-def long_breaks(closed, today, use, until):
+def long_breaks(closed, today, use, until, saturdays_off=DEFAULT_SATURDAYS_OFF):
     """Stretches off for `use` days of leave, longest first. A day is off when it is a weekend or a holiday."""
     def off(value):
-        return value.weekday() >= 5 or value in closed
+        return is_weekend(value, saturdays_off) or value in closed
     found, first = {}, today + timedelta(days=1)
     while first <= until:
         if not off(first):
@@ -184,7 +185,7 @@ def plan_time_off(actor, params):
     closed = {row['day']: row['name'] for row in holidays.list_holidays(from_day=today, to_day=until + timedelta(days=30))}
     best = [{'off': days(start, end), 'days_in_a_row': (end - start).days + 1, 'leave_on': [str(value) for value in leave],
              'holidays': sorted({closed[start + timedelta(days=n)] for n in range((end - start).days + 1) if start + timedelta(days=n) in closed})}
-            for start, end, leave in long_breaks(closed, today, params.leave_days, until)[:5]]
+            for start, end, leave in long_breaks(closed, today, params.leave_days, until, get_saturdays_off())[:5]]
     return Result({'best': best}, sources=[MY_PAGE])
 
 

@@ -263,9 +263,7 @@ def test_scheduled_jobs_work_as_the_jobs_role(become, people, settings):
     swept = escalation.run_escalation_sweep(actor_user_id=people['hr'].id)
     assert (len(swept.escalated_request_ids), len(swept.escalated_withdrawal_ids)) == (1, 1)
     assert fetch_one('SELECT COUNT(*) AS n FROM leave_entries')['n'] == 5
-    first = date(today_ist().year, 1, 1)
-    assert special_days.credit_upcoming_days(people['hr'], today=first) == special_days.CreditResult(1, 0, 0)
-    for command in ('credit_special_days', 'prune_recruitment_intake', 'redact_outbox', 'anonymize_candidates', 'verify_audit_chain',
+    for command in ('prune_recruitment_intake', 'redact_outbox', 'anonymize_candidates', 'verify_audit_chain',
                     'encrypt_existing_pii', 'remind_overdue_reviews', 'remind_missing_feedback', 'remind_retention_review',
                     'prune_assistant'):
         call_command(command)
@@ -275,14 +273,19 @@ def test_scheduled_jobs_work_as_the_jobs_role(become, people, settings):
 
 
 def test_leave_documents_stay_with_the_people_involved(become, people):
+    stranger = _make_user(email='stranger@example.test', name='stranger', role='employee')
+    _make_employee(stranger.id)
     become('pravi_app')
     created = submit(people['employee'], cc=[people['ids']['other']],
                      uploads=[SimpleUploadedFile('note.png', b'\x89PNG\r\n\x1a\nIEND')])
     document, = created['documents']
     with rls_context(people['manager'].id):
         assert documents.open_document(people['manager'], document_id=document['id'])['content'].startswith(b'\x89PNG')
-    assert [visible(people[name], 'leave_documents') for name in ('employee', 'manager', 'hr', 'other')] == [1, 1, 1, 0]
-    assert visible(people['other'], 'leave_requests') == 1  # Copied in: the request, not its documents.
+    # "other" is copied in, and reads the request and its documents. The stranger has nothing to do with it.
+    assert [visible(people[name], 'leave_documents') for name in ('employee', 'manager', 'hr', 'other')] == [1, 1, 1, 1]
+    assert visible(stranger, 'leave_documents') == 0
+    with rls_context(people['other'].id):
+        assert documents.open_document(people['other'], document_id=document['id'])['content'].startswith(b'\x89PNG')
     copy = '''INSERT INTO leave_documents (id,request_id,file_name,mime_type,size_bytes,content_sha256,content_enc,uploaded_by)
         VALUES (gen_random_uuid(),'{}','x','image/png',1,'x','x','{}')'''
     with rls_context(people['manager'].id):

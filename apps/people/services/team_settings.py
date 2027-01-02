@@ -61,7 +61,7 @@ def policy_view(company):
             "leave_every": company["leave_next_every"] if waiting else now.every,
             "leave_now": {"days": now.days, "every": now.every,
                           "until": company["leave_next_from"] - timedelta(days=1)} if waiting else None,
-            "leave_next_credit": None if company.get("on_date") else _next_credit(company, today),
+            "leave_next_credit": None if company.get("on_date") or company.get("per_occasion") else _next_credit(company, today),
             "other_way_until": company["starts_on"] - timedelta(days=1)
             if company.get("special") and company["starts_on"] > today else None}
 
@@ -108,8 +108,14 @@ def patch_leave_numbers(actor, changes):
 
 
 def save_company(actor, changes):
-    nonnull(changes, queries.COMPANY_FIELDS)
+    # Without a carry limit every unused day is carried over.
+    nonnull(changes, [field for field in queries.COMPANY_FIELDS if field != "leave_carry_limit"])
     old = queries.get_company()
+    if "saturdays_off" in changes:
+        changes = {**changes, "saturdays_off": sorted(set(changes["saturdays_off"]))}
+        # The working week changes how every day of leave is counted.
+        if changes["saturdays_off"] != old["saturdays_off"]:
+            require_super_admin(actor)
     new = {**old, **changes}
     if "leave_days" in changes or "leave_every" in changes:
         new.update(schedule_changes(old, changes))

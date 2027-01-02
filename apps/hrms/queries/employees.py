@@ -28,6 +28,11 @@ def get_employee_by_user_id(user_id: UUID) -> dict | None:
     )
 
 
+def get_leave_group(employee_id: UUID) -> str:
+    """Whether the leave policy covers them, see leave_rules."""
+    return fetch_one("SELECT leave_group FROM employees WHERE id = %s", (employee_id,))["leave_group"]
+
+
 def get_employee_for_update(employee_id: UUID) -> dict | None:
     """Lock the employee row so concurrent balance/credit operations serialize per employee."""
     return fetch_one(
@@ -58,6 +63,7 @@ def list_eligible_employees_for_period(period_start: date, period_end: date) -> 
             e.user_id,
             e.joined_on,
             e.left_on,
+            e.leave_group,
             {TEAM_LEAVE_NUMBERS}
         FROM employees AS e
         JOIN users AS u ON u.id = e.user_id

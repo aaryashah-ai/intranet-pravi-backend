@@ -178,3 +178,25 @@ def test_the_database_asks_for_the_same_permission_as_the_api():
         "SELECT qual, with_check FROM pg_policies WHERE schemaname='public'"))
     asked += ' '.join(row['body'] for row in fetch_all("SELECT prosrc AS body FROM pg_proc WHERE proname LIKE 'app\\_%%'"))
     assert not [key for key in P.OLD if f"'{key}'" in asked]
+
+
+@pytest.mark.parametrize('role', ['employee', 'hr', 'admin', 'super_admin', 'created'])
+def test_everybody_has_their_own_leave_and_profile_whatever_the_role(role):
+    """It comes with the account and not with a permission, so nobody can forget to tick it. The role page shows it as ticked."""
+    from datetime import timedelta
+    from apps.people.services.common import today
+    someone = person(role='employee' if role == 'created' else role)
+    if role == 'created':
+        made = fetch_one("INSERT INTO roles (name,created_by) VALUES ('Nothing ticked',%s) RETURNING id", (someone.user_id,))['id']
+        execute('UPDATE users SET custom_role_id=%s WHERE id=%s', (made, someone.user_id))
+    if role != 'super_admin':
+        person(*with_needs(P.LEAVE_APPROVE), role='super_admin')  # Somebody who can decide it.
+    day = today() + timedelta(days=7)
+    day += timedelta(days=(7 - day.weekday()) % 7)  # A Monday.
+    asked = send(someone, 'post', HRMS + '/leave/requests', {'from_day': str(day), 'to_day': str(day), 'reason': 'Trip', 'accept_unpaid': 1})
+    assert asked.status_code == 201, asked.content
+    assert someone.get(f"{HRMS}/leave/requests/{asked.json()['id']}").status_code == 200
+    assert send(someone, 'post', f"{HRMS}/leave/requests/{asked.json()['id']}/cancel").status_code == 200
+    for path in ('/leave/balance', '/leave/types', '/leave/settings', '/holidays'):
+        assert someone.get(HRMS + path).status_code == 200, path
+    assert send(someone, 'patch', PEOPLE + '/employees/me/', {'phone': '+91 00000 00001'}).status_code == 200

@@ -27,12 +27,6 @@ def test_leave_escalation_runs_on_weekdays_only():
     assert ['escalate_pending_leave'] not in due_jobs(datetime(2027, 1, 3, 10, 30, tzinfo=IST))
 
 
-def test_birthday_and_anniversary_days_are_credited_every_day():
-    for day in (1, 2, 3):
-        assert ['credit_special_days'] in due_jobs(datetime(2027, 1, day, 0, 20, tzinfo=IST))
-    assert ['credit_special_days'] not in due_jobs(datetime(2027, 1, 1, 12, 20, tzinfo=IST))
-
-
 def test_retention_reminder_runs_on_the_first_of_the_month():
     assert ['remind_retention_review'] in due_jobs(datetime(2027, 2, 1, 9, 15, tzinfo=IST))
     assert ['remind_retention_review'] not in due_jobs(datetime(2027, 2, 2, 9, 15, tzinfo=IST))

@@ -70,11 +70,11 @@ def request_href(request_id, own=True):
     return f'/leave/requests/{request_id}' if own else f'{APPROVALS}/{request_id}'
 
 
-def working_days(first, count, closed=()):
+def working_days(first, count, closed=(), off=lambda day: day.weekday() >= 5):
     """The next days from first on that are not a weekend or in closed."""
     found = []
     while len(found) < count:
-        if first.weekday() < 5 and first not in closed:
+        if not off(first) and first not in closed:
             found.append(first)
         first += timedelta(days=1)
     return found

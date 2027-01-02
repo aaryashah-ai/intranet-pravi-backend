@@ -65,6 +65,13 @@ def list_special_days(
     )
 
 
+def days_of_type(employee_id: UUID, leave_type_id: UUID, year: int) -> Decimal:
+    """The days of one leave type that wait or are approved, of requests that start in this year."""
+    return fetch_one("""SELECT COALESCE(SUM(days), 0) AS days FROM leave_requests
+        WHERE employee_id = %s AND leave_type_id = %s AND status IN ('pending', 'approved')
+          AND EXTRACT(YEAR FROM from_day) = %s""", (employee_id, leave_type_id, year))["days"]
+
+
 def insert_special_leave(
     *, employee_id: UUID, leave_type: str, reason: str, day: date, approver_id: UUID, credited_by: UUID,
 ) -> dict:

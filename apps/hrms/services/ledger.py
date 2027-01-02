@@ -20,6 +20,7 @@ from apps.hrms.queries import requests as request_queries
 from apps.hrms.queries import settings as settings_queries
 from apps.hrms.services import notifications
 from apps.hrms.services.leave_rules import (
+    is_covered,
     ALLOWED_LEDGER_KINDS,
     CREDIT_MONTHS,
     LEAVE_MANAGE_PERMISSION,
@@ -30,7 +31,7 @@ from apps.hrms.services.leave_rules import (
     summarize_ledger,
     today_ist,
 )
-from apps.hrms.services.leave_types import list_with_balance, requestable
+from apps.hrms.services.leave_types import list_per_occasion, list_with_balance, requestable
 from apps.hrms.services.special_days import describe_special_days
 from apps.people.queries.team_settings import get_company
 
@@ -122,6 +123,8 @@ def get_balance_summary(actor: AuthenticatedUser, *, employee_id: UUID | None = 
     company = get_company()
     rule = credit_rule(company, today_ist())
     credit_days = rule.days if policy["team_leave_days"] is None else policy["team_leave_days"]
+    if not is_covered(employee_queries.get_leave_group(target["id"])):
+        credit_days = Decimal(0)
     return {
         "employee_id": target["id"],
         "leave_is_active": company["leave_is_active"],
@@ -129,7 +132,7 @@ def get_balance_summary(actor: AuthenticatedUser, *, employee_id: UUID | None = 
         "annual_entitlement": quantize_days(credit_days * 12 / CREDIT_MONTHS[rule.every]),
         "credit_days": quantize_days(credit_days),
         "credit_every": rule.every,
-        "carry_limit": quantize_days(int(policy["leave_carry_limit"])),
+        "carry_limit": None if policy["leave_carry_limit"] is None else quantize_days(int(policy["leave_carry_limit"])),
         "total_credited": summary.total_credited,
         "total_taken": summary.total_taken,
         "total_expired": summary.total_expired,
@@ -138,6 +141,7 @@ def get_balance_summary(actor: AuthenticatedUser, *, employee_id: UUID | None = 
         "remaining_after_pending": summary.remaining_after_pending,
         "unpaid_days": summary.unpaid_days,
         "types": _type_balances(balances, types, target["id"]),
+        "occasion_types": list_per_occasion(target["id"]),
         **(describe_special_days(target["id"]) if sees_dates else {"birthday_leave": None, "anniversary_leave": None}),
     }
 
@@ -197,6 +201,8 @@ def create_correction(
     if own and current_actor(actor).role != "super_admin":
         raise HttpError(403, "Another leave manager must correct your own balance")
     leave_type = requestable(leave_type_id)
+    if leave_type is not None and leave_type["per_occasion"]:
+        raise HttpError(400, f"{leave_type['name']} leave has no balance")
     if request_id is not None:
         request = request_queries.get_leave_request_for_update(request_id)
         if request is None or request["employee_id"] != employee_id:

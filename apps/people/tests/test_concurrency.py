@@ -30,6 +30,8 @@ def test_concurrent_reporting_changes_cannot_create_mutual_manager_loop():
                     cursor.execute((schema_dir / script).read_text(encoding="utf-8"))
                 # From 0021, which also needs tables that are not here.
                 cursor.execute("ALTER TABLE employees ADD COLUMN wedding_date date, ADD COLUMN wedding_date_enc text")
+                # From 0048.
+                cursor.execute("ALTER TABLE employees ADD COLUMN leave_group text NOT NULL DEFAULT 'consultant'")
                 operator, first, second = uuid4(), uuid4(), uuid4()
                 for user_id, role in ((operator, "super_admin"), (first, "employee"), (second, "employee")):
                     cursor.execute("INSERT INTO users (id, email, name, role) VALUES (%s, %s, 'Test', %s)",

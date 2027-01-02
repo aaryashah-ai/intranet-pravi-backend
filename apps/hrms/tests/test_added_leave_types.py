@@ -78,7 +78,8 @@ def test_only_someone_with_the_access_adds_renames_and_removes(people, boss):  #
     for key in P.expand({'leave.types'}):  # Passed on.
         execute(GRANT, (people['hr'].id, boss.id, key))
     assert browser(people['hr']).delete(address).status_code == 204
-    assert [row['name'] for row in browser(people['employee']).get(API + 'leave/types').json() if not row['special']] == []
+    assert [row['name'] for row in browser(people['employee']).get(API + 'leave/types').json()
+            if not row['special'] and not row['per_occasion']] == []
     actions = {row['action'] for row in fetch_all("SELECT action FROM audit_events WHERE entity='leave_types'")}
     assert actions == {'leave_type.created', 'leave_types.updated', 'leave_type.removed'}
 
@@ -166,7 +167,8 @@ def test_the_first_days_come_now_or_with_the_next_period(people, boss, on):  # n
     daily(on, (2028, 4, 11), (2028, 7, 1), (2028, 7, 2))
     assert credits(people, now['id']) == [('2028-Q2', 6), ('2028-Q3', 6)]
     assert credits(people, later['id']) == [('2028-Q3', 6)]
-    shown = {row['name']: row['leave_next_credit'] for row in leave_types.list_types() if not row['special']}
+    shown = {row['name']: row['leave_next_credit'] for row in leave_types.list_types()
+             if not row['special'] and not row['per_occasion']}
     assert shown == {'Now': date(2028, 10, 1), 'Later': date(2028, 10, 1)}
 
 
@@ -208,7 +210,10 @@ def test_a_missed_or_moved_day_is_made_up_without_giving_days_to_new_people(peop
     execute("INSERT INTO employees (user_id,job_title,joined_on,phone,personal_email,address) VALUES (%s,'x','2028-01-12','x','x','x')", (boss.id,))
     team_settings.patch_leave_numbers(people['hr'], {'leave_credit_day': 10})
     daily(on, (2028, 1, 23), (2028, 2, 10))
-    assert fetch_one("SELECT COUNT(*) AS n FROM leave_entries WHERE kind='quarter_credit'")['n'] == given
+    # Someone who joined during the quarter gets their part of it, once: 80 of its 91 days.
+    assert fetch_one("SELECT COUNT(*) AS n FROM leave_entries WHERE kind='quarter_credit'")['n'] == given + 1
+    assert fetch_one("SELECT days FROM leave_entries e JOIN employees p ON p.id=e.employee_id WHERE p.user_id=%s",
+                     (boss.id,))['days'] == 6
 
 
 def test_the_new_year_credit_waits_for_its_day(people, boss, on):  # noqa: F811

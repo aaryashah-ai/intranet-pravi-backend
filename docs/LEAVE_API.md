@@ -66,6 +66,17 @@ Managers need none of them: they see and decide the leave of their own people. T
   `PATCH` changes the company's numbers: `leave_days`, `leave_every` (`month`, `quarter`, `half_year` or `year`),
   `leave_credit_day`, `leave_carry_limit` and `escalate_after_days`. A new schedule starts when the current period ends; until then `settings`
   shows it as the next one. It returns 409 while a team has its own number of days.
+- **Working days:** Sunday is off, and so are the Saturdays in `saturdays_off`, counted 1 to 5 within the month. It starts as
+  `[2, 4]` (leave policy 4.2) and only a super admin changes it. It applies to requests sent from then on. Escalation still
+  counts Monday to Friday. The calendar returns `saturdays_off` too.
+- **Who the policy covers:** an employee's `leave_group` is `consultant`, `support` (HR, Admin or Finance), `intern` (3 months
+  or more) or `short_intern`. `support` and `short_intern` get no credits, no birthday or anniversary day and no leave without
+  a balance except maternity. Their personal leave requests are unpaid beyond what is in their balance. The next daily run
+  takes back what the current period gave them. No intern may ask for work from home. Only a super admin changes their own.
+- `leave_carry_limit` is `null` when every unused day is carried over, as the leave policy says for personal leave (5.1.3).
+- Someone who joins during a period gets ordinary leave for the part of it they work, to the nearest half day, with the next
+  daily run. When someone has a last working day, that run works out their period again in the same way (5.1.5); days taken
+  beyond it leave the balance below zero.
 - `leave_credit_day` is 1 to 28, in the first month of each period. `leave_next_credit` is the next date. If the day is moved to one
   that has passed, days not given yet come with the next daily run in that month. After that month they wait for the next period.
 - `balance` takes an optional `employee_id` query parameter. It and `dashboard` include `birthday_leave` and
@@ -90,6 +101,13 @@ Managers need none of them: they see and decide the leave of their own people. T
 | `GET /leave/types/removed` | [routes.py](../apps/hrms/api/routes.py) | [leave_types.py](../apps/hrms/services/leave_types.py) | Any signed-in user |
 | `DELETE /leave/types/ordinary` and `POST …/ordinary/restore` | [routes.py](../apps/hrms/api/routes.py) | [leave_types.py](../apps/hrms/services/leave_types.py) | `leave.types` |
 
+- Ordinary leave is what the leave policy calls personal leave.
+- **Bereavement, paternity and maternity leave** have `per_occasion` true: no balance and no credits. People ask for them when
+  the occasion comes, and they are approved like other leave. `leave_days` is the most days each time, and 0 sets no number.
+  None of those days are unpaid. A balance lists them in `occasion_types`. Only their name and days change.
+- **Work from home** is at most 6 days at a time (`leave_days`) and 12 a year (`year_limit`). Nobody counts as away for it:
+  the calendar marks it `working`, and their requests to decide do not move to HR. **Comp off** is 1 day at a time.
+- Sick leave is personal leave (5.1), so there is no separate type for it.
 - The list has every type except ordinary leave, which is in `settings`. `special` is `birthday` or `anniversary` for those two, and
   `null` for added types such as sick leave.
 - **Birthday and wedding anniversary** start with `on_date` true: one day off on the [date itself](#birthday-leave), and
@@ -120,7 +138,7 @@ Managers need none of them: they see and decide the leave of their own people. T
 | `POST /leave/requests/{request_id}/withdrawals` | [routes.py](../apps/hrms/api/routes.py) | [withdrawals.py](../apps/hrms/services/withdrawals.py) | Applicant, for approved leave that has not started |
 | `POST /leave/withdrawals/{withdrawal_id}/approve` | [approve_leave_withdrawal](../apps/hrms/api/routes.py#L209) | [withdrawals.py](../apps/hrms/services/withdrawals.py) | The approver; `leave.approve` if it moved to HR |
 | `POST /leave/withdrawals/{withdrawal_id}/reject` | [reject_leave_withdrawal](../apps/hrms/api/routes.py#L215) | [withdrawals.py](../apps/hrms/services/withdrawals.py) | Same as approve |
-| `GET /leave/documents/{document_id}/content` | [get_leave_document](../apps/hrms/api/routes.py#L220) | [documents.py](../apps/hrms/services/documents.py) | As for the request, without CC recipients |
+| `GET /leave/documents/{document_id}/content` | [get_leave_document](../apps/hrms/api/routes.py#L220) | [documents.py](../apps/hrms/services/documents.py) | As for the request, CC recipients included |
 | `POST /leave/birthdays` | [routes.py](../apps/hrms/api/routes.py) | [special_days.py](../apps/hrms/services/special_days.py) | `leave.manage`, never for themselves |
 
 - **List filters:** `scope` (`mine`, `team` or `all`), `employee_id` (with `team` or `all`), `status`, `leave_type`, `from_day`, `to_day`, `limit`, `offset`.
@@ -161,7 +179,7 @@ Managers need none of them: they see and decide the leave of their own people. T
   before this rule and that still waits is decided by someone else. The database allows this for super admins only.
 - **Birthday and anniversary leave** cannot be requested. See [below](#birthday-leave).
 - **Limits:** `reason` and notes up to 1,000 characters, 10 CC recipients, 366 days.
-- **Detail for CC recipients** has `reason` and `decision_note` as `null`, and empty `documents` and `history`.
+- **Detail for CC recipients** has the `reason` and the `documents`, with `decision_note` as `null` and an empty `history`. Emails to them hold neither.
 - **Cancel** takes an optional `note`. Taking back approved leave returns the days to the balance, once.
 - **Withdrawing approved leave** needs an answer. The applicant sends a `reason`; the leave stays approved until the
   approver decides, and the days come back when they approve. Only one withdrawal can wait at a time. It moves to HR after
@@ -199,24 +217,29 @@ Supporting files such as a medical certificate. They are optional.
 
 ### Birthday leave
 
-This is how it works while `on_date` is set for the [leave type](#leave-types). The same rules apply to the wedding anniversary. The daily job `credit_special_days` gives both days on the date itself, once a
-year. On a weekend or holiday there is no day off that year. If the person already has leave that day, the job skips it and
-tells the people with `leave.manage`. For exceptions they credit it with `POST /leave/birthdays` and `{"employee_id": "…", "leave_type": "birthday", "year": 2027}`. `year` is this year or the next, and
-this year if left out. It returns 201 with the approved leave.
+One day a year, for the birthday **or** the wedding anniversary (leave policy 5.2). The person takes it on the date itself,
+without anyone's approval, and it is not carried over. This is how it works while `on_date` is set for the
+[leave type](#leave-types).
 
+- `GET /leave/own-day?day=` says what a day means for the person asking: `leave_type` (`birthday`, `anniversary` or `null`),
+  `status` and `used_on`. `status` is `none` for other days, `available`, `used`, `day_off` (weekend or holiday), `has_leave`
+  or `closed`.
+- `POST /leave/own-day` with `{"day": "…"}` takes it. It returns 201 with approved leave that has no approver. Nobody is sent
+  anything. They may cancel it themselves until the day before.
+- For someone who cannot take it, the people who change balances give it with `POST /leave/birthdays` and
+  `{"employee_id": "…", "leave_type": "birthday", "year": 2027}`. The employee is told.
 - The day off is the exact date; 28 February for someone born on 29 February. The balance does not change.
-- The employee is notified, and their manager and HR see the day off in the calendar. Other colleagues do not. On the dashboard,
-  `celebrations` shows everyone the birthdays and anniversaries of the next 30 days, never the year.
-- Leave across a credited birthday does not count that day.
-- Only someone else with `leave.manage` can take it back, with the normal cancel endpoint.
+- The calendar shows everyone the birthday or anniversary. Only the person and those who manage their leave see that they
+  are on leave for it. On the dashboard, `celebrations` shows everyone those of the next 30 days, never the year.
+- Leave across a day that was taken does not count it.
 
 | Status | Reason |
 |---|---|
-| 400 | Another year |
-| 403 | No `leave.manage`, or their own birthday |
+| 400 | Another year, when given for someone |
+| 403 | No `leave_balances.update`, or giving it to themselves |
 | 404 | No such employee |
-| 409 | Already credited for that year, the employee has leave that day, or the policy does not give the date itself that year |
-| 422 | No date of birth, a weekend or holiday, or not employed on that day |
+| 409 | The day of that year is already used, there is leave on that date, or the policy does not give the date itself |
+| 422 | Not their birthday or anniversary, no date on record, a weekend or holiday, too long ago, or not employed on that day |
 
 ## Approvals
 
@@ -232,7 +255,8 @@ this year if left out. It returns 201 with the approved leave.
 - **Part of a request:** `approve` takes `from_day` and `to_day` inside the request, together or not at all. Those days are approved, the
   others are refused, and `decision_note` is required. The request then has the new dates, and `asked_from_day`, `asked_to_day` and
   `asked_days` keep what was asked for. `POST /leave/approvals/{request_id}/calculate-part` returns `working_days` and `unpaid_days`
-  for a part without saving. Half a day cannot be split. `starts_midday` and
+  for a part without saving. A request for one full day can be approved as half of it, with `day_part` `first_half` or
+  `second_half` and that day as `from_day` and `to_day`. Half a day cannot be split. `starts_midday` and
   `ends_midday` only stay if that day is approved; one such day alone becomes `second_half` or `first_half`.
 - `decision_note` is optional when approving everything and required when rejecting.
 - Nobody can approve or reject their own leave, including HR.
@@ -290,8 +314,9 @@ Emails that ask for a decision have two buttons, for requests, withdrawals, and 
 - Each calendar item has `access`: `own`, `teammate`, `manager` or `hr`. `leave_type`, `day_part` and `days` are
   `null` when the viewer may not see them. If they may only know who is away today, `from_day` and `to_day` are both today.
 - `people` lists everyone whose leave the viewer may see, themselves included, also people without leave in the range.
-- `birthdays` lists credited birthdays and anniversaries of the viewer and of the people whose leave they manage; `leave.requests` gets everyone's:
-  `employee_id`, `employee_name`, `leave_type` and `day`. They are not in `leaves`.
+- `birthdays` lists the birthdays and anniversaries of everyone in `people`: `employee_id`, `employee_name`, `leave_type`,
+  `day` and `on_leave`. `on_leave` is true for a day that was taken, and only the person and those who manage their leave get
+  it. They are not in `leaves`.
 - `team-today` returns `day` and `people`: the viewer's team and the people they manage. `away` is true during
   approved leave, and `day_part` says for how much of it. `returns_on` is today for a first half; otherwise it is the next working day without leave, or `null` if the dates are hidden. People with `leave.requests` can pass
   `team_id` to see any team. People whose leave the viewer may not see are left out, so do not show them as present.

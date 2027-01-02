@@ -25,7 +25,7 @@ class SpecialLeaveOut(Schema):
     """This year's birthday or wedding anniversary leave."""
 
     # day_off: on a weekend or holiday, so there is none this year. too_early: the wedding was this year.
-    status: Literal["credited", "not_credited", "day_off", "no_date_of_birth", "no_wedding_date", "too_early", "on_birthday"]
+    status: Literal["credited", "not_credited", "day_off", "no_date_of_birth", "no_wedding_date", "too_early", "on_birthday", "other_taken"]
     day: date | None  # This year's day. Never the year of birth or of the wedding.
 
 
@@ -44,6 +44,23 @@ class BirthdayOut(Schema):
     leave_type: SpecialLeaveType
 
 
+class CalendarBirthdayOut(BirthdayOut):
+    on_leave: bool  # They take the day off. Only the person and those who manage their leave are told.
+
+
+class OwnDayOut(Schema):
+    """What choosing a day means for the one asking, when it is their birthday or wedding anniversary."""
+
+    leave_type: SpecialLeaveType | None
+    status: Literal["none", "available", "used", "day_off", "closed", "has_leave"]
+    used_on: date | None
+
+
+class OwnDayIn(Schema):
+    model_config = {"extra": "forbid"}
+    day: Day
+
+
 class TypeBalanceOut(Schema):
     leave_type_id: UUID
     name: str
@@ -55,6 +72,15 @@ class TypeBalanceOut(Schema):
     unpaid_days: Decimal
 
 
+class OccasionTypeOut(Schema):
+    """A leave type without a balance."""
+
+    leave_type_id: UUID
+    name: str
+    days: float  # The most each time. 0 sets no number.
+    year_left: float | None  # Of this year's limit. Null without one.
+
+
 class LeaveTypeOut(Schema):
     """A leave type next to ordinary leave. The numbers mean the same as in the leave policy."""
 
@@ -62,12 +88,15 @@ class LeaveTypeOut(Schema):
     name: str
     special: SpecialLeaveType | None  # Set for birthday and wedding anniversary.
     on_date: bool  # One day off on the date itself. The numbers below are for when that is switched off.
+    per_occasion: bool  # No balance: leave_days is the most days each time, and 0 sets no number.
+    standard: Literal["bereavement", "maternity", "paternity", "wfh", "comp_off"] | None  # A type of the policy.
+    year_limit: float | None  # Most days in a calendar year.
     other_way_until: date | None  # on_date was changed, and what was chosen before counts until this day.
     leave_days: float
     leave_every: LeaveEvery
     leave_now: LeaveNowOut | None
     leave_credit_day: int
-    leave_next_credit: date | None  # Null with on_date, because everyone has their own date.
+    leave_next_credit: date | None  # Null with on_date or per_occasion.
     leave_carry_limit: int
 
 
@@ -79,6 +108,7 @@ class LeaveTypePatch(Schema):
     leave_credit_day: CreditDay | None = None
     leave_carry_limit: Annotated[int, Field(strict=True, ge=0, le=120)] | None = None
     on_date: Annotated[bool, Field(strict=True)] | None = None  # Only for birthday and wedding anniversary.
+    year_limit: Annotated[float, Field(strict=True, ge=0, le=366, multiple_of=0.5)] | None = None  # Only where there is one.
 
 
 class LeaveTypeIn(Schema):
@@ -104,7 +134,7 @@ class LeaveBalanceOut(Schema):
     annual_entitlement: Decimal
     credit_days: Decimal  # Given each month, quarter, half year or year, as credit_every says.
     credit_every: LeaveEvery
-    carry_limit: Decimal
+    carry_limit: Decimal | None  # Null carries every unused day over.
     total_credited: Decimal
     total_taken: Decimal
     total_expired: Decimal
@@ -113,6 +143,7 @@ class LeaveBalanceOut(Schema):
     remaining_after_pending: Decimal
     unpaid_days: Decimal  # Of approved leave.
     types: list[TypeBalanceOut]  # The numbers above are ordinary leave.
+    occasion_types: list[OccasionTypeOut]
     # Null when only the balance may be seen, or when it is not given on the date itself this year.
     birthday_leave: SpecialLeaveOut | None
     anniversary_leave: SpecialLeaveOut | None
@@ -151,6 +182,7 @@ class WorkingDayPreviewIn(Schema):
 class LeavePartIn(Schema):
     from_day: Day
     to_day: Day
+    day_part: DayPart = "full"  # A half, for a request of one full day.
 
 
 class LeavePartOut(Schema):
@@ -275,7 +307,7 @@ class LeaveRequestDetailOut(Schema):
     starts_midday: bool
     ends_midday: bool
     days: Decimal
-    reason: str | None  # Hidden from people who are only copied.
+    reason: str | None
     status: str
     approver_id: UUID | None  # Null when the leave needed no approval.
     approver_name: str | None
@@ -318,6 +350,7 @@ class LeaveApproveRequestIn(LeaveApproveIn):
     """With both days only that part is approved, and decision_note says why."""
     from_day: Day | None = None
     to_day: Day | None = None
+    day_part: DayPart = "full"  # A half, for a request of one full day.
 
 
 class LeaveEmailAnswerIn(Schema):
@@ -368,6 +401,7 @@ class CalendarLeaveItemOut(Schema):
     to_day: date
     status: str
     access: LeaveAccess
+    working: bool  # Work from home: they are at work, not away.
     documents: list[LeaveDocumentOut]  # Only those the viewer may open.
     withdrawal: LeaveWithdrawalOut | None
 
@@ -396,10 +430,11 @@ class TeamTodayOut(Schema):
 class LeaveCalendarOut(Schema):
     from_day: date
     to_day: date
+    saturdays_off: list[int]  # Which Saturdays of a month are off: 1 to 5.
     holidays: list[HolidayOut]
     # Everyone whose leave can appear here, also those without leave in these days.
     people: list[CalendarPersonOut]
-    birthdays: list[BirthdayOut]
+    birthdays: list[CalendarBirthdayOut]
     leaves: list[CalendarLeaveItemOut]
 
 

@@ -27,8 +27,6 @@ def due_jobs(now):
     # Every day, because the leave policy decides on which day leave is given. A missed day is made up for the next day.
     if (now.hour, now.minute) in ((0, 6), (9, 6)):
         jobs.append(['credit_leave'])
-    if (now.hour, now.minute) in ((0, 20), (9, 20)):  # The second run makes up for a failure or restart at night.
-        jobs.append(['credit_special_days'])
     if (now.hour, now.minute) == (9, 30):
         jobs.append(['remind_onboarding'])
     if now.day == 1 and now.minute == 15 and now.hour >= 9:
