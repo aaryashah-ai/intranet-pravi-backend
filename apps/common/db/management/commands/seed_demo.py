@@ -224,10 +224,10 @@ class Command(BaseCommand):
         for number, (login, name, role, title, team, manager, joined, born, blood_group) in enumerate(people, 1):
             employee = {
                 'job_title': title, 'joined_on': joined,
-                'manager_id': self.employees.get(manager), 'phone': f'+91 00000 {number:05}',
+                'manager_id': self.employees.get(manager), 'phone': f'+91 90000 {number:05}',
                 'personal_email': f'{login}@example.com', 'date_of_birth': born, 'blood_group': blood_group,
-                'address': f'{number} Demo Street, Ahmedabad', 'emergency_contact_name': 'Demo Contact',
-                'emergency_contact_phone': f'+91 00000 {number + 100:05}',
+                'address': f'{number} Demo Street, Ahmedabad', 'emergency_contact_name': 'Demo Contact', 'emergency_contact_relation': 'Father',
+                'emergency_contact_phone': f'+91 90000 {number + 100:05}',
             }
             if role == 'super_admin':
                 self.users[login] = self.owner.id
@@ -348,7 +348,7 @@ class Command(BaseCommand):
         applications = {}
         for index in {row[4] for row in CANDIDATES}:
             rows = [(number, ImportRow(
-                full_name=name, email=f"{name.lower().replace(' ', '.')}@example.com", phone=f'+91 00000 {number + 200:05}',
+                full_name=name, email=f"{name.lower().replace(' ', '.')}@example.com", phone=f'+91 90000 {number + 200:05}',
                 city=city, experience_years=years, notice_period_days=30, degree=degree).model_dump(), None)
                 for number, (name, city, years, degree, job, _) in enumerate(CANDIDATES, 2) if job == index]
             imports.persist(hr, created[index], uuid4(), False, rows, f'demo-{index}')

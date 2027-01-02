@@ -76,7 +76,7 @@ tester who is signed in as the person in `[For …]`.
 |---|---|---|
 | Interview scheduled, moved, cancelled | Candidate, interviewers, HR | After `sync_interviews` has booked the change in Google Calendar, so the link is always there |
 | Feedback pending | Interviewer | Each working day after the reminder time (10:00), for interviews that ended before it |
-| Feedback overdue | Super admin, other admins in copy | Once for each interview, 48 hours after it ended without feedback. Only on working days after the reminder time |
+| Feedback overdue | The job's hiring manager; its HR owner; the super admin with other admins in copy | Once each for each interview, the set hours after it ended without feedback (12, off and 24 at first). Only on working days after the reminder time |
 
 HR is whoever scheduled the interview and the HR owner of the job. Somebody who has two parts gets one email. The rules:
 

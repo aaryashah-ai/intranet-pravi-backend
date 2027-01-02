@@ -20,7 +20,8 @@ HR = '/api/v1/onboarding/'
 WELCOME = '/api/v1/welcome/'
 FORMS = '/api/v1/my-onboarding/'
 DETAILS = {'name': 'Ananya Rao', 'date_of_birth': '1996-01-28', 'phone': '+91 98765 43210', 'address': '7 Lake View Road',
-           'emergency_contact_name': 'Kiran Rao', 'emergency_contact_phone': '+91 98765 00000', 'blood_group': 'O+'}
+           'emergency_contact_name': 'Kiran Rao', 'emergency_contact_relation': 'Father', 'emergency_contact_phone': '+91 98765 00000',
+           'blood_group': 'O+'}
 
 
 @pytest.fixture(autouse=True)

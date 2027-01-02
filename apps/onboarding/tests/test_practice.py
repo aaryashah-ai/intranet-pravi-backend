@@ -256,6 +256,10 @@ def test_somebody_who_was_not_hired_in_the_ats(hr):
     assert same.status_code == 409 and 'is already open' in same.json()['detail']
 
 
+def test_no_address_is_made_from_a_name_of_one_word(hr):
+    assert hr[1].get(f'{HR}address/', {'full_name': 'Madonna'}).json()['email'] is None
+
+
 def test_a_used_address_is_refused_and_another_one_suggested(hr, begin):
     begin()
     path = f'{HR}address/'

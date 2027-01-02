@@ -4,6 +4,7 @@ from ninja.errors import HttpError
 
 from apps.common import permissions as P
 from apps.common.authorization import has_permission, require_permission
+from apps.common.phone import WRONG as WRONG_PHONE, indian_mobile
 from apps.common.services.accounts import require_account_manager
 from apps.hrms.services.reassignment import reassign_pending_requests
 from apps.people.queries import employees, organization, users
@@ -36,6 +37,15 @@ def require_for_changes(actor, changes, old):
         require_permission(actor, P.PERSONAL_UPDATE)
     if not changed or changed - {"left_on", *employees.PERSONAL_FIELDS}:
         require_permission(actor, P.PEOPLE_UPDATE)
+
+
+def check_phones(values, old):
+    """A number that is new or changed has to be an Indian mobile number. One that was saved long ago is not asked about."""
+    for field in ("phone", "emergency_contact_phone"):
+        if values.get(field) and (old is None or old.get(field) != values[field]):
+            if (number := indian_mobile(values[field])) is None:
+                raise HttpError(400, WRONG_PHONE)
+            values[field] = number
 
 
 def validate(values, *, old=None, employee_id=None):
@@ -94,6 +104,8 @@ def create_employee(actor, *, user_id, values, application_id=None, from_joiner=
         raise HttpError(400, "Cannot create a record for an inactive account")
     values = with_manager({"meeting_provider": "google_meet", **values}, role=user["role"])
     validate(values)
+    if not from_joiner:  # Theirs were checked when they typed them.
+        check_phones(values, None)
     if application_id is not None:
         # Knowing that somebody applied is only for people who see candidates.
         require_permission(actor, P.CANDIDATES_READ)
@@ -123,6 +135,7 @@ def patch_employee(actor, employee_id, changes):
     if "team_id" in changes or "manager_id" in changes:
         new = with_manager(new, role=old["role"], employee_id=employee_id)
     validate(new, old=old, employee_id=employee_id)
+    check_phones(new, old)
     employees.update(employee_id, new)
     audit_change(actor, entity="employees", entity_id=employee_id,
                  old={field: old[field] for field in employees.PROFILE_FIELDS},
@@ -141,9 +154,10 @@ def patch_own_record(actor, changes):
         return profile(actor, own=True)
     new = {**old, **changes}
     validate(new, old=old, employee_id=record["id"])
+    check_phones(new, old)
     employees.update(record["id"], new)
     audit_change(actor, entity="employees", entity_id=record["id"],
-                 old={field: old[field] for field in changes}, new=changes)
+                 old={field: old[field] for field in changes}, new={field: new[field] for field in changes})
     return profile(actor, own=True)
 
 

@@ -77,37 +77,39 @@ tick, and do not change:
 
 ### 4.1 The grid
 
+The names are the ones the screens show since `0049_clearer_access_names`. The keys did not change.
+
 A key is always `area.action`: `jobs.read`, `jobs.create`, `jobs.update`, `jobs.delete`. **–** means the action does not exist in the
 product, so no tick is shown.
 
 | Section | Area (key) | See `read` | Add `create` | Change `update` | Remove `delete` |
 |---|---|:-:|:-:|:-:|:-:|
-| People | People (`people`) | ✓ | ✓ | ✓ | ✓ |
-| People | Personal details (`personal_details`) | ✓ | – | ✓ | – |
-| People | Roles of people (`user_roles`) | – | – | ✓ | – |
+| People | Employees (`people`) | ✓ | ✓ | ✓ | ✓ |
+| People | Employees' private details (`personal_details`) | ✓ | – | ✓ | – |
+| People | Assign roles (`user_roles`) | – | – | ✓ | – |
 | People | Departments and teams (`departments`) | ✓ | ✓ | ✓ | ✓ |
 | People | New joiners (`onboarding`) | ✓ | ✓ | ✓ | ✓ |
-| People | Joiner verification (`joiner_verification`) | – | – | ✓ | – |
+| People | Approve new joiners (`joiner_verification`) | – | – | ✓ | – |
 | People | Onboarding form templates (`onboarding_forms`) | ✓ | ✓ | ✓ | ✓ |
-| HRMS | Leave requests of everyone (`leave_requests`) | ✓ | – | – | – |
-| HRMS | Leave approvals (`leave_approvals`) | – | – | ✓ | – |
-| HRMS | Leave balances (`leave_balances`) | ✓ | – | ✓ | – |
+| HRMS | All leave requests (`leave_requests`) | ✓ | – | – | – |
+| HRMS | Approve escalated leave (`leave_approvals`) | – | – | ✓ | – |
+| HRMS | All leave balances (`leave_balances`) | ✓ | – | ✓ | – |
 | HRMS | Leave policy (`leave_policy`) | everyone | – | ✓ | – |
 | HRMS | Leave types (`leave_types`) | everyone | ✓ | ✓ | ✓ |
 | HRMS | Holidays (`holidays`) | everyone | ✓ | ✓ | ✓ |
 | ATS | Jobs (`jobs`) | ✓ | ✓ | ✓ | ✓ |
-| ATS | Candidates (`candidates`) | ✓ | ✓ | ✓ | – |
-| ATS | Offers (`offers`) | ✓ | ✓ | ✓ | – |
-| ATS | Review assignments (`review_assignments`) | – | ✓ | – | – |
-| ATS | My reviews (`my_reviews`) | – | – | ✓ | – |
-| ATS | Interviews (`interviews`) | ✓ | ✓ | ✓ | ✓ |
-| ATS | My interview feedback (`my_interview_feedback`) | – | ✓ | – | – |
-| ATS | Pay and screening calls (`calls`) | ✓ | ✓ (HR only) | – | – |
-| ATS | Confidential feedback (`confidential_feedback`) | ✓ | – | ✓ | – |
-| ATS | Feedback forms (`feedback_forms`) | ✓ | – | ✓ | – |
+| ATS | All candidates (`candidates`) | ✓ | ✓ | ✓ | – |
+| ATS | Offers and joining (`offers`) | ✓ | ✓ | ✓ | – |
+| ATS | Assign reviewers (`review_assignments`) | – | ✓ | – | – |
+| ATS | Act as reviewer (`my_reviews`) | – | – | ✓ | – |
+| ATS | All interviews (`interviews`) | ✓ | ✓ | ✓ | ✓ |
+| ATS | Act as interviewer (`my_interview_feedback`) | – | ✓ | – | – |
+| ATS | Screening calls and salary (`calls`) | ✓ | ✓ (HR only) | – | – |
+| ATS | Confidential interview feedback (`confidential_feedback`) | ✓ | – | ✓ | – |
+| ATS | Interview feedback forms (`feedback_forms`) | ✓ | – | ✓ | – |
 | ATS | Email templates (`email_templates`) | ✓ | ✓ | ✓ | ✓ |
-| Assistant | My assistant (`assistant`) | – | ✓ | – | – |
-| Assistant | Assistant usage (`assistant_usage`) | ✓ | – | – | – |
+| Assistant | Ask Sarthi (`assistant`) | – | ✓ | – | – |
+| Assistant | Ask Sarthi usage (`assistant_usage`) | ✓ | – | – | – |
 
 That is 60 permissions in 26 areas.
 
@@ -117,21 +119,22 @@ These are actions rather than lists of things. Each is an area of its own, so th
 
 | Area and tick | What it allows | Why it is a row of its own |
 |---|---|---|
-| Roles of people: Change | Give or change somebody's role, and make an account with any role except Employee | Giving a role gives power |
-| Joiner verification: Change | Approve a new joiner, which makes the employee record and opens the whole intranet | HR can prepare somebody without being the one who approves |
-| Leave approvals: Change | Approve or reject leave that moved to HR, and take back approved leave | You asked for seeing and approving to be separate |
-| Offers: See | See the offer calls: who called, when, and the result | Goes with the other two |
-| Offers: Add | Log an offer call, and send the offer email | Speaks for the company |
-| Offers: Change | Record the answer, the joining date, and joined or did not join | Ends the hiring |
-| Review assignments: Add | Give resumes to reviewers | Gives work to others |
-| My reviews: Change | Be chosen as a reviewer, and decide on those resumes and approvals | **Only what was given to this person** |
-| My interview feedback: Add | Be chosen as an interviewer, see those interviews, and give feedback | **Only this person's own interviews** |
-| My assistant: Add | Ask Sarthi questions. It gives no access of its own | Every person has it; it can be taken from a created role |
+| Assign roles: Change | Give or change somebody's role, and make an account with any role except Employee | Giving a role gives power |
+| Approve new joiners: Change | Approve a new joiner, which makes the employee record and opens the whole intranet | HR can prepare somebody without being the one who approves |
+| Approve escalated leave: Change | Approve or reject leave that moved to HR, and take back approved leave | You asked for seeing and approving to be separate |
+| Offers and joining: See | See the offer calls: who called, when, and the result | Goes with the other two |
+| Offers and joining: Add | Log an offer call, and send the offer email | Speaks for the company |
+| Offers and joining: Change | Record the answer, the joining date, and joined or did not join | Ends the hiring |
+| Assign reviewers: Add | Give resumes to reviewers | Gives work to others |
+| Act as reviewer: Change | Be chosen as a reviewer, and decide on those resumes and approvals | **Only what was given to this person** |
+| Act as interviewer: Add | Be chosen as an interviewer, see those interviews, and give feedback | **Only this person's own interviews** |
+| Ask Sarthi: Add | Ask Sarthi questions. It gives no access of its own | Every person has it; it can be taken from a created role |
 
-**"My" in the name matters.** Every other tick is about everybody's records. These two never open somebody else's, which is why they are not ticks in
-the Interviews row or in Review assignments. Without the "My", a super admin could think they give access to all reviews.
+**"Act as" in the name matters.** Every other tick is about everybody's records. These two never open somebody else's, which is why they are
+not ticks in the All interviews row or in Assign reviewers. They are what puts a person in the reviewer or interviewer search: Assign
+reviewers only lets somebody hand resumes to others.
 
-The step a candidate is at, such as "Offer sent", is still visible with See candidates, as now. Only the offer calls need See offers.
+The step a candidate is at, such as "Offer sent", is still visible with See all candidates, as now. Only the offer calls need See offers and joining.
 
 ### 4.3 What Remove does
 
@@ -232,34 +235,34 @@ really has in that database**, because a super admin may have changed the built-
 
 | Area | Super admin | Admin | HR | Employee |
 |---|---|---|---|---|
-| People | CRUD | CRUD | CRUD | – |
-| Personal details | RU | RU | RU | – |
-| Roles of people | U | U | U | – |
+| Employees | CRUD | CRUD | CRUD | – |
+| Employees' private details | RU | RU | RU | – |
+| Assign roles | U | U | U | – |
 | Departments and teams | CRUD | CRUD | CRUD | – |
 | New joiners | CRUD | – | CRUD | – |
-| Joiner verification | U | – | U | – |
+| Approve new joiners | U | – | U | – |
 | Onboarding form templates | CRUD | – | CRUD | – |
-| Leave requests of everyone | R | – | R | – |
-| Leave approvals | U | – | U | – |
-| Leave balances | RU | R | RU | – |
+| All leave requests | R | – | R | – |
+| Approve escalated leave | U | – | U | – |
+| All leave balances | RU | R | RU | – |
 | Leave policy | U | – | U | – |
 | Leave types | CUD | – | – | – |
 | Holidays | CUD | CUD | CUD | – |
 | Jobs | CRUD | CRUD | CRUD | – |
-| Candidates | CRU | CRU | CRU | – |
-| Offers | CRU | CRU | CRU | – |
-| Review assignments | C | C | C | – |
-| My reviews | U | – | – | – |
-| Interviews | CRUD | – | CRUD | – |
-| My interview feedback | C | – | – | – |
-| Pay and screening calls | R | – | CR | – |
-| Confidential feedback | RU | RU | RU | – |
-| Feedback forms | RU | RU | RU | – |
+| All candidates | CRU | CRU | CRU | – |
+| Offers and joining | CRU | CRU | CRU | – |
+| Assign reviewers | C | C | C | – |
+| Act as reviewer | U | – | – | – |
+| All interviews | CRUD | – | CRUD | – |
+| Act as interviewer | C | – | – | – |
+| Screening calls and salary | R | – | CR | – |
+| Confidential interview feedback | RU | RU | RU | – |
+| Interview feedback forms | RU | RU | RU | – |
 | Email templates | CRUD | CRUD | CRUD | – |
-| My assistant | C | C | C | C |
-| Assistant usage | R | – | – | – |
+| Ask Sarthi | C | C | C | C |
+| Ask Sarthi usage | R | – | – | – |
 
-An employee who reviews or interviews has My reviews or My interview feedback as additional access, as today.
+An employee who reviews or interviews has Act as reviewer or Act as interviewer as additional access, as today.
 
 Admins and super admins stay limited in two ways that are not ticks: only HR logs calls, and only super admins touch the accounts of admins.
 

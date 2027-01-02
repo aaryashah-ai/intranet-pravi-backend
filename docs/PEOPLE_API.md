@@ -180,7 +180,7 @@ Child teams do not inherit from their parent. [What the two visibility rules mea
 | `POST /employees/` | `people.manage`; employee record for an existing active user |
 | `GET /employees/` | `people.manage`; paginated private profiles within actor's administration scope |
 | `GET /employees/me/` | Own private profile, or 404 if not yet provisioned |
-| `PATCH /employees/me/` | Own personal details only: phone, personal_email, date_of_birth, address, wedding_date, both emergency contact fields and blood_group |
+| `PATCH /employees/me/` | Own personal details only: phone, personal_email, date_of_birth, address, wedding_date, the emergency contact fields and blood_group |
 | `GET /employees/{employee_id}/` | Own profile or authorized people administrator; otherwise 404 |
 | `PATCH /employees/{employee_id}/` | `people.manage`; update work/personal record within administration scope |
 | `PATCH /employees/me/meeting-preference/` | Own meeting provider only |
@@ -198,7 +198,17 @@ actor ID, role, Google identity, user link or hiring application link is accepte
 Employee creation needs `user_id`, `job_title` and `joined_on`. Optional fields are team,
 manager, meeting_provider (`google_meet`, `zoom`, `in_person`), left_on, phone,
 personal_email, date_of_birth, wedding_date, address, emergency_contact_name,
+emergency_contact_relation (`Father`, `Mother`, `Wife`, `Husband`, `Brother`, `Sister`, `Son`, `Daughter`, `Friend` or `Other`),
 emergency_contact_phone and blood_group (such as `O+`). date_of_birth must be in the past.
+
+**Adding somebody** (`POST /users/` with `employee`): whoever may write private details has to send date_of_birth,
+blood_group and the three emergency contact fields. The wedding date may be left out.
+
+**Company email:** a new one has to end with the company's domain. The site fills in `firstname.lastname`, which can be
+changed. Accounts that exist keep theirs. `/me/` gives the domain as `company_domain`.
+
+**Mobile numbers** are Indian: ten digits starting with 6 to 9, with or without `+91`, kept as `+91 98765 43210`. A number
+saved earlier is only checked when it is changed. The same holds for candidates and the answers of new joiners.
 Dates use `YYYY-MM-DD`; left_on must not precede joined_on. Optional fields can be cleared
 with null; required fields cannot. Leave the application link empty for existing staff.
 The future hiring service owns conversion and linking, rather than a client-supplied ID.

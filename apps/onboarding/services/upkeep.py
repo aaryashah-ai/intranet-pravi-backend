@@ -7,7 +7,7 @@ from django.utils import timezone
 
 from apps.common.queries.messaging import notify
 from apps.common.services.audit import audited_transaction
-from apps.onboarding.configuration import live
+from apps.onboarding.configuration import is_on, live, practice
 from apps.onboarding.integrations import storage
 from apps.onboarding.queries import files, onboardings as queries
 from apps.onboarding.services import emails
@@ -22,12 +22,9 @@ ORPHAN_AGE = timedelta(days=1)
 
 
 def remind():
-    """Three days before the forms are due, on the day, and then every three days, five times at most. Promised documents once, on their day."""
+    """Three days before the forms are due, on the day, and then every three days, five times at most."""
     if not live():
         return 0
-    for row in queries.promised(today()):
-        notify(dedupe_key=f"onboarding:{row['id']}:promised:{row['later_on']}", user_id=row['user_id'], kind='onboarding',
-               title=f"Please upload this document: {row['label']}", link=emails.PROFILE)
     count = 0
     for onboarding_id in queries.to_remind(today()):
         with transaction.atomic():
@@ -36,6 +33,21 @@ def remind():
                 emails.queue(person, 'reminder')
                 queries.update(onboarding_id, reminders=person['reminders'] + 1, reminded_on=today())
                 count += 1
+    return count
+
+
+def remind_documents():
+    """Every day until they are in, to whoever works here and still owes documents. The first time is when HR verifies them."""
+    if not is_on():
+        return 0
+    count = 0
+    for row in queries.pending_documents(today(), practice()):
+        with transaction.atomic():
+            person = queries.get(row['id'], lock=True)
+            if person['status'] != 'done' or person['reminded_on'] == today():
+                continue
+            emails.ask_for_documents(person, row['user_id'], row['labels'], today())
+            count += 1
     return count
 
 

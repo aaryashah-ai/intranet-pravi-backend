@@ -9,6 +9,7 @@ from ninja.errors import HttpError
 
 from apps.common import permissions as P
 from apps.common.authorization import has_permission, require_permission
+from apps.common.phone import indian_mobile
 from apps.common.queries.messaging import notify
 from apps.common.services.accounts import apply_role_access, require_account_manager
 from apps.common.services.audit import audited_transaction
@@ -21,6 +22,7 @@ from apps.onboarding.services.names import download_name, suggested_address
 from apps.people.queries import employees, users
 from apps.people.services import employees as employee_services
 from apps.people.services.common import found, today, write_transaction
+from apps.people.services.company_email import company_domain
 from apps.people.services.users import check_role, deactivate
 from apps.recruitment.integrations.http import ProviderError
 
@@ -50,10 +52,6 @@ def due_day(joining_on):
 
 
 # ---------- the company address ----------
-def company_domain():
-    return settings.GOOGLE_WORKSPACE_DOMAIN or next(iter(settings.GOOGLE_ALLOWED_DOMAINS), '')
-
-
 def full_address(name):
     email = f'{name.strip().lower()}@{company_domain()}'
     try:
@@ -77,6 +75,19 @@ def candidate_email(actor, application_id):
     return found(queries.candidate(application_id), 'Application')['email']
 
 
+def address_taken(email, contact):
+    """Used here, or in Google Workspace by somebody else. HR cannot change a suggested address, so it has to be free there
+    too. When Google cannot be asked, the account step finds out."""
+    if queries.address_is_used(email, contact_email=contact):
+        return True
+    if not live() or (contact and queries.earlier_login(email, contact)):
+        return False
+    try:
+        return google_directory.find(email) is not None
+    except ProviderError:
+        return False
+
+
 def address(actor, *, name, full_name, application_id):
     """Check one address, or suggest a free one for a name. In live mode Google is asked too."""
     actor = allowed(actor, P.ONBOARDING_CREATE)
@@ -85,7 +96,8 @@ def address(actor, *, name, full_name, application_id):
     def is_used(email):
         return queries.address_is_used(email, contact_email=contact)
     if not name:
-        return {'email': suggested_address(full_name, company_domain(), is_used), 'free': True, 'checked_google': False}
+        suggested = suggested_address(full_name, company_domain(), lambda email: address_taken(email, contact))
+        return {'email': suggested, 'free': True, 'checked_google': False}
     email = full_address(name)
     if is_used(email):
         return {'email': email, 'free': False, 'checked_google': False}
@@ -116,7 +128,7 @@ def start(actor, payload):
             raise HttpError(409, 'Only somebody who accepted an offer can start here')
         if (row := queries.of_application(application_id)) and row['status'] != 'stopped':
             raise HttpError(409, 'The onboarding of this person was already started')
-        phone = candidate['phone']
+        phone = indian_mobile(candidate['phone'])  # Anything else they type themselves.
         values.update(full_name=candidate['full_name'], job_title=candidate['job_title'],
                       contact_email=values['contact_email'] or candidate['email'], joining_on=values['joining_on'] or candidate['joining_on'])
         queries.move_joining(application_id, values['joining_on'])
@@ -162,7 +174,7 @@ def setup(actor, application_id):
         row = queries.candidate(application_id)
         candidate = {'full_name': row['full_name'], 'job_title': row['job_title'], 'contact_email': contact, 'joining_on': row['joining_on'],
                      'suggested_email': suggested_address(row['full_name'], company_domain(),
-                                                          lambda email: queries.address_is_used(email, contact_email=contact))}
+                                                          lambda email: address_taken(email, contact))}
     return {'practice': practice(), 'teams': queries.teams(), 'company_domain': company_domain(), 'candidate': candidate}
 
 
@@ -255,7 +267,7 @@ def check(actor, onboarding_id, *, answer_ids, state, reason):
         # They work here already, so there is no form to send back. It opens under My profile.
         for answer_id in answer_ids:
             notify(dedupe_key=f'onboarding:{answer_id}:again:{timezone.now():%Y%m%d%H%M%S}', user_id=person['user_id'], kind='onboarding',
-                   title=f"Please upload this document again: {known[answer_id]['label']}", link=emails.PROFILE)
+                   title=f"Please upload this document again: {known[answer_id]['label']}", link=emails.DOCUMENTS)
     return result(actor, onboarding_id)
 
 
@@ -307,7 +319,9 @@ def verify(actor, onboarding_id, *, joining_on):
     require_account_manager(actor, person['role'], P.PEOPLE_CREATE)
     check_role(actor, role=person['role'], custom_role_id=None)
     answers = queries.answers(onboarding_id)
-    if any(row['state'] != 'ok' for row in answers if row['is_required'] or row['value'] or row['files'] or row['later_on']):
+    # A document that is not there yet cannot be checked. HR decides to start them without it, and it is asked for daily.
+    if any(row['state'] != 'ok' for row in answers
+           if (row['files'] if row['kind'] == 'file' else row['is_required'] or row['value'] or row['later_on'])):
         raise HttpError(409, 'Check every answer first')
     if not person['login_is_active']:
         raise HttpError(409, 'The account of this person was closed under People')
@@ -330,6 +344,10 @@ def verify(actor, onboarding_id, *, joining_on):
     if person['application_id'] and queries.count_as_joined(person['application_id'], today()):
         audit(actor.id, 'joined', onboarding_id)
     person = queries.get(onboarding_id)
+    # Said at once, so that they know where to go. The daily job goes on from tomorrow.
+    owed = queries.pending_documents(today(), person['is_practice'], onboarding_id)
+    for row in owed:
+        emails.ask_for_documents(person, row['user_id'], row['labels'], today(), actor_id=actor.id)
     if person['manager_id'] and (manager := employees.get_record(person['manager_id'])):
         notify(dedupe_key=f'onboarding:{onboarding_id}:manager', user_id=manager['user_id'], kind='onboarding',
                title=f"{name} joins your team on {emails.day(joining_on)} as {person['job_title']}", link='/leave/team')
@@ -341,6 +359,7 @@ def verify(actor, onboarding_id, *, joining_on):
         emails.would('Employee record created', f'{name}, {place}'),
         emails.would('The whole intranet is open', person['company_email']),
         emails.would_email(person, 'ready'),
+        *([emails.would('A reminder every day until the documents are in', ', '.join(owed[0]['labels']))] if owed else []),
     ])
 
 

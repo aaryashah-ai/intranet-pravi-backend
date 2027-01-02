@@ -20,7 +20,6 @@ from apps.recruitment.services.commands import once
 from apps.recruitment.services.workflow import audit, transition
 
 LOCAL = ZoneInfo('Asia/Kolkata')
-ALERT_AFTER = timedelta(hours=48)
 AGREEMENT = ('Strongly Agree', 'Agree', 'Disagree', 'Strongly Disagree', 'Skipped')
 
 
@@ -586,21 +585,62 @@ def reminder_due(now):
     return due if now>=due else None
 
 
+def overdue_list(rows, link, label):
+    return feedback_block([(r['full_name'],f"{r['job_title']}, {r['round_name']}",f"{day(r['starts_at'])}, with {r['interviewers']}",
+                            web_address(link(r))) for r in rows],label)
+
+
+def candidate_page(row):
+    return f"/recruitment/applications/{row['application_id']}"
+
+
 @transaction.atomic
-def alert_admins():
-    """One email to the super admin, with the other admins in copy, about interviews without feedback for 48 hours. Each is told once."""
+def alert_job_owners():
+    """An email to the manager of each job, and one to its HR owner, about interviews without feedback for the hours
+    set for them. Each hears of an interview once."""
     now = timezone.now().astimezone(LOCAL)
     if not reminder_due(now):
         return 0
-    rows = q.overdue_feedback(now-ALERT_AFTER)
+    hours, count = workflow.settings(), 0
+    # A manager may not open candidates, so their button goes to the start of hiring.
+    for level,field,link,label in (('manager','hiring_manager_id',lambda row: '/recruitment','Open hiring'),
+                                   ('hr','hr_owner_id',candidate_page,'See candidate')):
+        after = hours[f'feedback_{level}_hours']
+        if after is None:
+            continue
+        grouped = defaultdict(list)
+        for row in q.overdue_feedback(now-timedelta(hours=after),level):
+            if row[field]:
+                grouped[row[field]].append(row)
+        for person in q.job_people(level,list(grouped)):
+            rows = grouped[person['key']]
+            message = compose(f'feedback_overdue_{level}',{'recipient_name':person['name'],'pending_count':str(len(rows)),
+                'hours':str(after),'portal_link':web_address('/recruitment'),'feedback_list':overdue_list(rows,link,label)})
+            if message is None:
+                break
+            ids = [str(r['id']) for r in rows]
+            messaging.enqueue(dedupe_key=f"feedback.{level}:{person['user_id']}:{now.isoformat()}",application_id=None,created_by=None,
+                channel='email',to_email=person['email'],cc_emails=[],**message,data={'kind':'feedback_overdue','interview_ids':ids})
+            q.feedback_alerted(ids,now,level)
+            count += len(rows)
+    return count
+
+
+@transaction.atomic
+def alert_admins():
+    """One email to the super admin, with the other admins in copy, about interviews without feedback for the hours set
+    for them. Each is told once."""
+    now = timezone.now().astimezone(LOCAL)
+    after = workflow.settings()['feedback_admin_hours']
+    if after is None or not reminder_due(now):
+        return 0
+    rows = q.overdue_feedback(now-timedelta(hours=after))
     people = q.admins() if rows else []
     if not people or people[0]['role']!='super_admin':
         return 0
     first,*others = people
-    message = compose('feedback_overdue_admin',{'recipient_name':first['name'],'pending_count':str(len(rows)),
-        'portal_link':web_address('/recruitment'),'feedback_list':feedback_block([
-            (r['full_name'],f"{r['job_title']}, {r['round_name']}",f"{day(r['starts_at'])}, with {r['interviewers']}",
-             web_address(f"/recruitment/applications/{r['application_id']}")) for r in rows],'See candidate')})
+    message = compose('feedback_overdue_admin',{'recipient_name':first['name'],'pending_count':str(len(rows)),'hours':str(after),
+        'portal_link':web_address('/recruitment'),'feedback_list':overdue_list(rows,candidate_page,'See candidate')})
     if message is None:
         return 0
     ids = [str(r['id']) for r in rows]

@@ -10,6 +10,8 @@ Email = Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, ma
 ShortText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)]
 LongText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)]
 BloodGroup = Literal["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]
+# How the emergency contact is related to the person.
+Relation = Literal["Father", "Mother", "Wife", "Husband", "Brother", "Sister", "Son", "Daughter", "Friend", "Other"]
 Role = Literal["employee", "hr", "admin", "super_admin"]
 Provider = Literal["google_meet", "zoom", "in_person"]
 T = TypeVar("T")
@@ -63,6 +65,7 @@ class EmployeeFields(Input):
     date_of_birth: date | None = None
     address: LongText | None = None
     emergency_contact_name: ShortText | None = None
+    emergency_contact_relation: Relation | None = None
     emergency_contact_phone: ShortText | None = None
     blood_group: BloodGroup | None = None
     wedding_date: date | None = None
@@ -224,6 +227,7 @@ class EmployeeOut(WorkEmployee):
     date_of_birth: date | None
     address: str | None
     emergency_contact_name: str | None
+    emergency_contact_relation: Relation | None
     emergency_contact_phone: str | None
     blood_group: BloodGroup | None
     wedding_date: date | None
@@ -247,6 +251,7 @@ class EmployeePatch(Input):
     date_of_birth: date | None = None
     address: LongText | None = None
     emergency_contact_name: ShortText | None = None
+    emergency_contact_relation: Relation | None = None
     emergency_contact_phone: ShortText | None = None
     blood_group: BloodGroup | None = None
     wedding_date: date | None = None
@@ -258,6 +263,7 @@ class OwnRecordPatch(Input):
     date_of_birth: date | None = None
     address: LongText | None = None
     emergency_contact_name: ShortText | None = None
+    emergency_contact_relation: Relation | None = None
     emergency_contact_phone: ShortText | None = None
     blood_group: BloodGroup | None = None
     wedding_date: date | None = None

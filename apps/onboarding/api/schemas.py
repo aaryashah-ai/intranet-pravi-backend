@@ -14,7 +14,8 @@ CompanyName = Annotated[str, StringConstraints(strip_whitespace=True, to_lower=T
 Status = Literal['creating', 'needs_help', 'sent', 'to_verify', 'sent_back', 'done', 'stopped']
 Kind = Literal['text', 'long_text', 'phone', 'date', 'choice', 'file']
 # Where in the employee record the answer goes.
-Fills = Literal['name', 'phone', 'date_of_birth', 'address', 'emergency_contact_name', 'emergency_contact_phone', 'blood_group', 'wedding_date']
+Fills = Literal['name', 'phone', 'date_of_birth', 'address', 'emergency_contact_name', 'emergency_contact_relation',
+                'emergency_contact_phone', 'blood_group', 'wedding_date']
 
 
 FormName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]

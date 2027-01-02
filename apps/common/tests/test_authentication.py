@@ -74,6 +74,7 @@ def test_me_returns_active_user_and_explicit_permissions(client):
         "role": "employee",
         "permissions": sorted(P.expand(["reviews.do"])),
         "is_joining": False,
+        "company_domain": "example.test",
     }
 
 

@@ -171,7 +171,7 @@ def test_nobody_has_documents_while_onboarding_is_off(working, settings):
     assert working[1].client.get(MINE).json() == []
 
 
-def test_a_promised_document_is_asked_for_once(live, hr, begin, become):  # noqa: F811
+def test_a_promised_document_is_asked_for_every_day_from_its_day(live, hr, begin, become):  # noqa: F811
     started = begin(names=ALL_FORMS)[1]['joiner']
     create_due()
     joiner = Joiner(started['id'])
@@ -179,13 +179,73 @@ def test_a_promised_document_is_asked_for_once(live, hr, begin, become):  # noqa
     joiner.fill_details()
     joiner.submit()
     assert verify(hr[1], started['id']).status_code == 200
+    assert upkeep.remind_documents() == 0  # Its day has not come.
     execute('UPDATE onboarding_answers SET later_on=current_date WHERE id=%s', (letter['id'],))
     become('pravi_jobs')
-    upkeep.remind()
-    upkeep.remind()
+    assert (upkeep.remind_documents(), upkeep.remind_documents()) == (1, 0)
     become('pravi_app')
     execute('RESET ROLE')
     assert told(joiner.id).count('Please upload this document: Relieving letter') == 1
+
+
+# ---------- documents that are not there ----------
+def owing(hr, begin, missing=2):
+    """Somebody who sends the forms without the last documents, and is verified like that."""
+    started = begin(names=ALL_FORMS)[1]['joiner']
+    create_due()
+    joiner = Joiner(started['id'])
+    required = [row for row in joiner.forms()['answers'] if row['kind'] == 'file' and row['is_required']]
+    for row in required[:-missing]:
+        assert joiner.upload(row).status_code == 200
+    joiner.fill_details()
+    assert joiner.submit().status_code == 200
+    return started, joiner, required[-missing:]
+
+
+def test_a_missing_document_holds_nobody_up(hr, begin):  # noqa: F811
+    started, joiner, missing = owing(hr, begin)
+    page = hr[1].get(f"{HR}{started['id']}/").json()
+    assert page['status'] == 'to_verify'
+    # What is there still has to be checked.
+    assert send(hr[1], 'post', f"{HR}{started['id']}/verify/").status_code == 409
+    there = [row['id'] for row in page['answers'] if row['files'] or row['value']]
+    assert send(hr[1], 'post', f"{HR}{started['id']}/check/", {'answer_ids': there, 'state': 'ok'}).status_code == 200
+    done = send(hr[1], 'post', f"{HR}{started['id']}/verify/")
+    assert done.status_code == 200, done.content
+    assert done.json()['would'][-1]['detail'] == ', '.join(row['label'] for row in missing)
+    assert joiner.client.get('/api/v1/me/').json()['is_joining'] is False
+    assert {row['id'] for row in joiner.client.get(MINE).json() if row['can_change'] and not row['files']} == {row['id'] for row in missing}
+
+
+def test_they_are_asked_every_day_until_the_documents_are_in(hr, begin, monkeypatch):  # noqa: F811
+    started, joiner, missing = owing(hr, begin)
+    page = hr[1].get(f"{HR}{started['id']}/").json()
+    send(hr[1], 'post', f"{HR}{started['id']}/check/", {'answer_ids': [r['id'] for r in page['answers'] if r['files'] or r['value']], 'state': 'ok'})
+    assert send(hr[1], 'post', f"{HR}{started['id']}/verify/").status_code == 200
+    first, second = (row['label'] for row in missing)
+
+    def on(days):
+        monkeypatch.setattr(upkeep, 'today', lambda: today() + timedelta(days=days))
+        return upkeep.remind_documents()
+    asked = f'Please upload these 2 documents: {first}, {second}'
+    assert told(joiner.id).count(asked) == 1  # The moment HR verified them.
+    assert (on(0), on(1), on(1)) == (0, 1, 0)
+    assert told(joiner.id).count(asked) == 2
+    assert upload(joiner, missing[0]).status_code == 200
+    assert on(2) == 1 and told(joiner.id)[-1] == f'Please upload this document: {second}'
+    assert upload(joiner, missing[1]).status_code == 200
+    assert on(3) == 0
+
+
+def test_the_daily_email_goes_to_the_company_address_while_documents_are_missing(live, hr, begin, mailoutbox, settings):  # noqa: F811
+    started, joiner, missing = owing(hr, begin, missing=1)
+    page = hr[1].get(f"{HR}{started['id']}/").json()
+    send(hr[1], 'post', f"{HR}{started['id']}/check/", {'answer_ids': [r['id'] for r in page['answers'] if r['files'] or r['value']], 'state': 'ok'})
+    assert send(hr[1], 'post', f"{HR}{started['id']}/verify/").status_code == 200
+    assert upkeep.remind_documents() == 0  # Asked today already.
+    sent = mail('documents', mailoutbox, settings)
+    assert sent.to == ['ananya.rao@example.test'] and sent.subject == 'Your documents are still pending'
+    assert missing[0]['label'] in sent.body and '/settings/documents' in sent.alternatives[0][0]
 
 
 # ---------- wording ----------
@@ -222,6 +282,17 @@ def test_a_switched_off_email_is_not_promised_in_practice(staff, begin, hr):
 
 def test_the_emails_are_hidden_while_onboarding_is_off(staff, settings):
     editor = staff(role='super_admin')[1]
-    assert sum(row['key'].startswith('onboarding_') for row in editor.get(EMAILS).json()) == 4
+    assert sum(row['key'].startswith('onboarding_') for row in editor.get(EMAILS).json()) == 5
     settings.ONBOARDING_MODE = 'off'
     assert not any(row['key'].startswith('onboarding_') for row in editor.get(EMAILS).json())
+
+
+def test_verifying_without_documents_works_for_the_website_role(become, hr, begin):  # noqa: F811
+    started, joiner, missing = owing(hr, begin)
+    page = hr[1].get(f"{HR}{started['id']}/").json()
+    become('pravi_app')
+    checked = [r['id'] for r in page['answers'] if r['files'] or r['value']]
+    assert send(hr[1], 'post', f"{HR}{started['id']}/check/", {'answer_ids': checked, 'state': 'ok'}).status_code == 200
+    assert send(hr[1], 'post', f"{HR}{started['id']}/verify/").status_code == 200
+    execute('RESET ROLE')
+    assert len([title for title in told(joiner.id) if title.startswith('Please upload')]) == 1

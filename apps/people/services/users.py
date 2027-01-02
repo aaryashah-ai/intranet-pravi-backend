@@ -3,12 +3,13 @@ from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from ninja.errors import HttpError
 
-from apps.common.authorization import require_permission
+from apps.common.authorization import has_permission, require_permission
 from apps.common import permissions as P
 from apps.common.services.accounts import (
     apply_role_access, create_account, deactivate_account, require_account_manager, set_user_permissions,
 )
 from apps.people.queries import roles, users
+from . import company_email
 from .common import audit_change, found, nonnull, write_transaction
 from .employees import create_employee
 
@@ -17,6 +18,11 @@ def detail(actor, user_id):
     require_permission(actor, P.PEOPLE_READ)
     row = found(users.get_user(user_id), "User")
     return {**row, "permissions": users.get_permissions(user_id)}
+
+
+# What whoever adds somebody fills in about them. The wedding date is the only one that may be left out.
+NEEDED_PRIVATE = {"date_of_birth": "date of birth", "blood_group": "blood group", "emergency_contact_name": "emergency contact name",
+                  "emergency_contact_relation": "relation with the emergency contact", "emergency_contact_phone": "emergency contact number"}
 
 
 def apply_permissions(actor, user_id, changes):
@@ -56,6 +62,12 @@ def create_person(actor, *, email, name, role, permissions, employee=None, custo
     if (email.rsplit("@", 1)[-1] not in settings.GOOGLE_ALLOWED_DOMAINS
             or email.rsplit("@", 1)[-1] in {"gmail.com", "googlemail.com"}):
         raise HttpError(400, "Use an allowed company email domain")
+    if why := company_email.problem(email):
+        raise HttpError(400, why)
+    # Somebody without the right to write private details could not add anybody if they were asked for.
+    if employee is not None and has_permission(actor, P.PERSONAL_UPDATE):
+        if missing := [label for field, label in NEEDED_PRIVATE.items() if not employee.get(field)]:
+            raise HttpError(400, f"Add the {', '.join(missing)}")
     user_id = create_account(actor, email=email, name=name, role=role, custom_role_id=custom_role_id)
     apply_permissions(actor, user_id, permissions)
     if employee is not None:

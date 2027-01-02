@@ -27,14 +27,14 @@ JOIN = {'google_meet': 'Join with Google Meet', 'zoom': 'Join on Zoom'}
 LABELS = {
     'recipient_name': "Reader's name", 'candidate_name': "Candidate's name", 'job_title': 'Job title', 'round_name': 'Interview round',
     'date': 'Date', 'start_time': 'Start time', 'end_time': 'End time', 'old_date': 'Date before', 'old_start_time': 'Time before',
-    'meeting_details': 'Join button', 'meeting_link': 'Meeting address', 'interviewer_names': 'Interviewers', 'hr_name': 'HR person',
+    'meeting_details': 'Join button', 'meeting_link': 'Meeting address', 'interviewer_names': 'Interviewers', 'hr_name': 'HR person', 'hours': 'Hours since the interview', 'document_list': 'Documents still missing',
     'reason': 'Reason for the change', 'notice': 'What happened', 'portal_link': 'Address in the intranet',
     'joining_date': 'Joining date', 'due_date': 'Forms needed by', 'company_email': 'Company email', 'password_step': 'How they get the password',
     'sign_in_link': 'Address of the sign-in page',
     'feedback_list': 'List of pending forms', 'pending_count': 'Number of pending forms',
 }
 # Whole pieces of HTML, so they cannot stand in a subject.
-BLOCKS = {'meeting_details', 'feedback_list'}
+BLOCKS = {'meeting_details', 'feedback_list', 'document_list'}
 ABOUT = {'recipient_name', 'candidate_name', 'job_title', 'round_name', 'date', 'start_time', 'end_time', 'interviewer_names', 'hr_name'}
 MEETING = {'meeting_details', 'meeting_link'}
 BEFORE = {'old_date', 'old_start_time'}
@@ -64,6 +64,8 @@ def portal(label='Open in the intranet'):
 
 ROUND = (('Job', '{{job_title}}'), ('Round', '{{round_name}}'))
 # Key: (name, reader, placeholders, subject, HTML)
+# What an email about missing feedback can say.
+OVERDUE = {'recipient_name', 'pending_count', 'hours', 'feedback_list', 'portal_link'}
 EMAILS = {
     'scheduled_candidate': ('Interview Scheduled', 'candidate', ABOUT | MEETING, 'Your interview for {{job_title}} on {{date}}',
         letter('Your interview is scheduled', 'Thank you for your interest in Pravi Research. We would like to invite you to an interview.',
@@ -99,9 +101,14 @@ EMAILS = {
         'Interview feedback pending: {{pending_count}}',
         design('Your feedback is needed', 'Hi {{recipient_name}},\n\nThese candidates are waiting for your feedback. HR decides once you have given it.',
                (), '{{feedback_list}}')),
-    'feedback_overdue_admin': ('Feedback Overdue', 'admin', {'recipient_name', 'pending_count', 'feedback_list', 'portal_link'},
-        'Interview feedback overdue for 48 hours: {{pending_count}}',
-        design('Feedback is overdue', 'Hi {{recipient_name}},\n\nMore than 48 hours after these interviews, nobody has filled in the feedback form. '
+    'feedback_overdue_manager': ('Feedback Overdue', 'manager', OVERDUE, 'Interview feedback missing for your job: {{pending_count}}',
+        design('Feedback is missing', 'Hi {{recipient_name}},\n\nMore than {{hours}} hours after these interviews for your job, nobody has filled in '
+               'the feedback form. Please ask the interviewers for it.', (), '{{feedback_list}}')),
+    'feedback_overdue_hr': ('Feedback Overdue', 'hr', OVERDUE, 'Interview feedback missing: {{pending_count}}',
+        design('Feedback is missing', 'Hi {{recipient_name}},\n\nMore than {{hours}} hours after these interviews, nobody has filled in the feedback '
+               'form. The interviewers get a reminder every working day.', (), '{{feedback_list}}')),
+    'feedback_overdue_admin': ('Feedback Overdue', 'admin', OVERDUE, 'Interview feedback overdue for {{hours}} hours: {{pending_count}}',
+        design('Feedback is overdue', 'Hi {{recipient_name}},\n\nMore than {{hours}} hours after these interviews, nobody has filled in the feedback form. '
                'The interviewers get a reminder every working day.', (), '{{feedback_list}}')),
     SIGN_IN: ('Onboarding Started', 'joiner', JOINER | {'password_step', 'sign_in_link'}, 'Welcome to Pravi, your company account is ready',
         design('Welcome to Pravi', 'Hello {{recipient_name}},\n\nWe are happy that you are joining us as {{job_title}}. Your company account is ready.\n\n'
@@ -116,6 +123,9 @@ EMAILS = {
     'onboarding_reminder': ('Forms Still Open', 'joiner', JOINER, 'Your onboarding forms are still open',
         design('Your forms are not complete yet', 'Hello {{recipient_name}},\n\nPlease sign in to the intranet as {{company_email}} and send your forms.',
                (('Needed by', '{{due_date}}'),), portal('Open the forms'), footer='Pravi Research')),
+    'onboarding_documents': ('Documents Pending', 'joiner', JOINER | {'document_list'}, 'Your documents are still pending',
+        design('Please upload your documents', 'Hello {{recipient_name}},\n\nThese documents are still missing. Please upload them under My Profile. '
+               'You will get this reminder every day until they are in.', (), '{{document_list}}' + portal('Upload the documents'), footer='Pravi Research')),
     'onboarding_ready': ('Forms Verified', 'joiner', JOINER, 'Welcome to the Pravi intranet',
         design('The intranet is open for you', 'Hello {{recipient_name}},\n\nThank you, everything is verified. Sign in as {{company_email}}.', (),
                portal('Open the intranet'), footer='Pravi Research')),
@@ -142,6 +152,11 @@ def meeting_block(provider, link):
     return button(link, JOIN[provider]) + paragraphs(link)
 
 
+def list_block(items):
+    return format_html('<ul style="margin:0 0 20px;padding-left:20px;' + SANS + ';font-size:14px;line-height:22px;color:' + INK + '">{}</ul>',
+                       format_html_join('', '<li>{}</li>', ((item,) for item in items)))
+
+
 def feedback_block(rows, label='Give feedback'):
     """rows are (candidate, job and round, when, full address of the page the button opens)."""
     line = ('<tr><td style="padding:12px 16px 12px 0;border-top:1px solid ' + RULE + ';' + SANS + ';font-size:14px;line-height:20px;color:' + SOFT + '">'
@@ -155,7 +170,7 @@ def sample(key, name):
     start = (timezone.now().astimezone(LOCAL) + timedelta(days=3)).replace(hour=11, minute=0)
     link = 'https://meet.google.com/abc-defg-hij'
     form = web_address('/recruitment')
-    overdue = key == 'feedback_overdue_admin'
+    overdue = key.startswith('feedback_overdue')
     return {
         'joining_date': day_only(start), 'due_date': day_only(start), 'company_email': 'asha.sharma@' + (settings.GOOGLE_ALLOWED_DOMAINS or ('example.com',))[0],
         'password_step': 'The first button shows your first password, once', 'sign_in_link': web_address('/welcome'),
@@ -164,7 +179,7 @@ def sample(key, name):
         'old_date': day(start - timedelta(days=1)), 'old_start_time': clock(start + timedelta(hours=4)),
         'meeting_details': meeting_block('google_meet', link), 'meeting_link': link, 'interviewer_names': 'Rohan Mehta and Neha Patel',
         'hr_name': 'Kavya Joshi', 'reason': 'The interviewer is travelling', 'notice': 'This interview has been cancelled.', 'portal_link': form,
-        'pending_count': '2', 'feedback_list': feedback_block([
+        'pending_count': '2', 'hours': '24', 'document_list': list_block(['PAN card', 'Relieving letter']), 'feedback_list': feedback_block([
             ('Asha Sharma', 'Research Associate, Round 1', day(start - timedelta(days=6)) + (', with Rohan Mehta' if overdue else ''), form),
             ('Vikram Rao', 'Campaign Analyst, Round 2', day(start - timedelta(days=7)) + (', with Neha Patel' if overdue else ''), form)],
             'See candidate' if overdue else 'Give feedback'),

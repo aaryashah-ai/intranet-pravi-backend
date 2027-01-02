@@ -32,6 +32,8 @@ def test_concurrent_reporting_changes_cannot_create_mutual_manager_loop():
                 cursor.execute("ALTER TABLE employees ADD COLUMN wedding_date date, ADD COLUMN wedding_date_enc text")
                 # From 0048.
                 cursor.execute("ALTER TABLE employees ADD COLUMN leave_group text NOT NULL DEFAULT 'consultant'")
+                # From 0051.
+                cursor.execute("ALTER TABLE employees ADD COLUMN emergency_contact_relation text, ADD COLUMN emergency_contact_relation_enc text")
                 operator, first, second = uuid4(), uuid4(), uuid4()
                 for user_id, role in ((operator, "super_admin"), (first, "employee"), (second, "employee")):
                     cursor.execute("INSERT INTO users (id, email, name, role) VALUES (%s, %s, 'Test', %s)",
