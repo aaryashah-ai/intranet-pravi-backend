@@ -163,7 +163,8 @@ def test_anonymization_needs_approval_and_removes_details(rejected, admin, setti
     call_command('anonymize_candidates', apply=True)
     assert 'Anonymized 0' in capsys.readouterr().out
     tables = [row['table_name'] for row in fetch_all("""SELECT table_name FROM information_schema.tables
-        WHERE table_schema='public' AND table_type='BASE TABLE' AND table_name NOT IN ('users','email_templates','jobs')""")]
+        WHERE table_schema='public' AND table_type='BASE TABLE'
+        AND table_name NOT IN ('users','email_templates','jobs','permission_areas')""")]  # Access names say "Private".
     everything = dump(*tables)
     for value in ('Synthetic Applicant', 'applicant@example.test', 'Ahmedabad', 'B.Tech', 'Private', 'resume.pdf',
                   CANDIDATES.lookup('email', 'applicant@example.test')):

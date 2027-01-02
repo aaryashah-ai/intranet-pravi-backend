@@ -2,12 +2,18 @@ import json
 from apps.common.db.queries import execute, fetch_all, fetch_one
 
 
+# When each is told of missing feedback, in hours after the interview. None sends nothing.
+FEEDBACK_HOURS = ('feedback_manager_hours', 'feedback_hr_hours', 'feedback_admin_hours')
+
+
 def settings():
-    return fetch_one('SELECT review_hours FROM settings WHERE singleton')
+    return fetch_one(f"SELECT review_hours, {', '.join(FEEDBACK_HOURS)} FROM settings WHERE singleton")
 
 
 def update_settings(values, actor_id):
-    execute('UPDATE settings SET review_hours=%s,updated_by=%s,updated_at=now() WHERE singleton', (values['review_hours'], actor_id))
+    fields = ('review_hours', *FEEDBACK_HOURS)
+    execute(f"UPDATE settings SET {', '.join(f'{field}=%s' for field in fields)},updated_by=%s,updated_at=now() WHERE singleton",
+            (*(values[field] for field in fields), actor_id))
 
 
 def reviewer(employee_id, today):

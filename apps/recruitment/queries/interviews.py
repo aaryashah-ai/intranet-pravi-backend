@@ -304,18 +304,31 @@ def reminder_rows(user_id=None, ended_by=None):
         ORDER BY e.user_id,i.starts_at,i.id''', (ended_by,today(),today(),user_id,user_id))
 
 
-def overdue_feedback(ended_by):
-    """Interviews without feedback that nobody was alerted about. Locked, so two runs never alert twice."""
+# The column that says each was told about an interview: the super admin and admins, the job's manager, its HR owner.
+ALERTED = {'admin': 'feedback_alerted_at', 'manager': 'manager_alerted_at', 'hr': 'hr_alerted_at'}
+
+
+def overdue_feedback(ended_by, level='admin'):
+    """Interviews without feedback that this level was not told about. Locked, so two runs never alert twice."""
+    column = ALERTED[level]
     return fetch_all(f'''SELECT i.id,i.application_id,i.round_name,i.starts_at,c.full_name,j.title AS job_title,
+        j.hiring_manager_id,j.hr_owner_id,
         (SELECT string_agg(u.name,' and ' ORDER BY p.id) FROM interview_panel p JOIN employees e ON e.id=p.interviewer_id
             JOIN users u ON u.id=e.user_id WHERE p.interview_id=i.id) AS interviewers
         FROM interviews i JOIN applications a ON a.id=i.application_id JOIN candidates c ON c.id=a.candidate_id JOIN jobs j ON j.id=a.job_id
-        WHERE {MISSING} AND i.ends_at<=%s AND (i.feedback_alerted_at IS NULL OR i.feedback_alerted_at<i.ends_at)
+        WHERE {MISSING} AND i.ends_at<=%s AND (i.{column} IS NULL OR i.{column}<i.ends_at)
         ORDER BY i.starts_at,i.id FOR UPDATE OF i''', (ended_by,))
 
 
-def feedback_alerted(interview_ids, moment):
-    execute('UPDATE interviews SET feedback_alerted_at=%s WHERE id=ANY(%s::uuid[])', (moment,interview_ids))
+def feedback_alerted(interview_ids, moment, level='admin'):
+    execute(f'UPDATE interviews SET {ALERTED[level]}=%s WHERE id=ANY(%s::uuid[])', (moment,interview_ids))
+
+
+def job_people(level, ids):
+    """Who these jobs name as manager (an employee) or HR owner (an account), while they work here. key is the id the job holds."""
+    key = 'e.id' if level == 'manager' else 'u.id'
+    return fetch_all(f'''SELECT {key} AS key,u.id AS user_id,u.email,u.name FROM users u LEFT JOIN employees e ON e.user_id=u.id
+        WHERE {key}=ANY(%s::uuid[]) AND u.is_active AND (e.left_on IS NULL OR e.left_on>%s) ORDER BY u.id''', (ids, today()))
 
 
 def admins():
