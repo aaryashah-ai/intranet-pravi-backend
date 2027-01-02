@@ -10,6 +10,7 @@ from django.core.management import call_command
 from apps.assistant.configuration import validate_assistant
 from apps.assistant.providers import fake, openai_compatible, provider
 from apps.assistant.providers.base import Answer, ProviderError
+from apps.assistant.queries import summaries as queries
 from apps.assistant.services import limits, resumes, summaries
 from apps.assistant.tests.conftest import URL, ask, only
 from apps.assistant.tools import registry
@@ -58,7 +59,7 @@ def test_every_read_tool_answers(person, submit, admin, setup_interviews):
         'who_is_away': ({'from_day': '2027-01-20', 'to_day': '2027-01-31'}, 'Republic Day'), 'leave_rules': ({}, 'who_approves'),
         'plan_time_off': ({'leave_days': 1}, 'days_in_a_row'), 'find_people': ({'text': 'report'}, 'Every Thing'), 'how_to': ({}, 'feedback-forms'),
         'find_candidates': ({'job': 'engin'}, application_id), 'candidate_details': ({'application_id': application_id}, 'B.Tech'),
-        'pipeline': ({'waiting_more_than_days': 0}, 'Interview scheduled, round 1'), 'list_jobs': ({}, 'Engineering'),
+        'pipeline': ({'waiting_more_than_days': 0}, 'Round 1: Interview Scheduled'), 'list_jobs': ({}, 'Engineering'),
         'list_interviews': ({'from_day': str(first['a']), 'to_day': str(first['b'])}, 'Synthetic Applicant'),
         'show_private_details': ({'application_id': application_id, 'what': 'pay'}, 'Shown'),
     }
@@ -217,6 +218,19 @@ def test_a_saved_summary_is_not_asked_for_again(person, submit, ai, settings, mo
     candidate = fetch_one('SELECT candidate_id FROM applications WHERE id=%s', (application['id'],))['candidate_id']
     assert retention.anonymize(candidate)['summaries'] == 2
     assert fetch_one('SELECT COUNT(*) AS n FROM ai_summaries')['n'] == 0
+
+
+def test_a_saved_summary_is_deleted_after_90_days(setup_interviews):
+    application = setup_interviews['application']
+
+    def texts():
+        return [queries.saved(application['id'], kind, 'x') for kind in ('candidate', 'rounds')]
+    for kind in ('candidate', 'rounds'):
+        queries.save(application['id'], kind, 'x', {'points': [], 'unread': []})
+    execute("UPDATE ai_summaries SET created_at=now()-CASE kind WHEN 'candidate' THEN interval '91 days' ELSE interval '89 days' END")
+    out = StringIO()
+    call_command('prune_assistant', stdout=out)
+    assert 'and 1 summaries' in out.getvalue() and texts() == [None, {'points': [], 'unread': []}]
 
 
 def test_changed_feedback_is_summed_up_again(person, setup_interviews, admin, ai, monkeypatch):

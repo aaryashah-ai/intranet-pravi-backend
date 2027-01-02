@@ -5,12 +5,12 @@ from zoneinfo import ZoneInfo
 
 LOCAL = ZoneInfo('Asia/Kolkata')
 STEPS = {
-    'applied': 'Applied', 'shortlist_pending': 'In review', 'shortlisted': 'Shortlisted', 'screening_pending': 'Pending screening',
-    'screened': 'Screened', 'approval_pending': 'Pending approval', 'schedule_pending': 'Pending scheduling',
-    'scheduled': 'Interview scheduled', 'conducted': 'Interview held', 'feedback_pending': 'Feedback pending',
-    'feedback_submitted': 'Feedback submitted', 'call_pending': 'Offer call to make', 'called': 'Offer call done',
-    'offer_sent': 'Offer rolled out', 'on_hold': 'On hold', 'accepted': 'Offer accepted', 'offer_rejected': 'Offer rejected',
-    'did_not_join': 'Did not join after acceptance', 'rejected': 'Rejected', 'withdrawn': 'Withdrawn',
+    'applied': 'Applied', 'shortlist_pending': 'Under Review', 'shortlisted': 'Shortlisted', 'screening_pending': 'Awaiting Screening',
+    'screened': 'Screening Completed', 'approval_pending': 'Awaiting Approval', 'schedule_pending': 'Awaiting Scheduling',
+    'scheduled': 'Interview Scheduled', 'conducted': 'Awaiting Confirmation', 'feedback_pending': 'Awaiting Feedback',
+    'feedback_submitted': 'Feedback Submitted', 'call_pending': 'Awaiting Offer Call', 'called': 'Offer Call Completed',
+    'offer_sent': 'Offer Sent', 'on_hold': 'On Hold', 'accepted': 'Offer Accepted', 'offer_rejected': 'Offer Declined',
+    'did_not_join': 'No-Show', 'rejected': 'Rejected', 'withdrawn': 'Withdrawn',
 }
 IN_ROUND = ('schedule_pending', 'scheduled', 'conducted', 'feedback_pending', 'feedback_submitted')
 MY_LEAVE, APPROVALS, ATS, JOINERS = '/leave/overview', '/leave/approvals', '/recruitment', '/people/joiners'
@@ -54,7 +54,7 @@ def amount(value):
 
 def step(row):
     name = STEPS.get(row['step'], row['step'])
-    return f"{name}, round {row['round']}" if row.get('round') and row['step'] in IN_ROUND else name
+    return f"Round {row['round']}: {name}" if row.get('round') and row['step'] in IN_ROUND else name
 
 
 def candidate_href(application_id):

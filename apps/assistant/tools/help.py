@@ -15,7 +15,7 @@ GUIDE = (
      'Open a job, choose a step, and open a candidate. The next action is at the bottom of their panel.'),
     (with_any('candidates.manage'), 'Find any candidate', '/recruitment/candidates', 'Search by name or the whole email address.'),
     (with_any('forms.edit'), 'Change the questions of feedback forms', '/recruitment/feedback-forms', 'Changes count for interviews booked later.'),
-    (with_any('jobs.manage'), 'Create a job or change its description', '/recruitment/jobs', 'Choose "New job", or open a job and edit it.'),
+    (with_any('jobs.manage'), 'Create a job or change its description', '/recruitment/jobs', 'Choose "Post a Job", or open a job and edit it.'),
     (with_any('leave.manage'), 'Change leave rules, holidays and kinds of leave', '/leave/config', 'Only on that page, never through the assistant.'),
     (with_any('people.manage'), 'Add people, change roles or access, or deactivate somebody', '/people', 'Only on that page, never through the assistant.'),
 )

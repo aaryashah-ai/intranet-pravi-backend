@@ -265,7 +265,8 @@ def test_scheduled_jobs_work_as_the_jobs_role(become, people, settings):
     first = date(today_ist().year, 1, 1)
     assert special_days.credit_upcoming_days(people['hr'], today=first) == special_days.CreditResult(1, 0, 0)
     for command in ('credit_special_days', 'prune_recruitment_intake', 'redact_outbox', 'anonymize_candidates', 'verify_audit_chain',
-                    'encrypt_existing_pii', 'remind_overdue_reviews', 'remind_missing_feedback', 'remind_retention_review'):
+                    'encrypt_existing_pii', 'remind_overdue_reviews', 'remind_missing_feedback', 'remind_retention_review',
+                    'prune_assistant'):
         call_command(command)
     settings.SMTP_HOST, settings.EMAIL_FROM = 'smtp.example.test', 'intranet@example.test'
     call_command('send_messages')
