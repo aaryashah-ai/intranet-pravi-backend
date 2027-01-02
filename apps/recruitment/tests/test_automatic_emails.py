@@ -270,7 +270,8 @@ def test_reminder_is_for_the_morning_only(setup_interviews, admin, monkeypatch):
     assert f"https://intranet.example.test/recruitment/interviews/{interview['id']}/feedback" in digest['body']
 
 
-def test_admins_are_told_once_when_feedback_is_missing_for_48_hours(setup_interviews, admin, staff, monkeypatch):
+def test_admins_are_told_once_when_feedback_is_missing_for_their_hours(setup_interviews, admin, staff, monkeypatch):
+    execute('UPDATE settings SET feedback_admin_hours=48')
     data = setup_interviews
     other, plain, hr = staff(role='admin'), staff(role='admin'), staff(role='hr')
     execute("DELETE FROM user_permissions WHERE user_id=%s", (plain[0].id,))
@@ -315,6 +316,46 @@ def test_admins_are_not_told_about_feedback_that_is_not_needed(setup_interviews,
     assert service.alert_admins() == 0
 
 
+def test_manager_and_hr_owner_are_told_after_their_own_hours(setup_interviews, admin, staff, monkeypatch):
+    manager, hr = staff(role='employee'), staff(role='hr')
+    person = fetch_one("INSERT INTO employees (user_id,job_title,joined_on) VALUES (%s,'Lead','2020-01-01') RETURNING id",
+                       (manager[0].id,))['id']
+    execute("UPDATE users SET role='super_admin' WHERE id=%s", (admin[0].id,))
+    interview = schedule(admin, setup_interviews)
+    execute('UPDATE jobs SET hiring_manager_id=%s,hr_owner_id=%s', (person, hr[0].id))
+    execute("UPDATE interviews SET starts_at='2026-12-28T08:00+05:30',ends_at='2026-12-28T09:00+05:30' WHERE id=%s", (interview['id'],))
+
+    def at(day, hour):
+        moment = datetime(2026, 12, day, hour, tzinfo=service.LOCAL)
+        monkeypatch.setattr(service.timezone, 'now', lambda: moment.astimezone(utc.utc))
+        return service.alert_job_owners(), service.alert_admins()
+
+    def sent(level):
+        return [r['to_email'] for r in fetch_all('SELECT to_email FROM email_outbox WHERE dedupe_key LIKE %s', (level + ':%',))]
+    assert at(28, 20) == (0, 0)  # 11 hours.
+    assert at(28, 21) == (1, 0)  # The manager after 12. Nobody set a time for HR.
+    assert sent('feedback.manager') == [address(manager[0])] and sent('feedback.hr') == []
+    body = fetch_one("SELECT body FROM email_outbox WHERE dedupe_key LIKE 'feedback.manager:%%'")['body']
+    assert 'More than 12 hours' in body and '/recruitment/applications/' not in body
+    assert at(29, 9) == (0, 1)  # The super admin after 24, and the manager is not told twice.
+    execute('UPDATE settings SET feedback_hr_hours=30,feedback_admin_hours=NULL')
+    assert at(29, 15) == (1, 0) and sent('feedback.hr') == [address(hr[0])]
+
+
+def test_only_a_super_admin_sets_when_each_is_told(admin, staff):
+    url = BASE + 'settings/recruitment/'
+    shown = admin[1].get(url).json()
+    assert [shown[f'feedback_{level}_hours'] for level in ('manager', 'hr', 'admin')] == [12, None, 24]
+
+    def patch(client, **values):
+        return client.patch(url, values, content_type='application/json')
+    assert patch(staff(role='hr')[1], feedback_manager_hours=6).status_code == 403
+    changed = patch(admin[1], feedback_manager_hours=None, feedback_hr_hours=36).json()
+    assert (changed['feedback_manager_hours'], changed['feedback_hr_hours'], changed['feedback_admin_hours']) == (None, 36, 24)
+    assert patch(admin[1], feedback_admin_hours=0).status_code == 422
+    assert patch(admin[1], review_hours=None).status_code == 400
+
+
 # ---------- templates ----------
 
 def draft(key='scheduled_candidate', **changes):
@@ -327,7 +368,7 @@ def put(client, key='scheduled_candidate', **changes):
 
 def test_defaults_are_complete_and_pass_their_own_checks(admin):
     listed = admin[1].get(AUTO).json()
-    assert len(listed) == 15 == len(EMAILS) and not any(e['is_custom'] for e in listed) and all(e['is_active'] for e in listed)
+    assert len(listed) == 17 == len(EMAILS) and not any(e['is_custom'] for e in listed) and all(e['is_active'] for e in listed)
     for item in listed:
         response = admin[1].post(f"{AUTO}{item['key']}/preview/", {'subject': item['subject'], 'html': item['html']}, content_type='application/json')
         assert response.status_code == 200, (item['key'], response.content)

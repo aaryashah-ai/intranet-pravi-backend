@@ -156,10 +156,18 @@ outbox key prevents duplicate daily emails across retries/workers. Transport wor
 must recheck current missing feedback, user eligibility and dates before delivery;
 queued messages must not produce stale reminders after submission or excusal.
 
-The same command writes to the super admin when feedback is still missing 48 hours after an interview ended, with the other
-super admins and the admins who may manage candidates in copy. If there are several super admins, the oldest account is the
-main reader. It goes out on working days after the reminder time, lists everything that became overdue, and names each
-interview once (`interviews.feedback_alerted_at`).
+The same command tells others when feedback is still missing some hours after an interview ended. A super admin sets the hours
+with `PATCH /settings/recruitment/`; `null` sends nothing:
+
+| Setting | Who is told | Starts at |
+|---|---|---|
+| `feedback_manager_hours` | The job's hiring manager | 12 |
+| `feedback_hr_hours` | The job's HR owner | off |
+| `feedback_admin_hours` | The super admin, with the other super admins and the admins who may manage candidates in copy | 24 |
+
+If there are several super admins, the oldest account is the main reader. Each email goes out on working days after the reminder
+time, lists everything that became overdue, and names each interview once to each reader (`manager_alerted_at`,
+`hr_alerted_at`, `feedback_alerted_at`).
 
 The decision after feedback is a move or an offer: see [Hiring steps](HIRING_STEPS_API.md). Rejection does not
 automatically send a rejection email.

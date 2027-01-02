@@ -21,10 +21,17 @@ ReviewStatus = Literal['pending', 'done', 'withdrawn']
 
 class ReviewSettingsPatch(Input):
     review_hours: int | None = Field(None, ge=1, le=720)
+    # Hours after an interview without feedback. Null sends nothing.
+    feedback_manager_hours: int | None = Field(None, ge=1, le=720)
+    feedback_hr_hours: int | None = Field(None, ge=1, le=720)
+    feedback_admin_hours: int | None = Field(None, ge=1, le=720)
 
 
 class ReviewSettingsOut(Schema):
     review_hours: int
+    feedback_manager_hours: int | None
+    feedback_hr_hours: int | None
+    feedback_admin_hours: int | None
 
 
 class ReviewJob(Schema):
@@ -280,7 +287,7 @@ class PlaceholderOut(Schema):
 class AutomaticEmailOut(Schema):
     key: str
     name: str
-    reader: Literal['candidate', 'interviewer', 'hr', 'admin', 'joiner']
+    reader: Literal['candidate', 'interviewer', 'manager', 'hr', 'admin', 'joiner']
     subject: str
     html: str
     is_active: bool
