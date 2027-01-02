@@ -82,7 +82,7 @@ def settle(actor, task, values):
     kept, said, ask = dict(values.get('set', {})), dict(values.get('said', {})), values.get('ask')
     clean, filled, note = {}, [], ''
     for item in task.fields:
-        if not item.when(clean):
+        if not item.when(clean) or (item.skip and not item.find(actor, clean)):
             continue
         value, options, unclear = kept.get(item.key), None, ''
         if value is None and item.key in said:
@@ -136,7 +136,7 @@ def card(actor, row, note=''):
     question, confirm = None, None
     if item := settled['open']:
         options = settled['options'] or item.find(actor, settled['clean'])
-        question = {'key': item.key, 'label': item.label, 'question': item.question, 'kind': item.kind, 'most': item.most,
+        question = {'key': item.key, 'label': item.label, 'question': item.question, 'kind': item.kind, 'most': item.most, 'skip': item.skip,
                     'options': options[:SHOWN], 'more': len(options) > SHOWN or (settled['options'] is not None and bool(item.several))}
     elif preview := settled['preview']:
         confirm = {'button': task.button, 'danger': task.danger, 'warnings': preview.warnings, 'check': fingerprint(settled),

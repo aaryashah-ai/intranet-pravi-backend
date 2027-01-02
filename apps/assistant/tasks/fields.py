@@ -11,6 +11,7 @@ from apps.assistant.tools.words import clock, day, said_day, said_time
 from apps.people.services.common import today
 
 SHOWN = 20
+NOBODY = {'nobody', 'no one', 'none', 'no', 'nobody else', 'no one else'}
 MAX_TEXT = 2000
 
 
@@ -27,6 +28,7 @@ class Field:
     default: Callable | None = None  # (actor, values) -> value
     when: Callable = lambda values: True
     several: str = 'More than one fits “{}”.'  # Said when they were not clear. Empty when the question says enough.
+    skip: str = ''  # The button for choosing nothing. Such a question is only asked while there is something to choose.
     kind = ''
     most = 1
 
@@ -52,6 +54,8 @@ class Choice(Field):
         return named(self.options(actor, values), search, 'label')
 
     def read(self, actor, values, text):
+        if self.skip and text.strip(' .').casefold() in NOBODY:
+            return [{'value': [], 'label': self.skip}]
         everything = self.options(actor, values)
         if self.most == 1:
             return [item for item in everything if item['value'] == text] or named(everything, text, 'label')
@@ -62,6 +66,8 @@ class Choice(Field):
 
     def check(self, actor, values, value):
         chosen = value if isinstance(value, list) else [value]
+        if self.skip and not chosen:
+            return [], self.skip
         known = {item['value']: item for item in self.options(actor, values)}
         if not chosen or len(chosen) > self.most or len(set(map(str, chosen))) != len(chosen) or any(str(item) not in known for item in chosen):
             raise HttpError(409, f'Choose again: {self.label.lower()}')

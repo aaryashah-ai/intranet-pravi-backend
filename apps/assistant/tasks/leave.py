@@ -14,6 +14,7 @@ from apps.hrms.queries import employees as employee_queries
 from apps.hrms.queries import requests as request_queries
 from apps.hrms.services import approvals, calendar, holidays, ledger, requests, withdrawals
 from apps.hrms.services.leave_rules import FULL_DAY, earliest_leave_start, needs_no_approval, today_ist
+from apps.people.queries.employees import colleagues
 
 ORDINARY = 'ordinary'
 PARTS = [option(FULL_DAY, 'Whole day'), option('first_half', 'First half'), option('second_half', 'Second half')]
@@ -88,6 +89,16 @@ def possible_end(actor, values, value):
         raise HttpError(400, 'Leave can last at most 366 days')
 
 
+def others(actor, values):
+    """Who can be told as well, as on the leave form. Nobody is told about leave that needs no approval."""
+    try:
+        approver = calendar.describe_approver(actor)['employee_id']
+    except HttpError:  # The preview says why leave is not possible.
+        return []
+    return [option(row['id'], row['name'], row['job_title']) for row in colleagues(today_ist())
+            if row['user_id'] != actor.id and row['id'] != approver] if approver else []
+
+
 def one_day(values):
     return 'from_day' in values and values['from_day'] == values.get('to_day')
 
@@ -113,7 +124,8 @@ def apply_preview(actor, values):
 def run_apply(actor, draft_id, values, state):
     row = requests.submit_leave_request(
         actor, from_day=date.fromisoformat(values['from_day']), to_day=date.fromisoformat(values['to_day']),
-        day_part=values.get('part', FULL_DAY), leave_type_id=type_id(values), accept_unpaid=Decimal(state['unpaid']), reason=values['reason'])
+        day_part=values.get('part', FULL_DAY), leave_type_id=type_id(values), accept_unpaid=Decimal(state['unpaid']), reason=values['reason'],
+        cc_employee_ids=[UUID(value) for value in values.get('tell', [])])
     return Done('Your leave is approved.' if row['status'] == 'approved' else 'Your request is sent.', request_href(row['id']), 'leave')
 
 
@@ -183,9 +195,11 @@ register(
         Choice('part', 'Part of the day', 'Which part of the day?', options=lambda actor, values: PARTS, when=one_day, several='',
                default=lambda actor, values: FULL_DAY),
         Text('reason', 'Reason', 'What is the reason? Only your approver and HR see it.'),
+        Choice('tell', 'Also tell', 'Who else should know? They see the days, not the reason.', options=others, most=5, skip='Nobody else'),
     ), run_apply, 'You have no kind of leave to ask for.',
         'kind (name of the leave, only if they said one), from_day and to_day (YYYY-MM-DD, the same for one day), part (whole day, first half or '
-        'second half; morning is the first half, afternoon the second; "half" only when they do not say which half), reason (why, only if they said it)',
+        'second half; morning is the first half, afternoon the second; "half" only when they do not say which half), reason (why, only if they said it), '
+        'tell (names of colleagues to tell as well, or "nobody", only if they said it)',
         preview=apply_preview, understand=understand_leave),
     Task('cancel_leave', 'Cancel a leave request', 'Cancel request', (Choice('request', 'Request', 'Which request?', options=to_cancel),),
          run_cancel, 'You have no request that waits for an answer.', 'request (its request_id, from leave_history)', danger=True),

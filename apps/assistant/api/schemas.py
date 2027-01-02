@@ -67,6 +67,7 @@ class QuestionOut(Schema):
     question: str
     kind: Literal['choice', 'date', 'time', 'text']
     most: int
+    skip: str  # The button for choosing nothing. Empty when an answer is needed.
     options: list[OptionOut]
     more: bool  # Searching finds more than these options.
 

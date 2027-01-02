@@ -166,6 +166,25 @@ def test_leave_from_asking_to_the_decision(person, ai):
     assert confirm(member.client, card).json()['status'] == 'done' and count('leave_withdrawals') == 1
 
 
+def test_leave_asks_who_else_to_tell(person):
+    boss, asha, ravi = person('Boss'), person('Asha Rao'), person('Ravi Shah')
+    member, day = person('Member', manager_id=boss.employee_id, balance=5), str(weekday(20))
+    card = begin(member.client, 'apply_leave', from_day=day, to_day=day, reason='Trip')
+    question = card['question']
+    assert (question['key'], question['skip'], card['confirm']) == ('tell', 'Nobody else', None)
+    assert [item['label'] for item in question['options']] == ['Asha Rao', 'Ravi Shah']  # Not the approver, and not themselves.
+    assert reply(member.client, card, 'tell', [str(boss.employee_id)])['question']['key'] == 'tell'
+    nobody = reply(member.client, card, 'tell', [])
+    assert nobody['confirm'] and nobody['filled'][-1]['value'] == 'Nobody else'
+    card = reply(member.client, card, 'tell', [str(asha.employee_id), str(ravi.employee_id)])
+    assert card['filled'][-1]['value'] == 'Asha Rao, Ravi Shah'
+    assert confirm(member.client, card).json()['status'] == 'done' and count('leave_request_cc') == 2
+    later = str(weekday(30))
+    said = begin(member.client, 'apply_leave', from_day=later, to_day=later, reason='Trip', tell='Asha and Ravi')
+    assert said['confirm'] and said['filled'][-1]['value'] == 'Asha Rao, Ravi Shah'
+    assert begin(member.client, 'apply_leave', from_day=later, to_day=later, reason='Trip', tell='No one')['filled'][-1]['value'] == 'Nobody else'
+
+
 def test_refuse_and_cancel_leave(person):
     boss = person('Boss')
     member = person('Member', manager_id=boss.employee_id, balance=9)

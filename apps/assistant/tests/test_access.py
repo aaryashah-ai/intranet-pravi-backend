@@ -135,7 +135,7 @@ def test_leave_of_others_needs_the_same_access_as_on_the_page(person, ai):
     boss = person('Boss Person')
     member = person('Team Member', manager_id=boss.employee_id, balance=10)
     stranger = person('Total Stranger', balance=10)
-    card = begin(member.client, 'apply_leave', from_day='2027-02-01', to_day='2027-02-01', reason='Surgery of a relative')
+    card = begin(member.client, 'apply_leave', from_day='2027-02-01', to_day='2027-02-01', reason='Surgery of a relative', tell='nobody')
     request_id = confirm(member.client, card).json()['result']['href'].rsplit('/', 1)[-1]
     assert use(stranger, 'show_leave_request', request_id=request_id)[0] == 'refused'
     assert use(stranger, 'leave_history', whose='team')[1].data['requests'] == []
@@ -159,7 +159,7 @@ def test_leave_opens_under_my_team_or_under_my_leave(person, ai):
     member = person('Team Member', manager_id=boss.employee_id, balance=10)
     hr = person('HR', 'leave.requests', role='hr')
     copied = person('Copied Colleague')
-    card = begin(member.client, 'apply_leave', from_day='2027-02-01', to_day='2027-02-01', reason='Surgery')
+    card = begin(member.client, 'apply_leave', from_day='2027-02-01', to_day='2027-02-01', reason='Surgery', tell='nobody')
     mine = confirm(member.client, card).json()['result']['href']
     request_id = mine.rsplit('/', 1)[-1]
     team = f'/leave/approvals/{request_id}'
@@ -193,7 +193,7 @@ def test_pages_of_people_are_only_offered_to_those_who_can_open_them(person):
 def test_somebody_elses_conversation_and_task_cannot_be_used(person, ai):
     two = person('Two')
     one = person('One', balance=5, manager_id=two.employee_id)
-    card = begin(one.client, 'apply_leave', from_day='2027-02-01', to_day='2027-02-01', reason='Mine')
+    card = begin(one.client, 'apply_leave', from_day='2027-02-01', to_day='2027-02-01', reason='Mine', tell='nobody')
     conversation = one.client.get(URL + 'conversation/').json()['id']
     assert two.client.get(URL + 'conversation/').json()['id'] is None
     assert only(ask(two.client, 'Go on', conversation_id=conversation), 'error')
@@ -235,7 +235,7 @@ def test_the_database_keeps_conversations_apart_too(person, ai):
     owner = person('Owner', balance=5, manager_id=boss.employee_id)
     execute('SET LOCAL ROLE pravi_app')
     ask(owner.client, 'Only mine')
-    card = begin(owner.client, 'apply_leave', from_day='2027-02-01', to_day='2027-02-01', reason='Mine')
+    card = begin(owner.client, 'apply_leave', from_day='2027-02-01', to_day='2027-02-01', reason='Mine', tell='nobody')
     done = confirm(owner.client, card)
     assert done.status_code == 200 and done.json()['status'] == 'done', done.content
     for table, own in (('ai_conversations', 1), ('ai_messages', 1), ('ai_drafts', 1), ('ai_usage', 1), ('ai_tool_calls', 0)):
