@@ -170,9 +170,9 @@ def run_decide(actor, draft_id, values, state):
     request_id = UUID(values['request'])
     if values['decision'] == 'approve':
         approvals.approve_leave_request(actor, request_id=request_id)
-        return Done('The leave is approved.', request_href(request_id), 'leave')
+        return Done('The leave is approved.', request_href(request_id, own=False), 'leave')
     approvals.reject_leave_request(actor, request_id=request_id, decision_note=values['note'])
-    return Done('The request is refused.', request_href(request_id), 'leave')
+    return Done('The request is refused.', request_href(request_id, own=False), 'leave')
 
 
 register(

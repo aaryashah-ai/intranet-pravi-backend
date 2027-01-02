@@ -1,6 +1,7 @@
 """How to do something in the intranet. Only pages this person can open."""
 from ninja import Schema
 
+from apps.assistant.tools.people import PEOPLE_PAGES
 from apps.assistant.tools.registry import Result, anyone, tool, with_any
 
 HIRING = with_any('candidates.manage', 'reviews.do', 'interviews.take', 'interviews.schedule', 'jobs.manage')
@@ -9,7 +10,8 @@ GUIDE = (
      'Choose "Request leave". Documents such as a medical certificate are added in that form. Open a request to cancel or withdraw it.'),
     (anyone, 'Decide leave requests of the people who report to you', '/leave/approvals',
      'Open a request to approve all or part of it, or to refuse it with a reason.'),
-    (anyone, 'Find colleagues, teams and who reports to whom', '/people/teams', 'Open a team to see its people.'),
+    (anyone, 'See your own team and who reports to whom', '/leave/approvals', 'Open "My team". People who manage a team choose "Structure" there.'),
+    (PEOPLE_PAGES, 'Find teams and who reports to whom', '/people/teams', 'Open a team to see its people.'),
     (HIRING, 'See what waits for you in hiring', '/recruitment', 'Every line opens the candidate or the job.'),
     (HIRING, 'Work on the candidates of a job', '/recruitment/jobs',
      'Open a job, choose a step, and open a candidate. The next action is at the bottom of their panel.'),

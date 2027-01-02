@@ -60,5 +60,7 @@ def my_todo(actor, params):
     if not found:
         return Result({'waiting': [], 'note': 'Nothing waits for this person.'})
     card = {'type': 'list', 'title': 'Pending work', 'items': found}  # the page groups them by kind, like the to-do
+    sources = [{'label': 'Overview', 'href': ATS}] if any(item['kind'] != 'leave' for item in found) else []
+    sources += [{'label': 'My team', 'href': APPROVALS}] if any(item['kind'] == 'leave' for item in found) else []
     return Result({'total': sum(item['count'] for item in found), 'waiting': [{key: item[key] for key in ('title', 'note')} for item in found[:30]]},
-                  cards=[card], sources=[{'label': 'Overview', 'href': ATS}])
+                  cards=[card], sources=sources)

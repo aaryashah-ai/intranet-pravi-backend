@@ -154,6 +154,42 @@ def test_leave_of_others_needs_the_same_access_as_on_the_page(person, ai):
     assert facts['balance_now'] == '10' and 'Surgery' not in registry.as_text(facts)
 
 
+def test_leave_opens_under_my_team_or_under_my_leave(person, ai):
+    boss = person('Boss Person', balance=5)
+    member = person('Team Member', manager_id=boss.employee_id, balance=10)
+    hr = person('HR', 'leave.requests', role='hr')
+    copied = person('Copied Colleague')
+    card = begin(member.client, 'apply_leave', from_day='2027-02-01', to_day='2027-02-01', reason='Surgery')
+    mine = confirm(member.client, card).json()['result']['href']
+    request_id = mine.rsplit('/', 1)[-1]
+    team = f'/leave/approvals/{request_id}'
+    assert mine == f'/leave/requests/{request_id}'
+    execute('INSERT INTO leave_request_cc (leave_request_id, employee_id) VALUES (%s, %s)', (request_id, copied.employee_id))
+
+    def opens(someone, tool, **arguments):
+        result = use(someone, tool, **arguments)[1]
+        card, = result.cards
+        return [card['href']] if 'href' in card else [item['href'] for item in card['items']], [source['label'] for source in result.sources]
+    for someone, whose, page, source in ((member, 'mine', mine, 'My leave'), (boss, 'team', team, 'My team'), (hr, 'everyone', team, 'My team')):
+        assert opens(someone, 'leave_history', whose=whose) == ([page], [source])
+    for someone, page in ((member, mine), (boss, team), (hr, team), (copied, mine)):
+        assert opens(someone, 'show_leave_request', request_id=request_id)[0] == [page]
+    # The boss has no work in hiring, so the overview of hiring is not offered.
+    assert opens(boss, 'my_todo') == ([team], ['My team'])
+    assert use(boss, 'leave_decision_facts', request_id=request_id)[1].sources[0]['href'] == team
+    period = {'from_day': '2027-02-01', 'to_day': '2027-02-02'}
+    assert [use(someone, 'who_is_away', **period)[1].sources[0]['label'] for someone in (member, boss, hr)] == ['My leave', 'My team', 'My team']
+    card = begin(boss.client, 'decide_leave', request='Team Member', decision='approve')
+    assert confirm(boss.client, card).json()['result']['href'] == team
+
+
+def test_pages_of_people_are_only_offered_to_those_who_can_open_them(person):
+    plain, lead = person('Plain Person'), person('Lead Person', 'departments.manage')
+    for someone, can_open in ((plain, False), (lead, True)):
+        assert bool(use(someone, 'find_people', text='Plain')[1].sources) is can_open
+        assert ('/people/teams' in json.dumps(use(someone, 'how_to')[1].data)) is can_open
+
+
 def test_somebody_elses_conversation_and_task_cannot_be_used(person, ai):
     two = person('Two')
     one = person('One', balance=5, manager_id=two.employee_id)

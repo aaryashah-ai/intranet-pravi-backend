@@ -65,8 +65,9 @@ def job_href(job_id):
     return f'/recruitment/jobs/{job_id}'
 
 
-def request_href(request_id):
-    return f'/leave/requests/{request_id}'
+def request_href(request_id, own=True):
+    """One's own leave is under My leave, that of the people one manages or decides for under My team."""
+    return f'/leave/requests/{request_id}' if own else f'{APPROVALS}/{request_id}'
 
 
 def working_days(first, count, closed=()):
