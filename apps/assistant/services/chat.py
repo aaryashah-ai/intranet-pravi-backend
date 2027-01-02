@@ -5,6 +5,7 @@ one for the person, and nothing is open while we wait for the AI.
 """
 import json
 import logging
+import re
 import time
 
 from django.core.serializers.json import DjangoJSONEncoder
@@ -17,6 +18,7 @@ from apps.assistant.services import limits, summaries
 from apps.assistant.services.prompt import system
 from apps.assistant.tasks import engine
 from apps.assistant.tools import every, registry  # noqa: F401
+from apps.assistant.tools.tasks import on_card
 from apps.common.db.rls import rls_context
 from apps.people.services.common import today
 from apps.recruitment.queries import applications
@@ -25,6 +27,10 @@ logger = logging.getLogger(__name__)
 REMEMBER = 12
 TROUBLE = 'Something went wrong. Try again.'
 NO_ANSWER = 'I have no answer to this. Try saying it differently.'
+NOT_ALL = 'I could not finish the rest just now. Ask me again for what is missing.'
+# Asks for something else beside the task, as in "apply for leave on Monday and tell me who is away".
+MORE = re.compile(r'\balso\b|\band (then )?(tell|show|what|how|who|when|which|is|are|do|does)\b|\?.*\w.*\?', re.IGNORECASE | re.DOTALL)
+NUDGE = 'You have not answered yet. Answer now, or call the tool that is needed.'
 SUMMARY_TITLES = {'candidate': 'Summarise this candidate', 'round': 'Summarise the feedback of this round',
                   'rounds': 'Summarise the feedback of all rounds', 'prepare': 'Prepare me for this interview'}
 
@@ -59,6 +65,20 @@ def remembered(message, actor):
     return {'role': message['role'], 'content': '\n'.join([body.get('text', ''), *notes]).strip() or '[No text]'}
 
 
+def open_card(actor, conversation_id):
+    """The card that waits for the person, so "make it the second half" is understood. Never what they wrote on it."""
+    row = conversations.open_draft(actor.id, conversation_id)
+    if row is None:
+        return ''
+    try:
+        known = on_card(engine.card(actor, row)).data
+    except HttpError:  # Not theirs to do any more.
+        return ''
+    return (f"\n\nOpen on their screen now: the card {row['task']}, with {registry.as_text(known['filled_in'])}. It still asks for: "
+            f"{known['still_needed'] or 'nothing, they only have to confirm it'}. If their message answers that or changes this task, call change_task "
+            'with only what is new. If they say it again or want something else, call start_task.')
+
+
 def begin(user, payload):
     """Check, count and save the question. Gives what the AI starts with."""
     with rls_context(user.id):
@@ -73,13 +93,16 @@ def begin(user, payload):
         else:
             raise HttpError(404, 'This conversation no longer exists. Start a new one.')
         earlier = [remembered(message, actor) for message in conversations.messages(actor.id, conversation_id, REMEMBER)]
-        conversations.add_message(actor.id, conversation_id, 'user', {'text': question})
+        if earlier and earlier[-1] == {'role': 'user', 'content': question.strip()}:
+            earlier.pop()  # It got no answer and they try again, so it is not kept twice.
+        else:
+            conversations.add_message(actor.id, conversation_id, 'user', {'text': question})
         conversations.touch(actor.id, conversation_id, actor.permissions)
-        context = ''
+        context = open_card(actor, conversation_id)
         if payload.application_id and any(item.name == 'find_candidates' for item in registry.available(actor)):
             row = applications.get(actor, payload.application_id)
             if row:
-                context = f"\n\nOn their screen: the candidate {json.dumps(row['full_name'])}, application_id {row['id']}. \"This candidate\" means them."
+                context += f"\n\nOn their screen: the candidate {json.dumps(row['full_name'])}, application_id {row['id']}. \"This candidate\" means them."
         tools = [registry.specification(item, actor) for item in registry.available(actor)]
         return actor, conversation_id, [{'role': 'system', 'content': system(actor, context)}, *earlier, {'role': 'user', 'content': question}], tools
 
@@ -116,20 +139,35 @@ class Conversation:
         return outcome, data
 
     def answer(self, messages, tools, conversation_id, deadline):
+        nudged = False
         for number in range(limits.ROUNDS):
             answer = None
-            # In the last round it has to answer with what it has.
-            for part in provider().stream(messages, tools if number < limits.ROUNDS - 1 else (), deadline=deadline):
-                if isinstance(part, str):
-                    self.text += part
-                    yield event('text', {'text': part})
-                else:
-                    answer = part
+            try:
+                # In the last round it has to answer with what it has.
+                for part in provider().stream(messages, tools if number < limits.ROUNDS - 1 else (), deadline=deadline):
+                    if isinstance(part, str):
+                        self.text += part
+                        yield event('text', {'text': part})
+                    else:
+                        answer = part
+            except ProviderError as error:
+                if not self.cards:
+                    raise
+                # What was found is on the screen and right. Only the words after it are missing.
+                logger.warning('Assistant answer stopped after its cards: %s', error)
+                if not self.text.strip():
+                    self.text = NOT_ALL
+                    yield event('text', {'text': NOT_ALL})
+                return
             self.count(answer)
             if not answer.calls:
-                if not self.text.strip() and not self.cards:
+                if self.text.strip() or self.cards:
+                    return
+                if nudged:
                     raise ProviderError(NO_ANSWER)
-                return
+                nudged = True
+                messages.append({'role': 'system', 'content': NUDGE})
+                continue
             messages.append({'role': 'assistant', 'content': answer.text or None, 'tool_calls': [call.raw for call in answer.calls]})
             on_cards = len(answer.calls) <= 6
             for call in answer.calls[:6]:
@@ -142,7 +180,7 @@ class Conversation:
                 messages.append({'role': 'tool', 'tool_call_id': call.id, 'content': registry.as_text(data)[:30_000]})
             for call in answer.calls[6:]:
                 messages.append({'role': 'tool', 'tool_call_id': call.id, 'content': 'Too many at once. Ask again if needed.'})
-            if on_cards:
+            if on_cards and not (number == 0 and MORE.search(self.payload.message or '')):
                 return  # The card says and asks everything, so another call to the AI would add nothing.
             if self.text:
                 self.text += '\n\n'

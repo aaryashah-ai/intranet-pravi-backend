@@ -1,4 +1,5 @@
 """Ask for leave, take it back, and decide the requests of others."""
+import re
 from datetime import date, timedelta
 from decimal import Decimal
 from uuid import UUID
@@ -19,10 +20,38 @@ PARTS = [option(FULL_DAY, 'Whole day'), option('first_half', 'First half'), opti
 
 
 # ---------- ask ----------
+def half(text):
+    """Which part of a day these words mean. Only "half" when they do not say which one, so the card asks."""
+    words = text.casefold().replace('-', ' ').replace('_', ' ')
+    first, second = re.search(r'\b(first|1st|morning|forenoon)\b', words), re.search(r'\b(second|2nd|afternoon|evening)\b', words)
+    if bool(first) != bool(second):
+        return 'first_half' if first else 'second_half'
+    return 'half' if first or re.search(r'\bhalf\b', words) else FULL_DAY if re.search(r'\b(whole|full|entire|all)\b', words) else None
+
+
+def understand_leave(said):
+    """"Half day" is a part of the day, also when the AI takes it for a kind of leave, and it is about one day."""
+    if 'part' not in said and half(said.get('kind', '')) not in (None, FULL_DAY):
+        said = {**said, 'part': said['kind']}
+        said.pop('kind')
+    part = half(said.get('part', ''))
+    if part:
+        said = {**said, 'part': part}
+    if part not in (None, FULL_DAY) and 'from_day' in said and 'to_day' not in said:
+        said = {**said, 'to_day': said['from_day']}
+    return said
+
+
 def kinds(actor, values):
     balance = ledger.get_balance_summary(actor)
     rows = [option(ORDINARY, 'Leave', amount(balance['remaining_after_pending']) + ' left')] if balance['leave_is_active'] else []
     return rows + [option(row['leave_type_id'], row['name'], amount(row['remaining_after_pending']) + ' left') for row in balance['types']]
+
+
+def left_of(actor, values):
+    balance = ledger.get_balance_summary(actor)
+    row = balance if values['kind'] == ORDINARY else next(row for row in balance['types'] if str(row['leave_type_id']) == values['kind'])
+    return row['remaining_after_pending']
 
 
 def only_kind(actor, values):
@@ -74,6 +103,7 @@ def apply_preview(actor, values):
     approver = calendar.describe_approver(actor)
     skipped = [f"{row['name']}" for row in count['excluded_days'] if row['name']]
     rows = [('Working days', amount(count['working_days']) + (f" (without {', '.join(skipped)})" if skipped else '')),
+            ('Left afterwards', amount(max(Decimal(0), left_of(actor, values) - count['working_days']))),
             ('Approver', 'HR' if approver['with_hr'] else approver['name'] or 'Not needed, it is approved at once')]
     unpaid = count['unpaid_days']
     return Preview(rows=rows, warnings=[f'Your balance does not cover this. {amount(unpaid)} will be unpaid.'] if unpaid else [],
@@ -150,12 +180,13 @@ register(
         Choice('kind', 'Kind', 'Which kind of leave?', options=kinds, default=only_kind),
         Day('from_day', 'First day', 'From which day?', suggest=next_days, allow=possible_start),
         Day('to_day', 'Last day', 'Until which day?', suggest=last_days, allow=possible_end),
-        Choice('part', 'Part of the day', 'The whole day?', options=lambda actor, values: PARTS, when=one_day,
+        Choice('part', 'Part of the day', 'Which part of the day?', options=lambda actor, values: PARTS, when=one_day, several='',
                default=lambda actor, values: FULL_DAY),
         Text('reason', 'Reason', 'What is the reason? Only your approver and HR see it.'),
     ), run_apply, 'You have no kind of leave to ask for.',
-        'kind (name of the leave), from_day and to_day (YYYY-MM-DD, the same for one day), part (whole day, first half or second half), reason',
-        preview=apply_preview),
+        'kind (name of the leave, only if they said one), from_day and to_day (YYYY-MM-DD, the same for one day), part (whole day, first half or '
+        'second half; morning is the first half, afternoon the second; "half" only when they do not say which half), reason (why, only if they said it)',
+        preview=apply_preview, understand=understand_leave),
     Task('cancel_leave', 'Cancel a leave request', 'Cancel request', (Choice('request', 'Request', 'Which request?', options=to_cancel),),
          run_cancel, 'You have no request that waits for an answer.', 'request (its request_id, from leave_history)', danger=True),
     Task('withdraw_leave', 'Give back approved leave', 'Ask to withdraw', (

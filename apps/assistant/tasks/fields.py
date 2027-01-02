@@ -7,7 +7,8 @@ from datetime import date, time
 from ninja.errors import HttpError
 
 from apps.assistant.tools.people import named
-from apps.assistant.tools.words import clock, day
+from apps.assistant.tools.words import clock, day, said_day, said_time
+from apps.people.services.common import today
 
 SHOWN = 20
 MAX_TEXT = 2000
@@ -25,6 +26,7 @@ class Field:
     question: str
     default: Callable | None = None  # (actor, values) -> value
     when: Callable = lambda values: True
+    several: str = 'More than one fits “{}”.'  # Said when they were not clear. Empty when the question says enough.
     kind = ''
     most = 1
 
@@ -77,7 +79,7 @@ class Day(Field):
         return self.suggest(actor, values)
 
     def read(self, actor, values, text):
-        return [{'value': text, 'label': text}]
+        return [{'value': said_day(text, today()), 'label': text}]
 
     def check(self, actor, values, value):
         try:
@@ -98,7 +100,7 @@ class Clock(Field):
         return self.suggest(actor, values)
 
     def read(self, actor, values, text):
-        return [{'value': text, 'label': text}]
+        return [{'value': said_time(text), 'label': text}]
 
     def check(self, actor, values, value):
         try:

@@ -296,7 +296,7 @@ def run(monkeypatch, reply, **values):
         if isinstance(reply, Exception):
             raise reply
         return reply
-    monkeypatch.setattr(openai_compatible.requests, 'post', post)
+    monkeypatch.setattr(openai_compatible.SESSION, 'post', post)
     return list(openai_compatible.stream([{'role': 'user', 'content': 'Hi'}], deadline=openai_compatible.time.monotonic() + 40, **values))
 
 
@@ -332,24 +332,27 @@ def test_the_provider_fails_politely(monkeypatch, reply, message):
         run(monkeypatch, reply)
 
 
-@pytest.mark.parametrize('error', [requests.ReadTimeout('x'), requests.ConnectionError('x')])
-def test_a_stalled_connection_is_opened_again(monkeypatch, error):
-    clock, replies = [100.0], [error, error, Reply([{'choices': [{'delta': {'content': 'Hi'}}]}])]
+def test_another_model_answers_when_one_fails(monkeypatch, settings):
+    settings.AI_MODEL, asked = 'big, small', []
+    good = Reply([{'choices': [{'delta': {'content': 'Hi'}}]}])
 
-    def post(url, **_):
+    def post(url, json, **_):
+        asked.append(json['model'])
         reply = replies.pop(0)
         if isinstance(reply, Exception):
-            clock[0] += spent
             raise reply
         return reply
-    monkeypatch.setattr(openai_compatible.requests, 'post', post)
-    monkeypatch.setattr(openai_compatible.time, 'monotonic', lambda: clock[0])
-    spent = openai_compatible.TIME_TO_CONNECT
-    assert list(openai_compatible.stream([], deadline=clock[0] + 40))[-1].text == 'Hi' and not replies
-    replies, spent = [error, Reply([])], 30  # The question arrived and the answer is slow. Asking twice would cost twice.
-    with pytest.raises(ProviderError):
-        list(openai_compatible.stream([], deadline=clock[0] + 90))
-    assert len(replies) == 1
+    monkeypatch.setattr(openai_compatible.SESSION, 'post', post)
+    deadline = openai_compatible.time.monotonic() + 40
+    for failure in (requests.ReadTimeout('x'), requests.ConnectionError('x'), Reply(status=400), Reply(status=503), Reply([{'error': {'code': 'x'}}])):
+        replies = [failure, good]
+        assert list(openai_compatible.stream([], deadline=deadline))[-1].text == 'Hi'
+    assert asked == ['big', 'small'] * 5
+    for failure, message in ((requests.ConnectTimeout('x'), openai_compatible.NO_CONNECTION), (Reply(status=401), openai_compatible.UNAVAILABLE)):
+        replies = [failure, good]  # The same for every model, so the next one is not asked.
+        with pytest.raises(ProviderError, match=message):
+            list(openai_compatible.stream([], deadline=deadline))
+        assert len(replies) == 1
 
 
 def test_a_provider_at_its_limit(monkeypatch, settings):
@@ -359,7 +362,7 @@ def test_a_provider_at_its_limit(monkeypatch, settings):
     def post(url, json, **_):
         asked.append(json['model'])
         return replies.pop(0)
-    monkeypatch.setattr(openai_compatible.requests, 'post', post)
+    monkeypatch.setattr(openai_compatible.SESSION, 'post', post)
     monkeypatch.setattr(openai_compatible.time, 'sleep', slept.append)
 
     def answer(seconds):
@@ -374,7 +377,7 @@ def test_a_provider_at_its_limit(monkeypatch, settings):
 def test_an_error_in_the_middle_is_tried_once_more(monkeypatch):
     wrong = [b'event: error', {'error': {'code': 'tool_use_failed', 'failed_generation': 'Asha'}}]
     replies = [Reply(wrong), Reply([{'choices': [{'delta': {'content': 'Hi'}}]}]), Reply(wrong), Reply(wrong)]
-    monkeypatch.setattr(openai_compatible.requests, 'post', lambda url, **_: replies.pop(0))
+    monkeypatch.setattr(openai_compatible.SESSION, 'post', lambda url, **_: replies.pop(0))
     deadline = openai_compatible.time.monotonic() + 40
     assert [part if isinstance(part, str) else part.text for part in openai_compatible.stream([], deadline=deadline)] == ['Hi', 'Hi']
     with pytest.raises(ProviderError, match=openai_compatible.UNAVAILABLE):
@@ -382,8 +385,11 @@ def test_an_error_in_the_middle_is_tried_once_more(monkeypatch):
 
 
 def test_an_empty_answer_is_never_shown(person, ai):
-    ai.say('')
-    events = ask(person('Someone').client, 'Hello')
+    someone = person('Someone')
+    ai.say('').say('Hello!')
+    assert only(ask(someone.client, 'Hello'), 'text') == [{'text': 'Hello!'}]
+    ai.say('').say('')
+    events = ask(someone.client, 'Hello')
     assert events[-1][0] == 'error' and 'differently' in events[-1][1]['message']
 
 
@@ -400,7 +406,7 @@ def test_nothing_is_asked_after_a_task_card(person, ai):
 
 
 def test_a_slow_provider_is_cut_off(monkeypatch):
-    monkeypatch.setattr(openai_compatible.requests, 'post', lambda url, **_: Reply([{'choices': []}]))
+    monkeypatch.setattr(openai_compatible.SESSION, 'post', lambda url, **_: Reply([{'choices': []}]))
     with pytest.raises(ProviderError, match=openai_compatible.SLOW):
         list(openai_compatible.stream([], deadline=0))
 
