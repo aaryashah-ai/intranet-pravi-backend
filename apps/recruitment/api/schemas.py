@@ -140,6 +140,7 @@ class RetentionCandidate(Schema):
     delete_after: date
     applications: int
     last_applied_at: datetime | None
+    application_id: UUID | None  # Their latest application, to open them.
 
 
 class ApplicationOut(Schema):

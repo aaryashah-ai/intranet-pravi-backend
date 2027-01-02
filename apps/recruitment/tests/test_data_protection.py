@@ -206,7 +206,8 @@ def test_hr_sees_candidates_past_their_review_date(rejected, hr, staff):  # noqa
     assert page['total'] == 1
     item, = page['items']
     assert (item['full_name'], item['applications']) == ('Synthetic Applicant', 1)
-    assert set(item) == {'candidate_id', 'full_name', 'delete_after', 'applications', 'last_applied_at'}
+    assert set(item) == {'candidate_id', 'full_name', 'delete_after', 'applications', 'last_applied_at', 'application_id'}
+    assert item['application_id'] == str(rejected['id'])
     for _ in range(2):
         call_command('remind_retention_review')
     link = '/recruitment/retention'

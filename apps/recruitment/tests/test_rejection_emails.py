@@ -1,6 +1,9 @@
 from uuid import uuid4
+import io
 import json
 import pytest
+from django.core import mail
+from django.core.management import call_command
 from apps.common.db.queries import execute, fetch_all, fetch_one
 from .test_reviews import move, post, patch
 
@@ -75,6 +78,14 @@ def test_new_rejection_episode_allows_one_new_message(template, submit, admin):
     assert fetch_one('SELECT COUNT(*) AS n FROM email_outbox')['n'] == 2
 
 
+def answers_go_to(settings):
+    """Where the candidate's answer to each email goes, after really sending them."""
+    settings.SMTP_HOST, settings.EMAIL_FROM = 'smtp.example.test', 'Pravi <intranet@example.test>'
+    call_command('send_messages', stdout=io.StringIO())
+    assert mail.outbox
+    return {address for letter in mail.outbox for address in letter.reply_to or ['nobody']}
+
+
 def shipped(client, key):
     return next(row for row in client.get(BASE + 'email-templates/').json() if row['key'] == key)
 
@@ -96,9 +107,9 @@ def put_at(application, step):
     execute('INSERT INTO stage_events (application_id,to_stage) VALUES (%s,%s)', (application['id'], step))
 
 
-def test_on_hold_email_needs_the_step_and_an_on_hold_template(submit, admin, staff):
+def test_on_hold_email_needs_the_step_and_an_on_hold_template(submit, admin, staff, settings):
     _, application = submit()
-    _, hr = staff(role='hr')
+    sender, hr = staff(role='hr')
     _, none = staff(role='employee', permissions=set())
     path = f"applications/{application['id']}/on-hold-email/"
     on_hold = {'template_id': shipped(hr, 'candidate_on_hold_default')['id']}
@@ -121,6 +132,7 @@ def test_on_hold_email_needs_the_step_and_an_on_hold_template(submit, admin, sta
     assert post(hr, rejected_path, rejection).json()['kind'] == 'rejection'
     items = hr.get(BASE + f"applications/{application['id']}/emails/").json()['items']
     assert sorted(item['kind'] for item in items) == ['on_hold', 'on_hold', 'rejection']
+    assert answers_go_to(settings) == {sender.email}
 
 
 def test_variables_are_filled_in_or_asked_for(template, submit, admin, staff):
