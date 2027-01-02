@@ -3,6 +3,7 @@ import json
 
 import pytest
 
+from apps.common import permissions as P
 from apps.assistant.tests.conftest import URL, ask, begin, confirm, only, reply
 from apps.assistant.tools import every, registry  # noqa: F401
 from apps.common.db.queries import execute, fetch_all, fetch_one
@@ -75,7 +76,7 @@ def test_interviewers_only_reach_their_own_candidates(person, setup_interviews, 
     data = setup_interviews
     schedule(admin, data)
     panel_user = data['panel'][0]
-    execute("INSERT INTO user_permissions (user_id,permission_id,granted_by) SELECT %s,id,%s FROM permissions WHERE key='ai.use'",
+    execute("INSERT INTO user_permissions (user_id,permission_id,granted_by) SELECT %s,id,%s FROM permissions WHERE key IN ('ai.use','assistant.create')",
             (panel_user[0].id, panel_user[0].id))
     _, other = submit(full_name='Somebody Else', email='else@example.test')
     outcome, result = registry.call(panel_user[0], 'find_candidates', {})
@@ -90,7 +91,7 @@ def test_a_permission_that_is_taken_away_counts_at_once(person, submit):
     submit()
     hr = person('HR', 'candidates.manage')
     assert use(hr, 'find_candidates')[1].data['total'] == 1
-    execute("DELETE FROM user_permissions WHERE user_id=%s AND permission_id=(SELECT id FROM permissions WHERE key='candidates.manage')", (hr.actor.id,))
+    execute("DELETE FROM user_permissions WHERE user_id=%s AND permission_id IN (SELECT id FROM permissions WHERE key=ANY(%s))", (hr.actor.id, list(P.expand(['candidates.manage']))))
     assert use(hr, 'find_candidates')[0] == 'refused'  # hr.actor still says they have it.
     execute('UPDATE users SET is_active=false WHERE id=%s', (hr.actor.id,))
     assert use(hr, 'my_todo')[0] == 'refused'
@@ -100,7 +101,7 @@ def test_old_answers_go_when_a_permission_goes(person, ai):
     hr = person('HR', 'candidates.manage')
     ask(hr.client, 'Who applied?')
     assert len(hr.client.get(URL + 'conversation/').json()['messages']) == 2
-    execute("DELETE FROM user_permissions WHERE user_id=%s AND permission_id=(SELECT id FROM permissions WHERE key='candidates.manage')", (hr.actor.id,))
+    execute("DELETE FROM user_permissions WHERE user_id=%s AND permission_id IN (SELECT id FROM permissions WHERE key=ANY(%s))", (hr.actor.id, list(P.expand(['candidates.manage']))))
     assert hr.client.get(URL + 'conversation/').json() == {'id': None, 'messages': []}
     hr.client.get(URL + 'status/')
     assert fetch_one('SELECT COUNT(*) AS n FROM ai_messages')['n'] == 0

@@ -4,8 +4,9 @@ from django.core.validators import validate_email
 from ninja.errors import HttpError
 
 from apps.common.authorization import require_permission
+from apps.common import permissions as P
 from apps.common.services.accounts import (
-    NEEDS, apply_role_access, create_account, deactivate_account, require_account_manager, set_user_permission,
+    apply_role_access, create_account, deactivate_account, require_account_manager, set_user_permissions,
 )
 from apps.people.queries import roles, users
 from .common import audit_change, found, nonnull, write_transaction
@@ -13,17 +14,14 @@ from .employees import create_employee
 
 
 def detail(actor, user_id):
-    require_permission(actor, "people.manage")
+    require_permission(actor, P.PEOPLE_READ)
     row = found(users.get_user(user_id), "User")
     return {**row, "permissions": users.get_permissions(user_id)}
 
 
 def apply_permissions(actor, user_id, changes):
-    # Whatever the order of the JSON keys: give what others need first, and take it away last.
-    def order(key):
-        return (key in NEEDS.values()) != changes[key], key
-    for key in sorted(changes, key=order):
-        set_user_permission(actor, target_user_id=user_id, permission_key=key, enabled=changes[key])
+    if changes:
+        set_user_permissions(actor, target_user_id=user_id, changes=changes)
 
 
 def check_role(actor, *, role, custom_role_id, old=None):
@@ -44,7 +42,7 @@ def check_role(actor, *, role, custom_role_id, old=None):
 @write_transaction
 def create_person(actor, *, email, name, role, permissions, employee=None, custom_role_id=None,
                   application_id=None):
-    require_account_manager(actor, role)
+    require_account_manager(actor, role, P.PEOPLE_CREATE)
     check_role(actor, role=role, custom_role_id=custom_role_id)
     if application_id is not None and employee is None:
         raise HttpError(400, "A candidate who joined needs an employee record")
@@ -67,14 +65,16 @@ def create_person(actor, *, email, name, role, permissions, employee=None, custo
 
 @write_transaction
 def patch_user(actor, user_id, changes):
-    require_permission(actor, "people.manage")
     old = found(users.get_user(user_id), "User")
-    require_account_manager(actor, old["role"])
+    changing_role = any(field in changes for field in ("role", "custom_role_id"))
+    require_account_manager(actor, old["role"], P.ROLES_UPDATE if changing_role else P.PEOPLE_UPDATE)
+    if "name" in changes:
+        require_permission(actor, P.PEOPLE_UPDATE)
     nonnull(changes, ("name", "role", "permissions"))
     new = {**old, **{key: value for key, value in changes.items() if key in {"name", "role", "custom_role_id"}}}
     if new["role"] != "employee" and "custom_role_id" not in changes:
         new["custom_role_id"] = None  # Another built-in role replaces the created one.
-    require_account_manager(actor, new["role"])
+    require_account_manager(actor, new["role"], P.ROLES_UPDATE if changing_role else P.PEOPLE_UPDATE)
     check_role(actor, role=new["role"], custom_role_id=new["custom_role_id"], old=old)
     if (new["role"], new["custom_role_id"]) != (old["role"], old["custom_role_id"]):
         if user_id == actor.id:
@@ -92,7 +92,7 @@ def patch_user(actor, user_id, changes):
 
 @write_transaction
 def patch_permissions(actor, user_id, changes):
-    require_permission(actor, "people.manage")
+    require_permission(actor, P.PEOPLE_UPDATE)
     target = found(users.get_user(user_id), "User")
     require_account_manager(actor, target["role"])
     if actor.id == user_id:
@@ -103,6 +103,6 @@ def patch_permissions(actor, user_id, changes):
 
 @write_transaction
 def deactivate(actor, user_id):
-    require_permission(actor, "people.manage")
+    require_permission(actor, P.PEOPLE_DELETE)
     deactivate_account(actor, target_user_id=user_id)
     return detail(actor, user_id)

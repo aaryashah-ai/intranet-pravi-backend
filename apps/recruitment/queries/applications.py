@@ -1,4 +1,5 @@
 """Candidate reads share one scope, including resume content reads."""
+from apps.common import permissions as P
 from apps.common.authorization import has_permission
 from apps.common.db.queries import fetch_all, fetch_one
 from apps.common.security import crypto
@@ -6,7 +7,7 @@ from apps.common.security.fields import CANDIDATES
 
 
 def application_scope(actor):
-    if has_permission(actor, 'candidates.manage'):
+    if has_permission(actor, P.CANDIDATES_READ):
         return 'TRUE', ()
     # Whoever books interviews needs the candidates that are at the interviews.
     return """((%s AND EXISTS (SELECT 1 FROM reviews r JOIN employees re ON re.id=r.reviewer_id
@@ -17,10 +18,10 @@ def application_scope(actor):
         JOIN employees ie ON ie.id=ip.interviewer_id
         WHERE i.application_id=a.id AND i.status='scheduled' AND ie.user_id=%s)) OR
         (%s AND a.step IN ('schedule_pending','scheduled','feedback_pending','feedback_submitted')))""", (
-        has_permission(actor, 'reviews.do'), actor.id,
-        has_permission(actor, 'reviews.do'), actor.id,
-        has_permission(actor, 'interviews.take'), actor.id,
-        has_permission(actor, 'interviews.schedule'),
+        has_permission(actor, P.REVIEW), actor.id,
+        has_permission(actor, P.REVIEW), actor.id,
+        has_permission(actor, P.INTERVIEW), actor.id,
+        has_permission(actor, P.INTERVIEWS_READ),
     )
 
 
@@ -34,7 +35,7 @@ HOLDERS = """(CASE WHEN a.step='shortlist_pending' THEN array_remove(ARRAY[rv.re
     WHEN a.step IN ('scheduled','feedback_pending') AND bk.id IS NOT NULL THEN
         ARRAY(SELECT ip.interviewer_id FROM interview_panel ip WHERE ip.interview_id=bk.id ORDER BY ip.interviewer_id)
     ELSE ARRAY(SELECT u.id FROM users u JOIN user_permissions up ON up.user_id=u.id JOIN permissions p ON p.id=up.permission_id
-        WHERE u.id=j.hr_owner_id AND u.is_active AND p.key='candidates.manage') END)"""
+        WHERE u.id=j.hr_owner_id AND u.is_active AND p.key='candidates.update') END)"""
 SELECT = f"""SELECT a.id,a.candidate_id,a.job_id,a.channel,a.referred_by,{STEP} AS step,{SINCE} AS step_since,a.round,a.left_step,
     a.joining_on,a.joined_at,EXISTS(SELECT 1 FROM employees em WHERE em.application_id=a.id) AS has_employee,
     ob.id AS onboarding_id,ob.status AS onboarding_status,a.applied_at,a.updated_at,{HOLDERS} AS holder_ids,rv.reviewer_id,

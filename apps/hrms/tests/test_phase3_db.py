@@ -9,6 +9,7 @@ import pytest
 
 django = pytest.importorskip("django")
 
+from apps.common import permissions as P
 from apps.common.authentication import AuthenticatedUser  # noqa: E402
 from apps.common.db.queries import execute, fetch_all, fetch_one  # noqa: E402
 from apps.hrms.services import approvals as approval_service  # noqa: E402
@@ -32,7 +33,7 @@ def _make_user(*, email: str, name: str, role: str, grant_leave_manage: bool = F
     user_id = row["id"]
     perms: set[str] = set()
     if grant_leave_manage:
-        perms |= {"leave.manage", "leave.requests", "leave.approve", "holidays.manage"}
+        perms |= P.expand({"leave.manage", "leave.requests", "leave.approve", "holidays.manage"})
         execute(
             """
             INSERT INTO user_permissions (user_id, permission_id, granted_by)

@@ -99,7 +99,7 @@ def test_stale_authenticated_actor_cannot_log_after_revocation(shortlisted,hr,ch
     if change == 'role':
         execute("UPDATE users SET role='admin' WHERE id=%s",(actor.id,))
     elif change == 'power':
-        execute("DELETE FROM user_permissions WHERE user_id=%s AND permission_id=(SELECT id FROM permissions WHERE key='calls.log')",(actor.id,))
+        execute("DELETE FROM user_permissions WHERE user_id=%s AND permission_id IN (SELECT id FROM permissions WHERE key IN ('calls.log','calls.create'))",(actor.id,))
     else:
         execute('UPDATE users SET is_active=false WHERE id=%s',(actor.id,))
     with pytest.raises(HttpError) as error:

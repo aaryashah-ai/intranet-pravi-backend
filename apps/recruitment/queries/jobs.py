@@ -27,7 +27,7 @@ def current_employee(employee_id, today):
 def hr_owner(user_id):
     return fetch_one("""SELECT u.id FROM users u WHERE u.id=%s AND u.is_active AND EXISTS (
         SELECT 1 FROM user_permissions up JOIN permissions p ON p.id=up.permission_id
-        WHERE up.user_id=u.id AND p.key='candidates.manage')""", (user_id,))
+        WHERE up.user_id=u.id AND p.key='candidates.update')""", (user_id,))
 
 
 def last_version(first_id):

@@ -22,8 +22,11 @@ def page(*, limit, offset):
 
 
 def permission_catalog():
-    return fetch_all("""SELECT key, name, description,
-        ARRAY(SELECT jsonb_array_elements_text(default_roles)) AS default_roles FROM permissions ORDER BY key""")
+    """In the order of the grid. The old permissions come last, for screens that were opened before the change."""
+    return fetch_all("""SELECT p.key, p.name, p.description, p.area, a.name AS area_name, a.section, p.action, p.needs, p.is_old,
+        ARRAY(SELECT jsonb_array_elements_text(p.default_roles)) AS default_roles
+        FROM permissions p LEFT JOIN permission_areas a ON a.key = p.area
+        ORDER BY a.position, array_position(ARRAY['read', 'create', 'update', 'delete'], p.action), p.key""")
 
 
 def update(user_id, *, name, role, custom_role_id):

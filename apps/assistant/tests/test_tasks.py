@@ -3,6 +3,7 @@ from datetime import timedelta
 
 import pytest
 
+from apps.common import permissions as P
 from apps.assistant.tests.conftest import URL, ask, begin, confirm, only, reply
 from apps.common.db.queries import execute, fetch_one
 from apps.hrms.services.leave_rules import today_ist
@@ -91,7 +92,7 @@ def test_only_what_was_shown_can_be_confirmed(scene):
 
 def test_a_permission_lost_between_card_and_confirm(scene):
     card = book(scene)
-    execute("DELETE FROM user_permissions WHERE user_id=%s AND permission_id=(SELECT id FROM permissions WHERE key='interviews.schedule')", (scene['hr'].actor.id,))
+    execute("DELETE FROM user_permissions WHERE user_id=%s AND permission_id IN (SELECT id FROM permissions WHERE key=ANY(%s))", (scene['hr'].actor.id, list(P.expand(['interviews.schedule']))))
     assert confirm(scene['hr'].client, card).status_code == 403 and count('interviews') == 0
 
 

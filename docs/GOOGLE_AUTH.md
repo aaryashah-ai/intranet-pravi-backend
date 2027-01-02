@@ -1,6 +1,6 @@
 # Company Google sign-in
 
-The backend supports Google Workspace login only. There is no password login, public
+The backend supports Google Workspace login and, optionally, [Microsoft login](MICROSOFT_AUTH.md). There is no password login, public
 registration, email/password reset, or development identity header. Existing accounts
 must be provisioned before sign-in. A valid company Google account alone does not grant
 access to the intranet or create a user automatically.

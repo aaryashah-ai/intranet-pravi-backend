@@ -1,17 +1,14 @@
 """What each role gives. Super admins create roles, whose people otherwise count as employees, and change built-in ones."""
 from ninja.errors import HttpError
 
-from apps.common.services.accounts import NEEDS, change_role_access
+from apps.common import permissions as P
+from apps.common.services.accounts import change_role_access, needs
 from apps.common.services.actors import current_actor
 from apps.common.services.audit import record_event
 from apps.people.queries import roles as queries
 from .common import found, nonnull, write_transaction
 
 BUILT_IN = {"employee", "hr", "admin", "super admin", "manager"}
-# Only HR may log screening calls, so no other role can include it.
-NOT_FOR_ROLES = {"calls.log"}
-
-
 def require_super_admin(actor):
     if current_actor(actor).role != "super_admin":
         raise HttpError(403, "Only a super admin can change roles")
@@ -20,18 +17,23 @@ def require_super_admin(actor):
 def _check(values):
     if values["name"].lower() in BUILT_IN:
         raise HttpError(409, "This is the name of a built-in role. Choose another one")
-    _check_permissions(values["permissions"])
+    return _check_permissions(values["permissions"])
 
 
 def _check_permissions(permissions, *, may_log_calls=False):
-    keys = set(permissions)
-    if unknown := keys - queries.known_permissions():
+    """The permissions as they are stored. An old one stands for all its parts."""
+    if unknown := set(permissions) - queries.known_permissions():
         raise HttpError(404, f"Permission not found: {', '.join(sorted(unknown))}")
-    if keys & NOT_FOR_ROLES and not may_log_calls:
+    keys = P.split(permissions)
+    if "onboarding.manage" in permissions and P.PEOPLE_CREATE not in keys:
+        keys -= P.ONLY_WITH_PEOPLE_CREATE
+    if P.CALLS_CREATE in keys and not may_log_calls:
         raise HttpError(400, "Only HR can log screening calls")
-    for key in keys & NEEDS.keys():
-        if NEEDS[key] not in keys:
-            raise HttpError(400, f"{key} also needs {NEEDS[key]}")
+    required = needs()
+    for key in sorted(keys):
+        if missing := required[key] - keys:
+            raise HttpError(400, f"{key} also needs {', '.join(sorted(missing))}")
+    return P.with_old(keys)
 
 
 def _record(actor, action, role_id, old, new):
@@ -44,7 +46,7 @@ def _record(actor, action, role_id, old, new):
 @write_transaction
 def create_role(actor, *, name, description, permissions):
     require_super_admin(actor)
-    _check({"name": name, "permissions": permissions})
+    permissions = _check({"name": name, "permissions": permissions})
     role_id = queries.create(name=name, description=description, created_by=actor.id)
     queries.set_permissions(role_id, permissions)
     role = queries.get_role(role_id)
@@ -59,7 +61,7 @@ def patch_role(actor, role_id, changes):
     nonnull(changes, ("name", "description", "permissions"))
     old = found(queries.get_role(role_id), "Role")
     new = {**old, **changes}
-    _check(new)
+    new["permissions"] = _check(new)
     queries.update(role_id, name=new["name"], description=new["description"])
     queries.set_permissions(role_id, new["permissions"])
     for user_id in queries.list_holders(role_id):
@@ -77,8 +79,8 @@ def patch_built_in_role(actor, role, permissions):
     if role == "super_admin":
         # Otherwise one mistake could leave nobody who can repair it.
         raise HttpError(400, "Super admins always have full access")
-    _check_permissions(permissions, may_log_calls=role == "hr")
-    before, after = queries.built_in_permissions(role), set(permissions)
+    after = _check_permissions(permissions, may_log_calls=role == "hr")
+    before = queries.built_in_permissions(role)
     queries.set_built_in_permissions(role, after)
     for user_id in queries.list_built_in_holders(role):
         change_role_access(actor, user_id, before=before, after=after, may_log_calls=role == "hr")

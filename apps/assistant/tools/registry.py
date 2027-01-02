@@ -12,13 +12,14 @@ from dataclasses import dataclass, field
 from ninja.errors import HttpError
 from pydantic import ValidationError
 
+from apps.common import permissions as P
 from apps.assistant.queries import usage
 from apps.common.authorization import has_permission, require_permission
 from apps.common.db.rls import rls_context
 from apps.common.services.actors import current_actor
 
 logger = logging.getLogger(__name__)
-USE = 'ai.use'
+USE = P.ASSISTANT_USE
 # The same words for "not yours" and "does not exist", so the assistant cannot give away that something exists.
 REFUSED = 'Not available. It does not exist, or you have no access to it.'
 FAILED = 'This did not work.'

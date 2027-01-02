@@ -1,3 +1,4 @@
+from apps.common import permissions as P
 from uuid import uuid4
 
 import pytest
@@ -20,7 +21,7 @@ def create_user(*, is_active=True, role="employee", permissions=()):
             """,
             (user_id, f"{user_id}@example.test", "Test User", role, is_active),
         )
-        for permission_key in permissions:
+        for permission_key in P.expand(permissions):
             cursor.execute(
                 """
                 INSERT INTO user_permissions (user_id, permission_id, granted_by)
@@ -71,7 +72,7 @@ def test_me_returns_active_user_and_explicit_permissions(client):
         "email": f"{user_id}@example.test",
         "name": "Test User",
         "role": "employee",
-        "permissions": ["reviews.do"],
+        "permissions": sorted(P.expand(["reviews.do"])),
         "is_joining": False,
     }
 
@@ -100,7 +101,7 @@ def test_permission_revocation_takes_effect_on_next_request(client):
 
     user_id = create_user(permissions=("reviews.do",))
     login_session(client, user_id)
-    assert client.get("/api/v1/me/").json()["permissions"] == ["reviews.do"]
+    assert client.get("/api/v1/me/").json()["permissions"] == sorted(P.expand(["reviews.do"]))
     execute("DELETE FROM user_permissions WHERE user_id = %s", (user_id,))
     assert client.get("/api/v1/me/").json()["permissions"] == []
 

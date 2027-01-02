@@ -7,6 +7,7 @@ from django.core.validators import validate_email
 from django.utils import timezone
 from ninja.errors import HttpError
 
+from apps.common import permissions as P
 from apps.common.authorization import has_permission, require_permission
 from apps.common.queries.messaging import notify
 from apps.common.services.accounts import apply_role_access, require_account_manager
@@ -16,7 +17,7 @@ from apps.onboarding.integrations import google_directory
 from apps.onboarding.queries import files, onboardings as queries
 from apps.onboarding.services import accounts, emails, filing, forms
 from apps.onboarding.services.common import OPEN, allowed, audit, locked
-from apps.onboarding.services.names import suggested_address
+from apps.onboarding.services.names import download_name, suggested_address
 from apps.people.queries import employees, users
 from apps.people.services import employees as employee_services
 from apps.people.services.common import found, today, write_transaction
@@ -72,13 +73,13 @@ def free_address(name, *, contact_email, onboarding_id=None):
 def candidate_email(actor, application_id):
     if application_id is None:
         return None
-    require_permission(actor, 'candidates.manage')
+    require_permission(actor, P.CANDIDATES_READ)
     return found(queries.candidate(application_id), 'Application')['email']
 
 
 def address(actor, *, name, full_name, application_id):
     """Check one address, or suggest a free one for a name. In live mode Google is asked too."""
-    actor = allowed(actor)
+    actor = allowed(actor, P.ONBOARDING_CREATE)
     contact = candidate_email(actor, application_id)
 
     def is_used(email):
@@ -100,14 +101,16 @@ def address(actor, *, name, full_name, application_id):
 @write_transaction
 def start(actor, payload):
     """After an accepted offer, or by hand for somebody who was hired without the ATS."""
-    actor = allowed(actor)
+    actor = allowed(actor, P.ONBOARDING_CREATE)
     values = dict(payload)
     # The login is an account, so this needs the same access as Add person.
-    require_account_manager(actor, values['role'])
+    require_account_manager(actor, values['role'], P.PEOPLE_CREATE)
+    if values['role'] != 'employee':
+        require_permission(actor, P.ROLES_UPDATE)
     check_role(actor, role=values['role'], custom_role_id=None)
     application_id, phone = values['application_id'], None
     if application_id is not None:
-        require_permission(actor, 'candidates.manage')
+        require_permission(actor, P.CANDIDATES_UPDATE)
         candidate = found(queries.candidate(application_id), 'Application')
         if candidate['step'] != 'accepted' or candidate['joined_at']:
             raise HttpError(409, 'Only somebody who accepted an offer can start here')
@@ -119,6 +122,8 @@ def start(actor, payload):
         queries.move_joining(application_id, values['joining_on'])
     if not (values['full_name'] and values['job_title'] and values['contact_email']):
         raise HttpError(400, 'Name, job title and private email address are needed')
+    if values['joining_on'] is None:
+        raise HttpError(400, 'Choose the joining date')
     email = checked_email(values['contact_email'])
     if (other := queries.open_for_email(email)) is not None:
         raise HttpError(409, f"The onboarding of {other['full_name']} with this email address is already open")
@@ -144,13 +149,13 @@ def start(actor, payload):
 # ---------- read ----------
 def overview(actor):
     actor = allowed(actor)
-    waiting = queries.to_start() if has_permission(actor, 'candidates.manage') else []
-    return {'practice': practice(), 'can_start': has_permission(actor, 'people.manage'), 'items': queries.everyone(), 'to_start': waiting}
+    waiting = queries.to_start() if has_permission(actor, P.CANDIDATES_READ) else []
+    return {'practice': practice(), 'can_start': has_permission(actor, P.PEOPLE_CREATE) and has_permission(actor, P.ONBOARDING_CREATE), 'items': queries.everyone(), 'to_start': waiting}
 
 
 def setup(actor, application_id):
     """What the pop-up needs to start somebody."""
-    actor = allowed(actor)
+    actor = allowed(actor, P.ONBOARDING_CREATE)
     candidate = None
     if application_id is not None:
         contact = candidate_email(actor, application_id)
@@ -168,7 +173,7 @@ def detail(actor, onboarding_id):
 
 def page(actor, person):
     return {**person, 'company_domain': company_domain(), 'answers': queries.answers(person['id']),
-            'can_create': has_permission(actor, 'people.manage')}
+            'can_create': has_permission(actor, P.PEOPLE_CREATE)}
 
 
 def result(actor, onboarding_id, would=()):
@@ -178,14 +183,14 @@ def result(actor, onboarding_id, would=()):
 # ---------- change and send ----------
 @write_transaction
 def patch(actor, onboarding_id, changes):
-    actor = allowed(actor)
+    actor = allowed(actor, P.ONBOARDING_UPDATE)
     person = locked(onboarding_id, 'needs_help', 'sent', 'to_verify', 'sent_back', actor=actor)
     new = {**person, **changes}
     check_place(new)
     if new['due_on'] is None:
         raise HttpError(400, 'Choose until when the forms are needed')
     if new['role'] != person['role']:
-        require_account_manager(actor, new['role'])
+        require_account_manager(actor, new['role'], P.ROLES_UPDATE)
         check_role(actor, role=new['role'], custom_role_id=None)
     if 'contact_email' in changes and (email := checked_email(changes['contact_email'] or '')) != person['contact_email']:
         if queries.open_for_email(email) is not None:
@@ -203,7 +208,7 @@ def patch(actor, onboarding_id, changes):
 @write_transaction
 def send_again(actor, onboarding_id):
     """The email with how to sign in. If the first password was seen but never used, there is a new one."""
-    actor = allowed(actor)
+    actor = allowed(actor, P.ONBOARDING_UPDATE)
     person = locked(onboarding_id, *emails.HAS_LOGIN, actor=actor)
     if not person['google_by_hand'] and not person['has_signed_in'] and queries.first_password(onboarding_id)['first_password'] is None:
         password = accounts.new_password()
@@ -225,7 +230,7 @@ def send_again(actor, onboarding_id):
 
 def practice_link(actor, onboarding_id):
     """Only in practice mode, where the email that would contain it is not sent."""
-    allowed(actor)
+    allowed(actor, P.ONBOARDING_UPDATE)
     person = found(queries.get(onboarding_id), 'New joiner')
     if not practice() or not person['is_practice'] or person['status'] not in emails.HAS_LOGIN:
         raise HttpError(404, 'The link is only in the email')
@@ -235,7 +240,7 @@ def practice_link(actor, onboarding_id):
 # ---------- check ----------
 @write_transaction
 def check(actor, onboarding_id, *, answer_ids, state, reason):
-    actor = allowed(actor)
+    actor = allowed(actor, P.ONBOARDING_UPDATE)
     person = locked(onboarding_id, 'to_verify', 'done', actor=actor)
     known = {row['id']: row for row in queries.answers(onboarding_id)}
     if not set(answer_ids) <= known.keys():
@@ -256,7 +261,7 @@ def check(actor, onboarding_id, *, answer_ids, state, reason):
 
 @write_transaction
 def send_back(actor, onboarding_id):
-    actor = allowed(actor)
+    actor = allowed(actor, P.ONBOARDING_UPDATE)
     person = locked(onboarding_id, 'to_verify', actor=actor)
     again = [row for row in queries.answers(onboarding_id) if row['state'] == 'again']
     if not again:
@@ -275,7 +280,8 @@ def open_file(actor, file_id):
     file = found(files.get(file_id), 'File')
     content = filing.read(file)
     _record_opened(actor, file)
-    return {**file, 'content': content}
+    named = files.described(file_id)
+    return {**file, 'content': content, 'file_name': download_name(named['full_name'], named)}
 
 
 @audited_transaction
@@ -296,9 +302,9 @@ def employee_values(person, answers):
 @write_transaction
 def verify(actor, onboarding_id, *, joining_on):
     """HR has checked everything: the employee record is made and the whole intranet opens for the new joiner."""
-    actor = allowed(actor)
+    actor = allowed(actor, P.VERIFY_JOINERS)
     person = locked(onboarding_id, 'to_verify', actor=actor)
-    require_account_manager(actor, person['role'])
+    require_account_manager(actor, person['role'], P.PEOPLE_CREATE)
     check_role(actor, role=person['role'], custom_role_id=None)
     answers = queries.answers(onboarding_id)
     if any(row['state'] != 'ok' for row in answers if row['is_required'] or row['value'] or row['files'] or row['later_on']):
@@ -316,10 +322,13 @@ def verify(actor, onboarding_id, *, joining_on):
     users.update(user_id, name=name, role=person['role'], custom_role_id=None)
     apply_role_access(actor, target_user_id=user_id, role=person['role'], previous_role='employee')
     created = employee_services.create_employee(actor, user_id=user_id, values=employee_values({**person, 'joining_on': joining_on}, answers),
-                                                application_id=person['application_id'])
+                                                application_id=person['application_id'], from_joiner=True)
     queries.update(onboarding_id, status='done', done_at=now, employee_id=created['id'], manager_id=created['manager_id'], first_password_enc=None)
     queries.open_intranet(user_id)
     audit(actor.id, 'verified', onboarding_id, employee_id=created['id'], role=person['role'])
+    # Nobody presses anything for this: verified, and the day has come.
+    if person['application_id'] and queries.count_as_joined(person['application_id'], today()):
+        audit(actor.id, 'joined', onboarding_id)
     person = queries.get(onboarding_id)
     if person['manager_id'] and (manager := employees.get_record(person['manager_id'])):
         notify(dedupe_key=f'onboarding:{onboarding_id}:manager', user_id=manager['user_id'], kind='onboarding',
@@ -338,9 +347,9 @@ def verify(actor, onboarding_id, *, joining_on):
 @write_transaction
 def try_again(actor, onboarding_id, *, google_by_hand, company_name):
     """After "Needs help": the reason is fixed, another address is chosen, or HR made the Google account in the Admin console."""
-    actor = allowed(actor)
+    actor = allowed(actor, P.ONBOARDING_UPDATE)
     person = locked(onboarding_id, 'needs_help')
-    require_account_manager(actor, person['role'])
+    require_account_manager(actor, person['role'], P.PEOPLE_CREATE)
     if company_name and person['google_id'] is None:
         queries.update(onboarding_id, company_email=free_address(company_name, contact_email=person['contact_email'], onboarding_id=onboarding_id))
     queries.update(onboarding_id, status='creating', attempts=0, next_attempt_at=timezone.now(), lease_until=None, problem=None,
@@ -355,7 +364,7 @@ def stop_locked(actor, person):
     if person['status'] == 'creating':
         raise HttpError(409, 'The account is being created right now. Try again in a few minutes')
     if person['employee_id']:
-        require_permission(actor, 'people.manage')
+        require_permission(actor, P.PEOPLE_DELETE)
         deactivate(actor, person['user_id'])
     elif person['user_id']:
         # This login never opened anything but the forms, so whoever marks "Did not join" may close it.
@@ -375,7 +384,7 @@ def stop_for_application(actor, application_id):
 
 @write_transaction
 def stop(actor, onboarding_id):
-    actor = allowed(actor)
+    actor = allowed(actor, P.ONBOARDING_DELETE)
     person = locked(onboarding_id, *OPEN, 'done')
     if person['application_id']:
         raise HttpError(409, 'Press Did not join on the candidate instead')

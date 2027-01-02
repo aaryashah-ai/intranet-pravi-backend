@@ -17,6 +17,8 @@ from .conftest import ALL_FORMS, DETAILS, FORMS, HR, Joiner, Welcome, forms_of, 
 
 pytestmark = pytest.mark.django_db
 
+SOON = (today() + timedelta(days=30)).isoformat()
+
 
 QUESTION = {'label': 'T-shirt size', 'kind': 'choice', 'choices': ['S', 'M'], 'is_required': True}
 FILE = {'label': 'Signed policy', 'kind': 'file', 'is_required': True, 'max_files': 2}
@@ -230,7 +232,7 @@ def test_the_access_can_be_given_to_others_but_accounts_also_need_people_manage(
     assert send(client, 'post', HR + 'forms/', {'name': 'Laptop', 'questions': [QUESTION]}).status_code == 200
     assert client.get(HR).json()['can_start'] is False
     assert verify(client, started['id']).status_code == 403
-    assert send(client, 'post', HR, {'application_id': str(offered(email='b@mail.example', step='accepted')), 'company_name': 'b',
+    assert send(client, 'post', HR, {'application_id': str(offered(email='b@mail.example', step='accepted')), 'company_name': 'b', 'joining_on': SOON,
                                      'forms': ids}).status_code == 403
 
 
@@ -241,16 +243,16 @@ def test_accepting_an_offer_starts_nothing_by_itself(hr, offered, begin):
     assert [row['application_id'] for row in hr[1].get(HR).json()['to_start']] == [str(application)]
     begin(application=application)
     assert hr[1].get(HR).json()['to_start'] == []
-    again = send(hr[1], 'post', HR, {'application_id': str(application), 'company_name': 'other', 'forms': forms_of(hr[1])})
+    again = send(hr[1], 'post', HR, {'application_id': str(application), 'company_name': 'other', 'joining_on': SOON, 'forms': forms_of(hr[1])})
     assert again.status_code == 409
 
 
 def test_somebody_who_was_not_hired_in_the_ats(hr):
-    values = {'full_name': 'Vikram Shah', 'job_title': 'Designer', 'contact_email': 'vikram@mail.example', 'company_name': 'vikram.shah',
+    values = {'full_name': 'Vikram Shah', 'job_title': 'Designer', 'contact_email': 'vikram@mail.example', 'company_name': 'vikram.shah', 'joining_on': SOON,
               'forms': forms_of(hr[1])}
     answer = send(hr[1], 'post', HR, {**values, 'create_google': False}).json()
     assert answer['would'][0]['title'] == 'Google account would not be created' and answer['joiner']['google_by_hand']
-    same = send(hr[1], 'post', HR, {**values, 'company_name': 'vikram.s', 'contact_email': 'VIKRAM@mail.example'})
+    same = send(hr[1], 'post', HR, {**values, 'company_name': 'vikram.s', 'joining_on': SOON, 'contact_email': 'VIKRAM@mail.example'})
     assert same.status_code == 409 and 'is already open' in same.json()['detail']
 
 
@@ -260,7 +262,7 @@ def test_a_used_address_is_refused_and_another_one_suggested(hr, begin):
     assert hr[1].get(path, {'name': 'ananya.rao'}).json()['free'] is False
     assert hr[1].get(path, {'full_name': 'Ananya Rao'}).json()['email'] == 'ananya.rao2@example.test'
     second = send(hr[1], 'post', HR, {'full_name': 'Ananya Rao', 'job_title': 'Analyst', 'contact_email': 'a2@mail.example',
-                                      'company_name': 'ananya.rao', 'forms': forms_of(hr[1])})
+                                      'company_name': 'ananya.rao', 'joining_on': SOON, 'forms': forms_of(hr[1])})
     assert second.status_code == 409 and 'Choose another address' in second.json()['detail']
 
 
@@ -291,7 +293,7 @@ def test_did_not_join_closes_the_form_and_deletes_the_documents_after_thirty_day
 
 
 def test_somebody_who_comes_after_all_gets_the_same_address_again(hr, begin):
-    values = {'full_name': 'Vikram Shah', 'job_title': 'Designer', 'contact_email': 'vikram@mail.example', 'company_name': 'vikram.shah',
+    values = {'full_name': 'Vikram Shah', 'job_title': 'Designer', 'contact_email': 'vikram@mail.example', 'company_name': 'vikram.shah', 'joining_on': SOON,
               'forms': forms_of(hr[1])}
     first = send(hr[1], 'post', HR, values).json()['joiner']
     old = Joiner(first['id'])
@@ -411,7 +413,7 @@ def test_a_form_changed_for_one_person_leaves_the_template_as_it_is(hr, begin, b
 
 def test_wrong_forms_for_one_person_are_refused(hr, offered):
     form, other = template(hr[1], 'Documents'), template(hr[1], 'Personal details')
-    values = {'application_id': str(offered(step='accepted')), 'company_name': 'ananya.rao'}
+    values = {'application_id': str(offered(step='accepted')), 'company_name': 'ananya.rao', 'joining_on': SOON}
     start = lambda *forms: send(hr[1], 'post', HR, {**values, 'forms': forms}).status_code  # noqa: E731
     assert start({}) == 422 and start({'name': 'x'}) == 422 and start({'id': form['id'], 'questions': [QUESTION]}) == 422
     assert start({'name': 'x', 'questions': []}) == 422 and start({'name': 'x', 'questions': [{**QUESTION, 'choices': ['S']}]}) == 400
@@ -433,7 +435,7 @@ def test_wrong_templates_are_refused(hr):
 
 
 def test_somebody_needs_at_least_one_form_and_no_removed_one(hr, offered):
-    values = {'application_id': str(offered(step='accepted')), 'company_name': 'ananya.rao'}
+    values = {'application_id': str(offered(step='accepted')), 'company_name': 'ananya.rao', 'joining_on': SOON}
     ids = forms_of(hr[1])
     assert send(hr[1], 'post', HR, values).status_code == 422 and send(hr[1], 'post', HR, {**values, 'forms': []}).status_code == 422
     assert send(hr[1], 'post', HR, {**values, 'forms': [ids[0], ids[0]]}).status_code == 409
@@ -454,5 +456,40 @@ def test_production_shows_nothing_until_the_switch_is_on(hr, offered, settings):
     settings.ONBOARDING_MODE = 'off'
     assert 'onboarding.manage' not in hr[1].get('/api/v1/me/').json()['permissions']
     assert hr[1].get(HR).status_code == 404
-    assert send(hr[1], 'post', HR, {'application_id': str(application), 'company_name': 'a', 'forms': ids}).status_code == 404
+    assert send(hr[1], 'post', HR, {'application_id': str(application), 'company_name': 'a', 'joining_on': SOON, 'forms': ids}).status_code == 404
     assert count('onboardings') == 0
+
+
+def test_a_start_needs_the_joining_date(hr):
+    values = {'full_name': 'Vikram Shah', 'job_title': 'Designer', 'contact_email': 'vikram@mail.example', 'company_name': 'vikram.shah',
+              'forms': forms_of(hr[1])}
+    refused = send(hr[1], 'post', HR, values)
+    assert refused.status_code == 400 and refused.json()['detail'] == 'Choose the joining date'
+
+
+def joined_at(application):
+    return fetch_one('SELECT joined_at FROM applications WHERE id=%s', (application,))['joined_at']
+
+
+def test_a_verified_joiner_counts_as_joined_once_the_day_has_passed(begin, hr):
+    application, answer = begin()
+    joiner = Joiner(answer['joiner']['id'])
+    joiner.fill()
+    joiner.submit()
+    assert upkeep.count_joined() == 0
+    assert verify(hr[1], answer['joiner']['id']).status_code == 200
+    assert joined_at(application) is None and upkeep.count_joined() == 0  # The day is still ahead.
+    execute('UPDATE applications SET joining_on=%s WHERE id=%s', (today(), application))
+    assert upkeep.count_joined() == 0  # On the day itself HR can still say that they did not come.
+    execute('UPDATE applications SET joining_on=%s WHERE id=%s', (today() - timedelta(days=1), application))
+    assert upkeep.count_joined() == 1 and joined_at(application) and upkeep.count_joined() == 0
+
+
+def test_verifying_on_the_joining_day_records_it_at_once(begin, hr):
+    application, answer = begin(joining_on=today().isoformat())
+    joiner = Joiner(answer['joiner']['id'])
+    joiner.fill()
+    joiner.submit()
+    assert joined_at(application) is None
+    assert verify(hr[1], answer['joiner']['id']).status_code == 200
+    assert joined_at(application)

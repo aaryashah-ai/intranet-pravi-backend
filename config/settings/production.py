@@ -21,9 +21,14 @@ SECURE_HSTS_PRELOAD = False
 # Preloading is hard to undo, so its deploy warning is turned off on purpose.
 SILENCED_SYSTEM_CHECKS = ["security.W021"]
 
-from apps.accounts.configuration import validate_google_configuration  # noqa: E402
+from apps.accounts.configuration import (  # noqa: E402
+    validate_google_configuration, validate_microsoft_configuration,
+)
 
 validate_google_configuration()
+# Microsoft is optional, but a half-finished setup must not go unnoticed.
+if MICROSOFT_TENANT_ID or MICROSOFT_CLIENT_ID or MICROSOFT_CLIENT_SECRET:  # noqa: F405
+    validate_microsoft_configuration()
 
 # The development login header was removed. Refuse to start if anyone tries to bring it back here.
 DEV_AUTH_ENABLED = False

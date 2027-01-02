@@ -30,7 +30,7 @@ def hr(interview_id):
     """Whoever scheduled it first, then the HR owner of the job."""
     return fetch_all("""SELECT u.id AS user_id,u.email,u.name FROM interviews i JOIN applications a ON a.id=i.application_id
         JOIN jobs j ON j.id=a.job_id JOIN users u ON u.id=i.scheduled_by OR (u.id=j.hr_owner_id AND EXISTS (
-            SELECT 1 FROM user_permissions up JOIN permissions p ON p.id=up.permission_id WHERE up.user_id=u.id AND p.key='candidates.manage'))
+            SELECT 1 FROM user_permissions up JOIN permissions p ON p.id=up.permission_id WHERE up.user_id=u.id AND p.key='candidates.update'))
         WHERE i.id=%s AND u.is_active ORDER BY u.id<>i.scheduled_by,u.id""", (interview_id,))
 
 

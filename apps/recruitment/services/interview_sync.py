@@ -9,6 +9,7 @@ from django.conf import settings
 from django.utils import timezone
 from ninja.errors import HttpError
 
+from apps.common import permissions as P
 from apps.common.authorization import require_permission
 from apps.common.services.actors import current_actor
 from apps.common.services.audit import audited_transaction
@@ -103,7 +104,7 @@ def sync_pending(limit=50):
 @write_transaction
 def retry(actor, interview_id):
     actor = current_actor(actor)
-    require_permission(actor, 'interviews.schedule')
+    require_permission(actor, P.INTERVIEWS_UPDATE)
     interview = scoped(actor, interview_id)
     if interview['integration_status'] != 'failed':
         raise HttpError(409, 'Only a failed calendar booking can be retried')

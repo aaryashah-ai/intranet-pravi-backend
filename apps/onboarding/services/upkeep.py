@@ -6,10 +6,12 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.common.queries.messaging import notify
+from apps.common.services.audit import audited_transaction
 from apps.onboarding.configuration import live
 from apps.onboarding.integrations import storage
 from apps.onboarding.queries import files, onboardings as queries
 from apps.onboarding.services import emails
+from apps.onboarding.services.common import audit
 from apps.onboarding.services.own import clear
 from apps.people.services.common import today
 from apps.recruitment.integrations.http import ProviderError
@@ -34,6 +36,17 @@ def remind():
                 emails.queue(person, 'reminder')
                 queries.update(onboarding_id, reminders=person['reminders'] + 1, reminded_on=today())
                 count += 1
+    return count
+
+
+@audited_transaction
+def count_joined():
+    """The morning after the joining date of somebody HR has verified, they have joined. Until then HR can still say they did not."""
+    count = 0
+    for row in queries.due_to_join(today()):
+        if queries.count_as_joined(row['application_id'], today()):
+            audit(None, 'joined', row['id'])
+            count += 1
     return count
 
 

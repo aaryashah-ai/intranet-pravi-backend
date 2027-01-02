@@ -3,6 +3,7 @@ from zoneinfo import ZoneInfo
 
 from django.utils import timezone
 from ninja.errors import HttpError
+from apps.common import permissions as P
 from apps.common.authorization import require_permission
 from apps.common.services.actors import current_actor
 from apps.people.services.common import found, today, write_transaction
@@ -17,14 +18,14 @@ def end_of_today():
 
 
 def require_access(actor, application_id):
-    require_permission(actor, 'pay.view')
+    require_permission(actor, P.CALLS_READ)
     return found(applications.get(actor, application_id), 'Application')
 
 
 @write_transaction
 def log_call(actor, application_id, payload):
     actor = current_actor(actor)
-    require_permission(actor, 'calls.log')
+    require_permission(actor, P.CALLS_CREATE)
     if actor.role != 'hr':
         raise HttpError(403, 'Only HR accounts may log screening calls')
     require_access(actor, application_id)

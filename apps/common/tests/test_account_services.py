@@ -4,6 +4,7 @@ import pytest
 from django.db import connection
 from ninja.errors import HttpError
 
+from apps.common import permissions as P
 from apps.common.authentication import AuthenticatedUser
 from apps.common.queries.users import get_active_user_with_permissions
 from apps.common.services.accounts import create_account, deactivate_account, set_user_permission
@@ -18,6 +19,7 @@ def insert_actor(*, role, permissions):
             "INSERT INTO users (id, email, name, role) VALUES (%s, %s, %s, %s)",
             (actor_id, f"{actor_id}@example.test", "Actor", role),
         )
+        permissions = P.expand(permissions)
         for permission_key in permissions:
             cursor.execute(
                 """
@@ -85,7 +87,7 @@ def test_super_admin_gives_additional_access_without_holding_it():
 
     set_user_permission(actor, target_user_id=target_id, permission_key="candidates.manage", enabled=True)
 
-    assert get_active_user_with_permissions(target_id)["permissions"] == ["candidates.manage"]
+    assert get_active_user_with_permissions(target_id)["permissions"] == sorted(P.expand(["candidates.manage"]))
 
 
 @pytest.mark.django_db
@@ -166,11 +168,11 @@ def test_role_access_cannot_be_removed_one_by_one():
 def test_call_logging_requires_pay_access():
     actor = insert_actor(role="super_admin", permissions={"people.manage"})
     target_id = insert_target(role="hr")
-    with pytest.raises(HttpError, match="Grant pay.view"):
+    with pytest.raises(HttpError, match="Grant calls.read"):
         set_user_permission(actor, target_user_id=target_id, permission_key="calls.log", enabled=True)
     set_user_permission(actor, target_user_id=target_id, permission_key="pay.view", enabled=True)
     set_user_permission(actor, target_user_id=target_id, permission_key="calls.log", enabled=True)
-    assert get_active_user_with_permissions(target_id)["permissions"] == ["calls.log", "pay.view"]
+    assert get_active_user_with_permissions(target_id)["permissions"] == sorted(P.expand(["calls.log", "pay.view"]))
 
 
 @pytest.mark.django_db
@@ -188,7 +190,7 @@ def test_permission_audit_records_actual_changes_and_omits_personal_data():
         assert event["actor_id"] == actor.id
         new_value = json.loads(event["new_value"])
         old_value = json.loads(event["old_value"])
-        assert new_value["permission"] == "reviews.do"
+        assert new_value["permission"] == "my_reviews.update"
         assert new_value["enabled"] != old_value["enabled"]
         assert set(new_value) == {"permission", "enabled"}
 
@@ -203,9 +205,10 @@ def test_account_creation_audits_default_grants_including_departments():
     assert "departments.manage" in created["permissions"]
     assert "calls.log" not in created["permissions"]
     events = fetch_all("SELECT * FROM audit_events WHERE entity_id = %s", (str(user_id),))
-    assert len(events) == len(created["permissions"]) + 1
+    new = set(created["permissions"]) - P.OLD  # The old ones only follow, without events of their own.
+    assert len(events) == len(new) + 1
     assert {json.loads(event["new_value"])["permission"] for event in events
-            if event["action"] == "permission.granted"} == set(created["permissions"])
+            if event["action"] == "permission.granted"} == new
 
 
 @pytest.mark.django_db

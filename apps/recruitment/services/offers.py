@@ -1,6 +1,7 @@
 """From the offer call to the joining date."""
 from ninja.errors import HttpError
 
+from apps.common import permissions as P
 from apps.common.authorization import require_permission
 from apps.common.services.actors import current_actor
 from apps.onboarding.services import joiners as onboarding
@@ -11,9 +12,9 @@ from apps.recruitment.services.templates import active_template, send
 from apps.recruitment.services.workflow import audit, transition
 
 
-def start(actor, application_id):
+def start(actor, application_id, permission):
     actor = current_actor(actor)
-    require_permission(actor, 'candidates.manage')
+    require_permission(actor, permission)
     return actor, found(workflow.lock_application(application_id), 'Application')
 
 
@@ -24,7 +25,7 @@ def at(application, *steps):
 
 @write_transaction
 def log_call(actor, application_id, payload):
-    actor, application = start(actor, application_id)
+    actor, application = start(actor, application_id, P.OFFERS_CREATE)
 
     def run():
         # Once they were told, only "they say no after all" is left to record.
@@ -41,7 +42,7 @@ def log_call(actor, application_id, payload):
 @write_transaction
 def send_email(actor, application_id, payload):
     """Queue the offer email. It can be sent again only while the last one failed."""
-    actor, application = start(actor, application_id)
+    actor, application = start(actor, application_id, P.OFFERS_CREATE)
 
     def run():
         at(application, 'called', 'offer_sent')
@@ -64,7 +65,7 @@ def send_email(actor, application_id, payload):
 
 @write_transaction
 def record_answer(actor, application_id, payload):
-    actor, application = start(actor, application_id)
+    actor, application = start(actor, application_id, P.OFFERS_UPDATE)
 
     def run():
         at(application, 'offer_sent')
@@ -79,7 +80,7 @@ def record_answer(actor, application_id, payload):
 
 @write_transaction
 def record_joining(actor, application_id, payload):
-    actor, application = start(actor, application_id)
+    actor, application = start(actor, application_id, P.OFFERS_UPDATE)
 
     def run():
         at(application, 'accepted')

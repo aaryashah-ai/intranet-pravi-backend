@@ -1,6 +1,7 @@
 """What every service of onboarding needs."""
 from ninja.errors import HttpError
 
+from apps.common import permissions as P
 from apps.common.authorization import require_permission
 from apps.common.services.actors import current_actor
 from apps.common.services.audit import record_event
@@ -8,14 +9,13 @@ from apps.onboarding.configuration import require_on
 from apps.onboarding.queries import onboardings as queries
 from apps.people.services.common import found
 
-PERMISSION = 'onboarding.manage'
 OPEN = ('creating', 'needs_help', 'sent', 'to_verify', 'sent_back')
 
 
-def allowed(actor):
+def allowed(actor, permission=P.ONBOARDING_READ):
     require_on()
     actor = current_actor(actor)
-    require_permission(actor, PERMISSION)
+    require_permission(actor, permission)
     return actor
 
 

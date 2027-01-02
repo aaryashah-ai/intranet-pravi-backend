@@ -9,6 +9,7 @@ from django.db import connection, connections, transaction
 from ninja.errors import HttpError
 from psycopg import sql
 
+from apps.common import permissions as P
 from apps.common.authentication import AuthenticatedUser
 from apps.common.db.locks import lock_people_graph
 from apps.common.db.queries import execute
@@ -33,6 +34,9 @@ def test_concurrent_decisions_calls_rejections_and_reminders():
                 cursor.execute("INSERT INTO users (email,name,role) VALUES ('reviewer@example.test','Synthetic HR','hr') RETURNING id")
                 actor_id = cursor.fetchone()[0]
                 powers = {'reviews.do','candidates.manage','calls.log','pay.view'}
+                powers = P.split(powers)
+                for key in powers:
+                    cursor.execute('INSERT INTO permissions (key,name) VALUES (%s,%s) ON CONFLICT DO NOTHING', (key, key))
                 cursor.execute("INSERT INTO user_permissions (user_id,permission_id,granted_by) SELECT %s,id,%s FROM permissions WHERE key=ANY(%s)", (actor_id,actor_id,list(powers)))
                 cursor.execute("INSERT INTO employees (user_id,job_title,joined_on) VALUES (%s,'HR','2020-01-01') RETURNING id", (actor_id,))
                 employee_id = cursor.fetchone()[0]

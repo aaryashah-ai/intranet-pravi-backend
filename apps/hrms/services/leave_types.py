@@ -11,6 +11,7 @@ from uuid import UUID
 
 from ninja.errors import HttpError
 
+from apps.common import permissions as P
 from apps.common.authentication import AuthenticatedUser
 from apps.common.authorization import has_permission
 from apps.common.services.actors import current_actor
@@ -19,7 +20,6 @@ from apps.hrms.queries import leave_types as queries
 from apps.hrms.services.accrual import run_leave_credit
 from apps.hrms.services.leave_rules import (
     LEAVE_MANAGE_PERMISSION,
-    LEAVE_TYPES_PERMISSION,
     SPECIAL_LEAVE_NAMES,
     given_on_date,
     period_bounds,
@@ -89,7 +89,7 @@ def requestable(type_id: UUID | None) -> dict | None:
 def create_type(actor: AuthenticatedUser, *, name: str, leave_days: float, leave_every: str, leave_credit_day: int,
                 leave_carry_limit: int, starts: str) -> dict:
     """With starts='now' everyone gets the days of the current period at once, otherwise with the next period."""
-    _check_access(actor, LEAVE_TYPES_PERMISSION)
+    _check_access(actor, P.LEAVE_TYPES_CREATE)
     cleaned = _clean_name(name)
     check_days(leave_days, leave_every)
     period = period_for_date(leave_every, today_ist())
@@ -109,7 +109,7 @@ def create_type(actor: AuthenticatedUser, *, name: str, leave_days: float, leave
 @audited_transaction
 def patch_type(actor: AuthenticatedUser, type_id: UUID, changes: dict) -> dict:
     """The numbers belong to the leave policy, so whoever changes that changes them too."""
-    _check_access(actor, *((LEAVE_TYPES_PERMISSION,) if "name" in changes else (LEAVE_TYPES_PERMISSION, LEAVE_MANAGE_PERMISSION)))
+    _check_access(actor, *((P.LEAVE_TYPES_UPDATE,) if "name" in changes else (P.LEAVE_TYPES_UPDATE, P.POLICY_UPDATE)))
     old = _found(type_id, lock=True)
     if any(value is None for value in changes.values()):
         raise HttpError(400, "A leave type needs a value for each of these")
@@ -140,7 +140,7 @@ def patch_type(actor: AuthenticatedUser, type_id: UUID, changes: dict) -> dict:
 @audited_transaction
 def remove_type(actor: AuthenticatedUser, type_id: UUID) -> None:
     """Nobody can ask for it or gets days for it any more. Earlier requests stay, and waiting ones are still decided."""
-    _check_access(actor, LEAVE_TYPES_PERMISSION)
+    _check_access(actor, P.LEAVE_TYPES_DELETE)
     old = _found(type_id, lock=True)
     queries.save_type(type_id, {**old, "is_active": False})
     record_event(actor_id=actor.id, action="leave_type.removed", entity="leave_types", entity_id=type_id,
@@ -150,7 +150,7 @@ def remove_type(actor: AuthenticatedUser, type_id: UUID) -> None:
 @audited_transaction
 def restore_type(actor: AuthenticatedUser, type_id: UUID) -> dict:
     """Bring back birthday or wedding anniversary, with the numbers and balances it had."""
-    _check_access(actor, LEAVE_TYPES_PERMISSION)
+    _check_access(actor, P.LEAVE_TYPES_DELETE)
     old = queries.get_type(type_id, lock=True)
     if old is None or old["special"] is None or old["is_active"]:
         raise HttpError(404, "Leave type not found")
@@ -164,7 +164,7 @@ def restore_type(actor: AuthenticatedUser, type_id: UUID) -> dict:
 @write_transaction
 def switch_ordinary(actor: AuthenticatedUser, *, active: bool) -> dict:
     """Remove ordinary leave, or bring it back with the numbers and balances it had."""
-    _check_access(actor, LEAVE_TYPES_PERMISSION)
+    _check_access(actor, P.LEAVE_TYPES_DELETE)
     old = settings_queries.get_company()
     new = {**old, "leave_is_active": active}
     if new != old:

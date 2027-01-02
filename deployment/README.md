@@ -241,7 +241,7 @@ rm /root/restore.dump
 
 ### Not set up yet
 
-- Google sign-in, interview calendar bookings, public job applications, email and Slack need their values in `app-env`.
+- Google and [Microsoft](../docs/MICROSOFT_AUTH.md) sign-in, interview calendar bookings, public job applications, email and Slack need their values in `app-env`.
   See [MESSAGES.md](../docs/MESSAGES.md) for email and Slack.
 - Nobody is alerted if the server, a scheduled job or a nightly backup fails.
 - The server does not install system updates by itself.

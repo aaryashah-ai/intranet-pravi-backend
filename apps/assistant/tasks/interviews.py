@@ -4,6 +4,7 @@ from datetime import date, time, timedelta
 from django.utils import timezone
 from ninja.errors import HttpError
 
+from apps.common import permissions as P
 from apps.assistant.queries.hiring import booked, busy
 from apps.assistant.services.slots import free_times, on_leave, span
 from apps.assistant.tasks.engine import Done, Preview, Task, register
@@ -36,7 +37,7 @@ def application(actor, values):
 
 def interviewers(actor, values):
     """People with permission to take interviews. The hiring manager of the job comes first."""
-    people = employees.directory(actor, permission='interviews.take', limit=500, offset=0)['items']
+    people = employees.directory(actor, permission=P.INTERVIEW, limit=500, offset=0)['items']
     manager = application(actor, values)['hiring_manager_id']
     people.sort(key=lambda row: row['id'] != manager)
     return [option(row['id'], row['name'], f"Hiring manager, {row['job_title']}" if row['id'] == manager else row['job_title']) for row in people]
@@ -49,7 +50,7 @@ def upcoming(actor, values):
 
 def held(actor, values):
     now = timezone.now()
-    rows = booked(actor.id, has_permission(actor, 'interviews.schedule'), now - timedelta(days=60), now)
+    rows = booked(actor.id, has_permission(actor, P.INTERVIEWS_READ), now - timedelta(days=60), now)
     return [booking_option(row) for row in rows if row['ends_at'] <= now and row['took_place'] is None
             and row['step'] == 'scheduled' and row['round'] == row['current_round']]
 
@@ -186,20 +187,20 @@ register(
                default=lambda actor, values: 'yes'),
     ), run_schedule, 'No candidate waits for an interview to be scheduled.',
         'candidate (name), interviewers (one or two names), day (YYYY-MM-DD), time (HH:MM, 24 hours), minutes (30, 45, 60 or 90), feedback (yes or no)',
-        preview=schedule_preview, allowed=with_any('interviews.schedule')),
+        preview=schedule_preview, allowed=with_any(P.INTERVIEWS_CREATE)),
     Task('move_interview', 'Move an interview', 'Move interview', (
         Choice('interview', 'Interview', 'Which interview?', options=upcoming), SAME_LENGTH, DAY, TIME,
         Text('reason', 'Reason', 'Why is it moved?'),
     ), run_move, NO_INTERVIEWS, 'interview (name of the candidate), day (YYYY-MM-DD), time (HH:MM), minutes, reason',
-        preview=change_preview, allowed=with_any('interviews.schedule', 'candidates.manage')),
+        preview=change_preview, allowed=with_any(P.INTERVIEWS_UPDATE, P.CANDIDATES_UPDATE)),
     Task('cancel_interview', 'Cancel an interview', 'Cancel interview', (
         Choice('interview', 'Interview', 'Which interview?', options=upcoming), Text('reason', 'Reason', 'Why is it cancelled?'),
     ), run_cancel, NO_INTERVIEWS, 'interview (name of the candidate), reason',
-        preview=change_preview, allowed=with_any('interviews.schedule'), danger=True),
+        preview=change_preview, allowed=with_any(P.INTERVIEWS_DELETE), danger=True),
     Task('confirm_interview', 'Did the interview take place?', 'Save', (
         Choice('interview', 'Interview', 'Which interview?', options=held),
         Choice('held', 'Took place', 'Did it take place?', options=lambda actor, values: YES_NO),
         Text('reason', 'Reason', 'What happened?', when=lambda values: values.get('held') == 'no'),
     ), run_confirm, 'No interview waits to be confirmed.', 'interview (name of the candidate), held (yes or no), reason (only when no)',
-        allowed=with_any('interviews.take', 'interviews.schedule')),
+        allowed=with_any(P.INTERVIEW, P.INTERVIEWS_UPDATE)),
 )

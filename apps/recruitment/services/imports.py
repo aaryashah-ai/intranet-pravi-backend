@@ -12,6 +12,7 @@ from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
 from pydantic import ValidationError
 
+from apps.common import permissions as P
 from apps.common.authorization import require_permission
 from apps.common.services.audit import record_event
 from apps.common.services.actors import current_actor
@@ -106,7 +107,7 @@ def read_sheet(upload):
 
 
 def import_file(actor, job_id, request_id, dry_run, upload):
-    require_permission(actor, 'candidates.manage')
+    require_permission(actor, P.CANDIDATES_CREATE)
     rows, digest = read_sheet(upload)
     result = persist(actor, job_id, request_id, dry_run, rows, digest)
     emails = {number: values['email'] for number, values, _ in rows if values}
@@ -117,7 +118,7 @@ def import_file(actor, job_id, request_id, dry_run, upload):
 @write_transaction
 def persist(actor, job_id, request_id, dry_run, rows, digest):
     actor = current_actor(actor)
-    require_permission(actor, 'candidates.manage')
+    require_permission(actor, P.CANDIDATES_CREATE)
     found(jobs.get(job_id), 'Job')
     def run():
         seen, report, imported = set(), [], 0

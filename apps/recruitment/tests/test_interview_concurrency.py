@@ -10,6 +10,7 @@ import pytest
 from django.db import connection, connections
 from django.utils import timezone
 from ninja.errors import HttpError
+from apps.common import permissions as P
 from apps.common.authentication import AuthenticatedUser
 from apps.recruitment.api.interview_schemas import Confirmation, Schedule, Submission, Reschedule
 from apps.recruitment.services import interviews as service
@@ -30,6 +31,9 @@ def test_concurrent_bookings_feedback_and_rescheduling():
                 cursor.execute("INSERT INTO users(email,name,role) VALUES ('interviewer@example.test','Synthetic','hr') RETURNING id")
                 user_id=cursor.fetchone()[0]
                 powers={'interviews.take','interviews.schedule'}
+                powers=P.split(powers)
+                for key in powers:
+                    cursor.execute('INSERT INTO permissions(key,name) VALUES (%s,%s) ON CONFLICT DO NOTHING',(key,key))
                 cursor.execute('INSERT INTO user_permissions(user_id,permission_id,granted_by) SELECT %s,id,%s FROM permissions WHERE key=ANY(%s)',(user_id,user_id,list(powers)))
                 cursor.execute("INSERT INTO employees(user_id,job_title,joined_on) VALUES (%s,'HR','2020-01-01') RETURNING id",(user_id,))
                 employee_id=cursor.fetchone()[0]

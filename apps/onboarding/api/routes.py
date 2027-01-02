@@ -163,6 +163,13 @@ def remove_file(request, answer_id: UUID, file_id: UUID):
     return own.remove_file(request.auth, answer_id, file_id)
 
 
+@own_router.get('/files/{file_id}/')
+@xframe_options_sameorigin
+def open_uploaded_file(request, file_id: UUID, download: bool = False):
+    file = own.open_file(request.auth, file_id)
+    return file_response(file['content'], name=file['file_name'], mime_type=file['mime_type'], download=download)
+
+
 @own_router.post('/submit/', response=StatusOut)
 def submit(request, payload: Submit):
     return own.submit(request.auth, notice_version=payload.notice_version)

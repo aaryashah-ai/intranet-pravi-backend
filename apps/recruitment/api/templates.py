@@ -1,5 +1,6 @@
 from uuid import UUID
 from ninja import Query, Router, Status
+from apps.common import permissions as P
 from apps.common.authorization import require_permission
 from apps.people.api.schemas import Page
 from apps.people.services.common import found
@@ -59,6 +60,6 @@ def request_on_hold_email(request, application_id: UUID, payload: RejectionReque
 
 @router.get('/applications/{application_id}/emails/', response=Page[EmailOut])
 def email_history(request, application_id: UUID, limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
-    require_permission(request.auth, 'candidates.manage')
+    require_permission(request.auth, P.CANDIDATES_READ)
     found(applications.get(request.auth, application_id), 'Application')
     return queries.messages(application_id, limit, offset)
