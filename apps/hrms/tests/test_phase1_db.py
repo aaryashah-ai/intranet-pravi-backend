@@ -137,28 +137,31 @@ def test_ledger_immutability_and_correction_audit():
 def test_quarterly_credit_and_year_end_rollover_idempotency():
     hr = _make_user(email=f"hr-{uuid4()}@pravi.test", name="HR", role="hr", grant_leave_manage=True)
     emp_user = _make_user(email=f"emp-{uuid4()}@pravi.test", name="Bob", role="employee")
-    emp_id = _make_employee(emp_user.id, joined_on=date(2025, 1, 1))
+    # The ledger notes the real day of every entry, so the year that closes here has to be the present one.
+    year = today_ist().year
+    last_day, new_year = date(year, 12, 31), date(year + 1, 1, 1)
+    emp_id = _make_employee(emp_user.id, joined_on=date(year - 1, 1, 1))
 
-    # Give Bob 20 days at end of 2026 (28 credited - 8 adjustment)
-    for q in ("2026-Q1", "2026-Q2", "2026-Q3", "2026-Q4"):
-        res = accrual_service.run_leave_credit(hr, period=q, today=date(2026, 12, 31))
+    # Give Bob 20 days at the end of the year (28 credited - 8 adjustment)
+    for q in range(1, 5):
+        res = accrual_service.run_leave_credit(hr, period=f"{year}-Q{q}", today=last_day)
         assert res.created_entries == 1
-    # Re-running 2026-Q1 is idempotent (0 created, 1 skipped)
-    rerun = accrual_service.run_leave_credit(hr, period="2026-Q1", today=date(2026, 12, 31))
+    # Re-running Q1 is idempotent (0 created, 1 skipped)
+    rerun = accrual_service.run_leave_credit(hr, period=f"{year}-Q1", today=last_day)
     assert rerun.created_entries == 0
     assert rerun.skipped_entries == 1
 
     ledger_service.create_correction(hr, employee_id=emp_id, days=Decimal("-8.00"), note="Used 8 days")
     assert ledger_service.get_balance_summary(emp_user)["available_balance"] == Decimal("20.00")
 
-    # Rollover 2026 -> 2027: 20 carried becomes 14 + 7 Q1 = 21
-    expiry_res, q1_res = accrual_service.run_year_start_rollover(hr, closing_year=2026, today=date(2027, 1, 1))
+    # Rollover into the next year: 20 carried becomes 14 + 7 Q1 = 21
+    expiry_res, q1_res = accrual_service.run_year_start_rollover(hr, closing_year=year, today=new_year)
     assert expiry_res.created_entries == 1
     assert q1_res.created_entries == 1
     assert ledger_service.get_balance_summary(emp_user)["available_balance"] == Decimal("21.00")
 
     # Re-running rollover is completely idempotent
-    expiry_rerun, q1_rerun = accrual_service.run_year_start_rollover(hr, closing_year=2026, today=date(2027, 1, 1))
+    expiry_rerun, q1_rerun = accrual_service.run_year_start_rollover(hr, closing_year=year, today=new_year)
     assert expiry_rerun.created_entries == 0
     assert q1_rerun.created_entries == 0
     assert ledger_service.get_balance_summary(emp_user)["available_balance"] == Decimal("21.00")
