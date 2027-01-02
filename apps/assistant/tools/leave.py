@@ -10,14 +10,17 @@ from pydantic import Field
 
 from apps.assistant.tools.people import one_person
 from apps.assistant.tools.registry import Result, tool
-from apps.assistant.tools.words import MY_LEAVE, amount, day, days, moment, number, request_href
+from apps.assistant.tools.words import APPROVALS, MY_LEAVE, amount, day, days, moment, number, request_href
+from apps.common import permissions as P
+from apps.common.authorization import has_permission
+from apps.hrms.queries import employees
 from apps.hrms.services import calendar, holidays, ledger, requests
 from apps.hrms.services.approvals import get_approval_detail
 from apps.hrms.services.leave_rules import today_ist
 from apps.hrms.services.leave_types import list_types
 from apps.people.services.team_settings import company_view
 
-MY_PAGE = {'label': 'My leave', 'href': MY_LEAVE}
+MY_PAGE, TEAM_PAGE = {'label': 'My leave', 'href': MY_LEAVE}, {'label': 'My team', 'href': APPROVALS}
 
 
 class Nothing(Schema):
@@ -47,6 +50,11 @@ class Request(Schema):
 
 class Plan(Schema):
     leave_days: int = Field(1, ge=1, le=5, description='How many days of leave they want to use')
+
+
+def employee_id_of(actor):
+    employee = employees.get_employee_by_user_id(actor.id)
+    return employee and employee['id']
 
 
 def balance_lines(summary):
@@ -80,14 +88,14 @@ def leave_history(actor, params):
     person = one_person(params.person) if params.person else None
     rows = requests.list_requests(actor, scope=scope, employee_id=person and person['id'], status=params.status,
                                   from_day=params.from_day, to_day=params.to_day, limit=50)
-    own = scope == 'mine'
+    own, me = scope == 'mine', employee_id_of(actor)
     found = [{'request_id': row['id'], 'person': row['employee_name'], 'days': days(row['from_day'], row['to_day']),
               'working_days': number(row['days']), 'status': row['status'], 'decided_by': row['decided_by_name'],
               # The kind of leave can be about health, so only the person's own is sent.
               **({'kind': row['leave_type_name'] or 'Leave'} if own else {})} for row in rows]
     card = {'type': 'list', 'title': {'mine': 'Your leave', 'team': 'Leave of your team', 'all': 'Leave requests'}[scope], 'items': [
         {'title': ('' if own else f"{row['employee_name']}: ") + days(row['from_day'], row['to_day']),
-         'note': f"{row['leave_type_name'] or 'Leave'} · {amount(row['days'])} · {row['status']}", 'href': request_href(row['id'])}
+         'note': f"{row['leave_type_name'] or 'Leave'} · {amount(row['days'])} · {row['status']}", 'href': request_href(row['id'], own=row['employee_id'] == me)}
         for row in rows]}
     more = len(rows) == 50
     totals = Counter()
@@ -98,7 +106,7 @@ def leave_history(actor, params):
         told |= {'totals': [{'person': person, 'year': year, 'status': status, 'working_days': number(total)}
                             for (person, year, status), total in totals.items()],
                  'totals_note': 'A year is that of the first day. Birthday and anniversary leave is included, although it does not use the balance.'}
-    return Result(told, cards=[card] if rows else [], sources=[MY_PAGE] if own else [])
+    return Result(told, cards=[card] if rows else [], sources=[MY_PAGE] if own else [TEAM_PAGE] if rows else [])
 
 
 @tool('Shows one leave request with its reason to the person. The reason is private: you are not told it.',
@@ -107,7 +115,9 @@ def show_leave_request(actor, params):
     row = requests.get_request_detail(actor, request_id=params.request_id)
     facts = [('Days', f"{days(row['from_day'], row['to_day'])} ({amount(row['days'])})"), ('Status', row['status'].capitalize()),
              ('Kind', row['leave_type_name']), ('Reason', row['reason']), ('Approver', row['approver_name']), ('Answer', row['decision_note'])]
-    card = {'type': 'facts', 'title': f"Leave of {row['employee_name']}", 'href': request_href(row['id']), 'private': True,
+    # Without the reason the person was only copied in, so it is not leave of their team.
+    own = row['reason'] is None or row['employee_id'] == employee_id_of(actor)
+    card = {'type': 'facts', 'title': f"Leave of {row['employee_name']}", 'href': request_href(row['id'], own=own), 'private': True,
             'rows': [{'label': label, 'value': value} for label, value in facts if value]}
     return Result({'person': row['employee_name'], 'status': row['status'], 'note': 'Shown to the person on a card.'},
                   cards=[card], record_id=row['id'])
@@ -120,8 +130,9 @@ def who_is_away(actor, params):
             for row in feed['leaves'] if row['status'] in ('approved', 'pending')]
     # Birthday and anniversary leave is only said to be leave: the dates are private.
     away += [{'person': row['employee_name'], 'days': day(row['day']), 'status': 'approved'} for row in feed['birthdays']]
+    decides = has_permission(actor, P.LEAVE_REQUESTS_READ) or any(row['access'] == 'manager' for row in feed['people'])
     return Result({'away': away[:100], 'people_visible': len(feed['people']), 'note': 'Only people whose leave this person may see are included.',
-                   'holidays': [{'day': day(row['day']), 'name': row['name']} for row in feed['holidays']]}, sources=[MY_PAGE])
+                   'holidays': [{'day': day(row['day']), 'name': row['name']} for row in feed['holidays']]}, sources=[TEAM_PAGE if decides else MY_PAGE])
 
 
 @tool('Leave rules: how much is given and when, what is carried over, kinds of leave, holidays of this year, and who approves '
@@ -187,4 +198,4 @@ def leave_decision_facts(actor, params):
     return Result({'person': row['employee_name'], 'days': days(row['from_day'], row['to_day']), 'working_days': number(row['days']),
                    'status': row['status'], 'asked_at': moment(row['requested_at']), 'unpaid_days': number(row['unpaid_days']),
                    'balance_now': number(row['applicant_available_balance']), 'also_away': others, 'people_visible': len(feed['people'])},
-                  sources=[{'label': 'The request', 'href': request_href(row['id'])}], record_id=row['id'])
+                  sources=[{'label': 'The request', 'href': request_href(row['id'], own=False)}], record_id=row['id'])

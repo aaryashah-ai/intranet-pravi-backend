@@ -186,7 +186,7 @@ register(
         Choice('feedback', 'Feedback needed', 'Do the interviewers have to give feedback?', options=lambda actor, values: YES_NO,
                default=lambda actor, values: 'yes'),
     ), run_schedule, 'No candidate waits for an interview to be scheduled.',
-        'candidate (name), interviewers (one or two names), day (YYYY-MM-DD), time (HH:MM, 24 hours), minutes (30, 45, 60 or 90), feedback (yes or no)',
+        'candidate (name), interviewers (one or two names), day (YYYY-MM-DD), time (HH:MM, 24 hours), minutes (30, 45, 60 or 90), feedback ("no" only when they say that none is needed, else leave it out)',
         preview=schedule_preview, allowed=with_any(P.INTERVIEWS_CREATE)),
     Task('move_interview', 'Move an interview', 'Move interview', (
         Choice('interview', 'Interview', 'Which interview?', options=upcoming), SAME_LENGTH, DAY, TIME,

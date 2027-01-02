@@ -467,3 +467,100 @@ def test_extra_question_joins_the_form_of_the_job_only(setup_interviews,admin):
     assert post(admin[1],f"interviews/{interview['id']}/feedback/questions/",{'question':extra}).status_code==201
     assert admin[1].get(BASE+f"jobs/{data['job']['id']}/feedback-forms/").json()[0]['questions']==[data['question'],extra]
     assert admin[1].get(BASE+'settings/interviews/').json()['rounds'][0]['questions']==[data['question']]
+
+
+def facts_one_by_one(client,application_id,actor):
+    """What the website found out with separate requests for every interview."""
+    shown = {}
+    for interview in client.get(BASE+f'applications/{application_id}/interviews/').json():
+        if interview['status']!='scheduled':
+            continue
+        path = BASE+f"interviews/{interview['id']}/"
+        answer = client.get(path+'feedback/')
+        access = client.get(path+'feedback/access/')
+        skips = client.get(path+'skips/').json()
+        shown[interview['id']] = {
+            **{key:interview[key] for key in ('round','starts_at','ends_at','provider','meeting_link','revision','integration_status',
+                                              'panel_ids','took_place','feedback_required','feedback_complete')},
+            'application_id':str(application_id),
+            'result':answer.json()['result'] if answer.status_code==200 else None,
+            'confidential':answer.json()['confidential'] if answer.status_code==200 else None,
+            'skip':{key:skips[-1][key] for key in ('id','status','reason')} if skips else None,
+            'access':[{key:row[key] for key in ('manager_id','status')} for row in access.json()]
+                     if access.status_code==200 and answer.json().get('confidential') else []}
+    return shown
+
+
+@pytest.mark.parametrize('confidential',[False,True])
+def test_the_list_of_rounds_says_what_every_reader_may_see_one_by_one(setup_interviews,admin,staff,confidential):
+    data=setup_interviews
+    first=schedule(admin,data)
+    finish(first)
+    assert send_feedback(data,first,confidential=confidential).status_code==201
+    later=make_panel(staff)
+    second=schedule(admin,data,round=2,panel_ids=[str(later[2])])
+    assert post(later[1],f"interviews/{second['id']}/skips/",{'reason':'Away that week'}).status_code==201
+    managers=[make_panel(staff,permissions={'interviews.schedule'}) for _ in range(3)]
+    hiring,reports_to,stranger=managers
+    execute('UPDATE jobs SET hiring_manager_id=%s WHERE id=%s',(hiring[2],data['job']['id']))
+    execute('UPDATE employees SET manager_id=%s WHERE id=%s',(reports_to[2],data['panel'][0][2]))
+    feedback_path=BASE+f"interviews/{first['id']}/feedback/"
+    for manager,status in ((hiring,'granted'),(reports_to,'declined')):
+        assert admin[1].put(feedback_path+'access/',{'manager_id':str(manager[2]),'status':status},content_type='application/json').status_code==200
+    # A grant says nothing once they no longer manage anybody here.
+    feedback_id=fetch_one('SELECT id FROM feedback')['id']
+    execute("INSERT INTO feedback_access(feedback_id,manager_id,status,decided_by,decided_at) VALUES (%s,%s,'granted',%s,now())",
+            (feedback_id,stranger[2],admin[0].id))
+    readers={'super admin':admin,'admin':staff(role='admin'),'hr':staff(role='hr'),'hiring manager':hiring,'reporting manager':reports_to,
+             'former manager':stranger,'first panel':data['panel'][0],'later panel':later,
+             'hr without confidential':staff(role='hr',permissions={'candidates.manage'})}
+    seen={}
+    for name,(actor,client,*_) in readers.items():
+        response=client.get(BASE+'interviews/')
+        assert response.status_code==200,(name,response.content)
+        rows={row['id']:row for row in response.json()['items']}
+        forms={key:row.pop('form_snapshot') for key,row in rows.items()}
+        for row in rows.values():
+            row.pop('id')
+        assert rows==facts_one_by_one(client,data['application']['id'],actor),name
+        seen[name]=rows[first['id']]['result'] if first['id'] in rows else 'not listed'
+        # Only the interviewer who still has to answer gets a form.
+        assert [key for key,form in forms.items() if form]==[],name
+        assert 'Synthetic private feedback' not in response.content.decode()
+    hidden=None if confidential else 'cleared'
+    assert seen=={'super admin':'cleared','admin':'cleared','hr':'cleared','hiring manager':'cleared','reporting manager':hidden,
+                  'former manager':hidden,'first panel':'cleared','later panel':'not listed','hr without confidential':hidden}
+    _,outsider=staff(role='employee',permissions={'reviews.do'})
+    assert outsider.get(BASE+'interviews/').status_code==403
+
+
+def test_the_list_of_rounds_has_the_form_of_who_must_fill_it_in(setup_interviews,admin):
+    data=setup_interviews
+    interview=schedule(admin,data)
+    def form(client):
+        return client.get(BASE+'interviews/').json()['items'][0]['form_snapshot']
+    assert form(data['panel'][0][1])==[data['question']] and form(admin[1])==[]
+    finish(interview)
+    assert send_feedback(data,interview).status_code==201
+    assert form(data['panel'][0][1])==[]
+
+
+def test_the_list_of_rounds_takes_as_many_queries_for_many_people(setup_interviews,admin,submit,django_assert_num_queries):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+    data=setup_interviews
+    schedule(admin,data)
+    with CaptureQueriesContext(connection) as one:
+        assert admin[1].get(BASE+'interviews/').json()['total']==1
+        queries=len(one)  # Every request starts the count again.
+    for number in range(2,5):
+        _,application=submit(email=f'person{number}@example.com')
+        to_schedule(application)
+        schedule(admin,{**data,'application':application},starts_at=(timezone.now()+timedelta(days=number*3)).isoformat(),
+                 ends_at=(timezone.now()+timedelta(days=number*3,hours=1)).isoformat())
+    with django_assert_num_queries(queries):
+        page=admin[1].get(BASE+'interviews/',{'limit':3}).json()
+    assert page['total']==4 and len(page['items'])==3
+    # People who are past the interviews are left out.
+    execute("UPDATE applications SET step='call_pending' WHERE id=%s",(data['application']['id'],))
+    assert admin[1].get(BASE+'interviews/').json()['total']==3

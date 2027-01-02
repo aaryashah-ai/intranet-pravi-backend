@@ -4,8 +4,9 @@ from apps.recruitment.api.interview_schemas import (
     Configuration, QuestionSet, Schedule, Reschedule, Cancel, Submission, Confidential,
     Reason, SkipDecision, AccessDecision, ExtraQuestion, ExtraAnswer, Confirmation,
     ConfigurationOut, InterviewOut, FeedbackOut, SkipOut, AccessOut, AccessRecord, Identifier, ConfidentialOut,
-    InterviewEmailOut, JobRound,
+    InterviewEmailOut, JobRound, ListedRound,
 )
+from apps.people.api.schemas import Page
 from apps.recruitment.queries import interviews as queries
 from apps.recruitment.services import interview_emails, interview_sync, interviews as service
 from apps.recruitment.services.access_log import record_open
@@ -56,6 +57,11 @@ def application_interviews(request, application_id: UUID):
 @router.post('/applications/{application_id}/interviews/', response={201:InterviewOut})
 def schedule(request, application_id: UUID, payload: Schedule):
     return Status(201,service.schedule(request.auth,application_id,payload))
+
+
+@router.get('/interviews/', response=Page[ListedRound])
+def listed_rounds(request, limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0)):
+    return service.list_rounds(request.auth,limit,offset)
 
 
 @router.get('/interviews/{interview_id}/', response=InterviewOut)

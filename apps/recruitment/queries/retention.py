@@ -62,6 +62,7 @@ def anonymize(candidate_id):
         email_hmac=NULL,city=NULL,experience_years=NULL,notice_period_days=NULL,class_10=NULL,class_12=NULL,degree=NULL,
         masters=NULL,skills='[]',anonymized_at=now() WHERE id=%s""", person)
     counts = {'resumes': execute(f'DELETE FROM resumes WHERE application_id IN {APPLICATIONS}', person)}
+    counts['summaries'] = execute(f'DELETE FROM ai_summaries WHERE application_id IN {APPLICATIONS}', person)
     counts['screening_calls'] = execute(f"""UPDATE screening_calls SET current_pay=NULL,expected_pay=NULL,notes=NULL,
         other_offers=NULL,reason_for_moving=NULL,current_pay_enc=NULL,expected_pay_enc=NULL,notes_enc=NULL,
         current_pay_variable_enc=NULL,expected_pay_variable_enc=NULL,

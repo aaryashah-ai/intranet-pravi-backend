@@ -44,6 +44,11 @@ previous answers. All saved questions require an answer when feedback is submitt
   `request_id`, `round`, `panel_ids` (one or two employee IDs), `starts_at`, `ends_at`. Optional `feedback_needed` (default true): with false nobody is asked for feedback on this round.
 - `GET /applications/{id}/interviews/`: schedulers see the application's interview
   history; interviewers see their own assigned panels only.
+- `GET /interviews/`: what lists show about the booked rounds of everybody who is at an interview step or on hold,
+  up to 500 a page: times, panel, `result`, `confidential`, the latest `skip` request and, for `feedback.confidential`, `access`
+  requests. Schedulers and HR see every round, interviewers their own. `result` and `confidential` are null for feedback
+  the person may not read, by the same rule as `GET /interviews/{id}/feedback/`. It has nobody's answers, and
+  `form_snapshot` only for the interviewer who still has to fill it in. It is not recorded as opening a candidate.
 - `GET /interviews/{id}/`: scheduler or assigned panel member with `interviews.take`.
 - `POST /interviews/{id}/reschedule/`: scheduler, or HR with `candidates.manage`; `request_id`, `expected_revision`,
   new `starts_at`/`ends_at`, nonblank `reason`. Optional `panel_ids` replaces the interviewers; left out, they stay. Optional `feedback_needed` changes whether feedback is asked for.
@@ -150,6 +155,11 @@ cancelled, held and terminal applications. It does not queue empty digests. A un
 outbox key prevents duplicate daily emails across retries/workers. Transport workers
 must recheck current missing feedback, user eligibility and dates before delivery;
 queued messages must not produce stale reminders after submission or excusal.
+
+The same command writes to the super admin when feedback is still missing 48 hours after an interview ended, with the other
+super admins and the admins who may manage candidates in copy. If there are several super admins, the oldest account is the
+main reader. It goes out on working days after the reminder time, lists everything that became overdue, and names each
+interview once (`interviews.feedback_alerted_at`).
 
 The decision after feedback is a move or an offer: see [Hiring steps](HIRING_STEPS_API.md). Rejection does not
 automatically send a rejection email.

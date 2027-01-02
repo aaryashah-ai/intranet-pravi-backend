@@ -65,54 +65,58 @@ def portal(label='Open in the intranet'):
 ROUND = (('Job', '{{job_title}}'), ('Round', '{{round_name}}'))
 # Key: (name, reader, placeholders, subject, HTML)
 EMAILS = {
-    'scheduled_candidate': ('Interview scheduled', 'candidate', ABOUT | MEETING, 'Your interview for {{job_title}} on {{date}}',
+    'scheduled_candidate': ('Interview Scheduled', 'candidate', ABOUT | MEETING, 'Your interview for {{job_title}} on {{date}}',
         letter('Your interview is scheduled', 'Thank you for your interest in Pravi Research. We would like to invite you to an interview.',
                ROUND + WHEN, '{{meeting_details}}', 'Please join a few minutes early. If the time does not suit you, reply to this email.')),
-    'scheduled_interviewer': ('Interview scheduled', 'interviewer', ABOUT | MEETING | STAFF,
+    'scheduled_interviewer': ('Interview Scheduled', 'interviewer', ABOUT | MEETING | STAFF,
         'Interview with {{candidate_name}} on {{date}}, {{start_time}}',
         design('You have an interview', 'Hi {{recipient_name}},\n\nYou are interviewing {{candidate_name}}. It is in your Google Calendar.',
                WHO + WHEN, '{{meeting_details}}' + portal('See the candidate'))),
-    'scheduled_hr': ('Interview scheduled', 'hr', ABOUT | MEETING | STAFF, 'Interview booked: {{candidate_name}}, {{date}}',
+    'scheduled_hr': ('Interview Scheduled', 'hr', ABOUT | MEETING | STAFF, 'Interview booked: {{candidate_name}}, {{date}}',
         design('Interview booked', 'Hi {{recipient_name}},\n\nThe candidate and the interviewers have been told.',
                WHO + (('Interviewers', '{{interviewer_names}}'),) + WHEN, '{{meeting_details}}' + portal())),
-    'rescheduled_candidate': ('Interview moved', 'candidate', ABOUT | MEETING | BEFORE, 'New time for your interview: {{date}}, {{start_time}}',
+    'rescheduled_candidate': ('Interview Rescheduled', 'candidate', ABOUT | MEETING | BEFORE, 'New time for your interview: {{date}}, {{start_time}}',
         letter('Your interview has a new time', 'Your interview with Pravi Research has moved. Please use the details below.',
                ROUND + WHEN + WAS, '{{meeting_details}}', 'We are sorry for the change. If the new time does not suit you, reply to this email.')),
-    'rescheduled_interviewer': ('Interview moved', 'interviewer', ABOUT | MEETING | BEFORE | STAFF | {'reason'},
+    'rescheduled_interviewer': ('Interview Rescheduled', 'interviewer', ABOUT | MEETING | BEFORE | STAFF | {'reason'},
         'New time: interview with {{candidate_name}}, {{date}}, {{start_time}}',
         design('An interview has a new time', 'Hi {{recipient_name}},\n\nYour interview with {{candidate_name}} has moved. Your calendar is up to date.',
                WHO + WHEN + WAS + (('Reason', '{{reason}}'),), '{{meeting_details}}' + portal('See the candidate'))),
-    'rescheduled_hr': ('Interview moved', 'hr', ABOUT | MEETING | BEFORE | STAFF | {'reason'}, 'Interview moved: {{candidate_name}}, {{date}}',
+    'rescheduled_hr': ('Interview Rescheduled', 'hr', ABOUT | MEETING | BEFORE | STAFF | {'reason'}, 'Interview moved: {{candidate_name}}, {{date}}',
         design('Interview moved', 'Hi {{recipient_name}},\n\nThe candidate and the interviewers have been told the new time.',
                WHO + (('Interviewers', '{{interviewer_names}}'),) + WHEN + WAS + (('Reason', '{{reason}}'),), '{{meeting_details}}' + portal())),
-    'cancelled_candidate': ('Interview cancelled', 'candidate', ABOUT, 'Your interview on {{date}} is cancelled',
+    'cancelled_candidate': ('Interview Cancelled', 'candidate', ABOUT, 'Your interview on {{date}} is cancelled',
         letter('Your interview is cancelled', 'We are sorry, but the interview below will not take place.', ROUND + WHEN, '',
                'We will contact you if there is a new time. If you have a question, reply to this email.')),
-    'cancelled_interviewer': ('Interview cancelled', 'interviewer', ABOUT | STAFF | {'reason', 'notice'},
+    'cancelled_interviewer': ('Interview Cancelled', 'interviewer', ABOUT | STAFF | {'reason', 'notice'},
         'No longer needed: interview with {{candidate_name}} on {{date}}',
         design('You no longer have this interview', 'Hi {{recipient_name}},\n\n{{notice}} It has been removed from your calendar.',
                WHO + WHEN + (('Reason', '{{reason}}'),))),
-    'cancelled_hr': ('Interview cancelled', 'hr', ABOUT | STAFF | {'reason'}, 'Interview cancelled: {{candidate_name}}, {{date}}',
+    'cancelled_hr': ('Interview Cancelled', 'hr', ABOUT | STAFF | {'reason'}, 'Interview cancelled: {{candidate_name}}, {{date}}',
         design('Interview cancelled', 'Hi {{recipient_name}},\n\nThe candidate and the interviewers have been told.',
                WHO + WHEN + (('Reason', '{{reason}}'),), portal())),
-    'feedback_interviewer': ('Feedback pending', 'interviewer', {'recipient_name', 'pending_count', 'feedback_list', 'portal_link'},
+    'feedback_interviewer': ('Feedback Pending', 'interviewer', {'recipient_name', 'pending_count', 'feedback_list', 'portal_link'},
         'Interview feedback pending: {{pending_count}}',
         design('Your feedback is needed', 'Hi {{recipient_name}},\n\nThese candidates are waiting for your feedback. HR decides once you have given it.',
                (), '{{feedback_list}}')),
-    SIGN_IN: ('Onboarding started', 'joiner', JOINER | {'password_step', 'sign_in_link'}, 'Welcome to Pravi, your company account is ready',
+    'feedback_overdue_admin': ('Feedback Overdue', 'admin', {'recipient_name', 'pending_count', 'feedback_list', 'portal_link'},
+        'Interview feedback overdue for 48 hours: {{pending_count}}',
+        design('Feedback is overdue', 'Hi {{recipient_name}},\n\nMore than 48 hours after these interviews, nobody has filled in the feedback form. '
+               'The interviewers get a reminder every working day.', (), '{{feedback_list}}')),
+    SIGN_IN: ('Onboarding Started', 'joiner', JOINER | {'password_step', 'sign_in_link'}, 'Welcome to Pravi, your company account is ready',
         design('Welcome to Pravi', 'Hello {{recipient_name}},\n\nWe are happy that you are joining us as {{job_title}}. Your company account is ready.\n\n'
                '1. {{password_step}}. Sign in to Google with it and choose your own.\n2. Open the intranet and press Sign in with Google.\n'
                '3. Fill in your personal details and upload your documents. You can stop and go on later.',
                (('Company email', '{{company_email}}'), ('Forms needed by', '{{due_date}}'), ('Joining date', '{{joining_date}}')),
                button('{{sign_in_link}}', 'See how to sign in') + portal('Open the intranet'),
                'The sign-in page is only for you. Please do not forward this email.', 'Pravi Research')),
-    'onboarding_again': ('Forms sent back', 'joiner', JOINER, 'Please correct your onboarding forms',
+    'onboarding_again': ('Forms Sent Back', 'joiner', JOINER, 'Please correct your onboarding forms',
         design('A few answers need a correction', 'Hello {{recipient_name}},\n\nThank you for your forms. Sign in to the intranet as {{company_email}} to see '
                'which answers need a correction, and why.', (), portal('Open the forms'), footer='Pravi Research')),
-    'onboarding_reminder': ('Forms still open', 'joiner', JOINER, 'Your onboarding forms are still open',
+    'onboarding_reminder': ('Forms Still Open', 'joiner', JOINER, 'Your onboarding forms are still open',
         design('Your forms are not complete yet', 'Hello {{recipient_name}},\n\nPlease sign in to the intranet as {{company_email}} and send your forms.',
                (('Needed by', '{{due_date}}'),), portal('Open the forms'), footer='Pravi Research')),
-    'onboarding_ready': ('Forms verified', 'joiner', JOINER, 'Welcome to the Pravi intranet',
+    'onboarding_ready': ('Forms Verified', 'joiner', JOINER, 'Welcome to the Pravi intranet',
         design('The intranet is open for you', 'Hello {{recipient_name}},\n\nThank you, everything is verified. Sign in as {{company_email}}.', (),
                portal('Open the intranet'), footer='Pravi Research')),
 }
@@ -138,12 +142,12 @@ def meeting_block(provider, link):
     return button(link, JOIN[provider]) + paragraphs(link)
 
 
-def feedback_block(rows):
-    """rows are (candidate, job and round, when, full address of the form)."""
+def feedback_block(rows, label='Give feedback'):
+    """rows are (candidate, job and round, when, full address of the page the button opens)."""
     line = ('<tr><td style="padding:12px 16px 12px 0;border-top:1px solid ' + RULE + ';' + SANS + ';font-size:14px;line-height:20px;color:' + SOFT + '">'
             '<b style="color:' + INK + '">{}</b><br>{}<br>{}</td><td align="right" style="padding:12px 0;border-top:1px solid ' + RULE + '">{}</td></tr>')
     return format_html('<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:4px 0 24px">{}</table>',
-                       format_html_join('', line, ((name, job, when, button(link, 'Give feedback')) for name, job, when, link in rows)))
+                       format_html_join('', line, ((name, job, when, button(link, label)) for name, job, when, link in rows)))
 
 
 def sample(key, name):
@@ -151,6 +155,7 @@ def sample(key, name):
     start = (timezone.now().astimezone(LOCAL) + timedelta(days=3)).replace(hour=11, minute=0)
     link = 'https://meet.google.com/abc-defg-hij'
     form = web_address('/recruitment')
+    overdue = key == 'feedback_overdue_admin'
     return {
         'joining_date': day_only(start), 'due_date': day_only(start), 'company_email': 'asha.sharma@' + (settings.GOOGLE_ALLOWED_DOMAINS or ('example.com',))[0],
         'password_step': 'The first button shows your first password, once', 'sign_in_link': web_address('/welcome'),
@@ -160,8 +165,9 @@ def sample(key, name):
         'meeting_details': meeting_block('google_meet', link), 'meeting_link': link, 'interviewer_names': 'Rohan Mehta and Neha Patel',
         'hr_name': 'Kavya Joshi', 'reason': 'The interviewer is travelling', 'notice': 'This interview has been cancelled.', 'portal_link': form,
         'pending_count': '2', 'feedback_list': feedback_block([
-            ('Asha Sharma', 'Research Associate, Round 1', day(start - timedelta(days=4)), form),
-            ('Vikram Rao', 'Campaign Analyst, Round 2', day(start - timedelta(days=5)), form)]),
+            ('Asha Sharma', 'Research Associate, Round 1', day(start - timedelta(days=6)) + (', with Rohan Mehta' if overdue else ''), form),
+            ('Vikram Rao', 'Campaign Analyst, Round 2', day(start - timedelta(days=7)) + (', with Neha Patel' if overdue else ''), form)],
+            'See candidate' if overdue else 'Give feedback'),
     }
 
 

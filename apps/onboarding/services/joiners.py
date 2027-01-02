@@ -367,7 +367,7 @@ def stop_locked(actor, person):
         require_permission(actor, P.PEOPLE_DELETE)
         deactivate(actor, person['user_id'])
     elif person['user_id']:
-        # This login never opened anything but the forms, so whoever marks "Did not join" may close it.
+        # This login never opened anything but the forms, so whoever presses "Mark as No-Show" may close it.
         queries.close_login(person['user_id'])
         audit(actor.id, 'login_closed', person['id'], user_id=person['user_id'])
     queries.update(person['id'], status='stopped', stopped_at=timezone.now(), link_version=person['link_version'] + 1,
@@ -387,6 +387,6 @@ def stop(actor, onboarding_id):
     actor = allowed(actor, P.ONBOARDING_DELETE)
     person = locked(onboarding_id, *OPEN, 'done')
     if person['application_id']:
-        raise HttpError(409, 'Press Did not join on the candidate instead')
+        raise HttpError(409, 'Press Mark as No-Show on the candidate instead')
     stop_locked(actor, person)
     return result(actor, onboarding_id)

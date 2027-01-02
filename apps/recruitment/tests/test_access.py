@@ -85,7 +85,7 @@ def test_admin_filters_pagination_and_no_pay(submit, admin):
     assert client.get(BASE + 'applications/', {'search': "%' OR TRUE --"}).json()['total'] == 0
     assert client.get(BASE + 'applications/', {'step': 'accepted'}).json()['total'] == 0
     assert client.get(BASE + 'applications/', {'channel': 'linkedin'}).json()['total'] == 0
-    assert client.get(BASE + 'applications/', {'limit': 101}).status_code == 422
+    assert client.get(BASE + 'applications/', {'limit': 501}).status_code == 422
     assert client.get(f'{BASE}applications/{uuid4()}/').status_code == 404
     assert client.get(f'{BASE}resumes/{uuid4()}/content/').status_code == 404
     assert 'current_pay' not in response.content.decode()

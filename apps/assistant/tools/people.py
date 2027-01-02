@@ -4,12 +4,14 @@ from ninja.errors import HttpError
 from pydantic import Field
 
 from apps.common import permissions as P
-from apps.assistant.tools.registry import Result, tool
+from apps.assistant.tools.registry import Result, tool, with_any
 from apps.common.authorization import has_permission
 from apps.people.queries import employees
 from apps.people.services.common import today
 
 FEW = 15
+
+PEOPLE_PAGES = with_any(P.PEOPLE_READ, P.DEPARTMENTS_READ, P.ONBOARDING_READ)  # Everyone else is sent away from them.
 
 
 class Search(Schema):
@@ -46,4 +48,4 @@ def find_people(actor, params):
          'reports': [person['name'] for person in everyone if person['manager_id'] == row['id']][:FEW]} for row in found[:FEW]]},
         # The page of one person is only for people who manage records.
         sources=[{'label': row['name'], 'href': f"/people/{row['id']}"} for row in found[:3]] if has_permission(actor, P.PEOPLE_READ)
-        else [{'label': 'Teams', 'href': '/people/teams'}])
+        else [{'label': 'Teams', 'href': '/people/teams'}] if PEOPLE_PAGES(actor) else [])

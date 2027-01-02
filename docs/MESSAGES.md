@@ -76,6 +76,7 @@ tester who is signed in as the person in `[For …]`.
 |---|---|---|
 | Interview scheduled, moved, cancelled | Candidate, interviewers, HR | After `sync_interviews` has booked the change in Google Calendar, so the link is always there |
 | Feedback pending | Interviewer | Each working day after the reminder time (10:00), for interviews that ended before it |
+| Feedback overdue | Super admin, other admins in copy | Once for each interview, 48 hours after it ended without feedback. Only on working days after the reminder time |
 
 HR is whoever scheduled the interview and the HR owner of the job. Somebody who has two parts gets one email. The rules:
 
@@ -85,7 +86,7 @@ HR is whoever scheduled the interview and the HR owner of the job. Somebody who 
 - Invitations expire when the interview starts. If an address is refused, HR gets a notification and can send it again from the interview.
 - Candidates' replies go to HR. Candidate emails can never contain the reason for a change or a link to the intranet.
 
-People with `templates.edit` (HR, admins and super admins by default) can replace the subject and HTML of each email under Email templates, or switch it off. The emails, ten for interviews and four for
+People with `templates.edit` (HR, admins and super admins by default) can replace the subject and HTML of each email under Email templates, or switch it off. The emails, eleven for interviews and four for
 onboarding, their
 placeholders and built-in designs are in [automatic_emails.py](../apps/recruitment/services/automatic_emails.py).
 

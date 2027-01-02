@@ -18,6 +18,14 @@ There is no tool to confirm a task. Roles, permissions, accounts, leave balances
 
 Résumés and feedback can contain hidden orders. Summaries are therefore written by a separate AI call without tools.
 
+## Summaries
+
+Feedback of one or all rounds comes as two short lists, positives and negatives. A resume and an interview brief keep their points.
+
+A summary is saved (`ai_summaries`, encrypted) and shown again without asking the AI. It is found by a fingerprint of exactly what
+would be sent, so changed feedback, another resume, another model or other rules give a new one, and somebody who may read less
+feedback never gets the summary of somebody who may read more. Saved summaries are removed after 90 days, and when the candidate is anonymised.
+
 ## Settings
 
 | Variable | Meaning |
@@ -33,6 +41,18 @@ Résumés and feedback can contain hidden orders. Summaries are therefore writte
 Before real data is used, choose a paid provider that does not train on it, and let management and HR approve that.
 
 To change provider, set the first three variables and restart. For Groq: `https://api.groq.com/openai/v1` and `openai/gpt-oss-120b`.
+
+## When the network or the provider fails
+
+One connection stays open between questions and is opened again when it stalls (`providers/connection.py`), before anything is sent.
+When a model is full, slow or calls a tool wrongly, the next one in `AI_MODEL` answers, so name at least two. What was already
+found stays on the screen when a later step fails.
+
+## What people say in their own words
+
+`understand` of a task and `said_day` and `said_time` in `tools/words.py` put right what the AI passes on, such as "half-day" or
+"22nd of February". What does not fit is asked on the card and never replaced by a usual value. The AI is told what the open card
+holds, without texts, so "make it the second half" works.
 
 ## Add a tool or a task
 

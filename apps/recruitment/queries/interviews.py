@@ -2,6 +2,7 @@
 import json
 from apps.common.db.queries import execute, fetch_all, fetch_one
 from apps.people.services.common import today
+from apps.recruitment.queries.applications import application_scope
 
 
 def decoded(row):
@@ -88,6 +89,40 @@ def panel(interview_id):
 
 def for_application(application_id):
     return [decoded(r) for r in fetch_all('SELECT * FROM interviews WHERE application_id=%s ORDER BY round,starts_at,id', (application_id,))]
+
+
+# Only people at these steps show their rounds in a list. For others the rounds are read when somebody opens them.
+LISTED = ('schedule_pending', 'scheduled', 'feedback_pending', 'feedback_submitted', 'on_hold')
+
+
+def listed(actor, every, limit, offset):
+    """Booked rounds of many candidates at once, in a fixed number of queries. Without "every", only the actor's own."""
+    scope, params = application_scope(actor)
+    rows = f"""FROM interviews i JOIN applications a ON a.id=i.application_id
+        CROSS JOIN LATERAL (SELECT EXISTS(SELECT 1 FROM interview_panel p JOIN employees e ON e.id=p.interviewer_id
+            WHERE p.interview_id=i.id AND e.user_id=%s) AS mine) own
+        WHERE i.status='scheduled' AND a.step=ANY(%s) AND (%s OR own.mine) AND ({scope})"""
+    params = (actor.id, list(LISTED), every, *params)
+    total = fetch_one('SELECT COUNT(*) AS n ' + rows, params)['n']
+    items = fetch_all(f"""SELECT i.id,i.application_id,i.round,i.starts_at,i.ends_at,i.provider,i.meeting_link,i.revision,
+        i.integration_status,i.took_place,i.feedback_required,own.mine,
+        CASE WHEN own.mine THEN i.form_snapshot ELSE '[]'::jsonb END AS form_snapshot,
+        ARRAY(SELECT p.interviewer_id FROM interview_panel p WHERE p.interview_id=i.id ORDER BY p.id) AS panel_ids,
+        (SELECT jsonb_build_object('id',f.id,'result',f.result,'confidential',f.confidential)
+            FROM feedback f WHERE f.interview_id=i.id)::text AS feedback
+        {rows} ORDER BY i.application_id,i.round,i.id LIMIT %s OFFSET %s""", (*params, limit, offset))
+    for row in items:
+        row['feedback'] = row['feedback'] and json.loads(row['feedback'])
+    return total, [decoded(row) for row in items]
+
+
+def skips_of(interview_ids):
+    return fetch_all('SELECT * FROM feedback_skips WHERE interview_id=ANY(%s::uuid[]) ORDER BY requested_at,id', (interview_ids,))
+
+
+def access_of(feedback_ids):
+    return fetch_all("""SELECT feedback_id,manager_id,status FROM feedback_access WHERE feedback_id=ANY(%s::uuid[])
+        ORDER BY requested_at,id""", (feedback_ids,))
 
 
 def feedback(interview_id):
@@ -250,16 +285,42 @@ def answer_extra(extra_id, value, employee_id):
             (json.dumps(value),employee_id,extra_id))
 
 
+# The interview is over, and its form is neither filled in nor excused. Needs interviews i and applications a.
+MISSING = """i.status='scheduled' AND i.feedback_required AND a.step IN ('scheduled','feedback_pending') AND a.round=i.round
+        AND NOT EXISTS(SELECT 1 FROM feedback f WHERE f.interview_id=i.id)
+        AND NOT EXISTS(SELECT 1 FROM feedback_skips s WHERE s.interview_id=i.id AND s.status IN ('approved','excused'))"""
+
+
 def reminder_rows(user_id=None, ended_by=None):
-    return fetch_all('''SELECT i.id,i.application_id,i.round,i.round_name,i.starts_at,e.user_id,u.email,u.name,c.full_name,j.title AS job_title FROM interviews i
+    return fetch_all(f'''SELECT i.id,i.application_id,i.round,i.round_name,i.starts_at,e.user_id,u.email,u.name,c.full_name,j.title AS job_title FROM interviews i
         JOIN applications a ON a.id=i.application_id JOIN candidates c ON c.id=a.candidate_id JOIN jobs j ON j.id=a.job_id JOIN interview_panel p ON p.interview_id=i.id
         JOIN employees e ON e.id=p.interviewer_id JOIN users u ON u.id=e.user_id
-        WHERE i.status='scheduled' AND i.ends_at<=COALESCE(%s,now()) AND i.feedback_required AND a.step IN ('scheduled','feedback_pending') AND a.round=i.round
+        WHERE {MISSING} AND i.ends_at<=COALESCE(%s,now())
         AND u.is_active AND u.role<>'super_admin' AND e.joined_on<=%s
         AND (e.left_on IS NULL OR e.left_on>%s)
         AND EXISTS(SELECT 1 FROM user_permissions up JOIN permissions pm ON pm.id=up.permission_id
         WHERE up.user_id=u.id AND pm.key='my_interview_feedback.create')
-        AND NOT EXISTS(SELECT 1 FROM feedback f WHERE f.interview_id=i.id)
-        AND NOT EXISTS(SELECT 1 FROM feedback_skips s WHERE s.interview_id=i.id AND s.status IN ('approved','excused'))
         AND (%s::uuid IS NULL OR e.user_id=%s)
         ORDER BY e.user_id,i.starts_at,i.id''', (ended_by,today(),today(),user_id,user_id))
+
+
+def overdue_feedback(ended_by):
+    """Interviews without feedback that nobody was alerted about. Locked, so two runs never alert twice."""
+    return fetch_all(f'''SELECT i.id,i.application_id,i.round_name,i.starts_at,c.full_name,j.title AS job_title,
+        (SELECT string_agg(u.name,' and ' ORDER BY p.id) FROM interview_panel p JOIN employees e ON e.id=p.interviewer_id
+            JOIN users u ON u.id=e.user_id WHERE p.interview_id=i.id) AS interviewers
+        FROM interviews i JOIN applications a ON a.id=i.application_id JOIN candidates c ON c.id=a.candidate_id JOIN jobs j ON j.id=a.job_id
+        WHERE {MISSING} AND i.ends_at<=%s AND (i.feedback_alerted_at IS NULL OR i.feedback_alerted_at<i.ends_at)
+        ORDER BY i.starts_at,i.id FOR UPDATE OF i''', (ended_by,))
+
+
+def feedback_alerted(interview_ids, moment):
+    execute('UPDATE interviews SET feedback_alerted_at=%s WHERE id=ANY(%s::uuid[])', (moment,interview_ids))
+
+
+def admins():
+    """Super admins first, the oldest account before the others. Admins only if they may see candidates."""
+    return fetch_all("""SELECT u.id AS user_id,u.email,u.name,u.role FROM users u LEFT JOIN employees e ON e.user_id=u.id
+        WHERE u.is_active AND (e.left_on IS NULL OR e.left_on>%s) AND (u.role='super_admin' OR (u.role='admin' AND EXISTS(
+            SELECT 1 FROM user_permissions up JOIN permissions p ON p.id=up.permission_id WHERE up.user_id=u.id AND p.key='candidates.read')))
+        ORDER BY u.role<>'super_admin',u.created_at,u.id""", (today(),))

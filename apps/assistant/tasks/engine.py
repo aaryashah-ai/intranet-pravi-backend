@@ -52,6 +52,7 @@ class Task:
     about: str  # For the AI.
     preview: Callable = lambda actor, values: Preview()
     allowed: Callable = anyone
+    understand: Callable = lambda said: said  # Puts right what people say in their own words, such as "half day".
     danger: bool = False
 
     def field(self, key):
@@ -81,7 +82,7 @@ def settle(actor, task, values):
     kept, said, ask = dict(values.get('set', {})), dict(values.get('said', {})), values.get('ask')
     clean, filled, note = {}, [], ''
     for item in task.fields:
-        if not item.when(clean):
+        if not item.when(clean) or (item.skip and not item.find(actor, clean)):
             continue
         value, options, unclear = kept.get(item.key), None, ''
         if value is None and item.key in said:
@@ -89,9 +90,10 @@ def settle(actor, task, values):
             if len(options) == 1:
                 value, options = options[0]['value'], None
             else:
-                unclear = f'More than one fits “{said[item.key]}”.' if options else f'Nothing fits “{said[item.key]}”.'
+                unclear = item.several.format(said[item.key]) if options else f'Nothing fits “{said[item.key]}”.'
                 note = f'{note} {unclear}'.strip()
-        if value is None and item.default and not options:
+        # Not when something else was said: "40 minutes" must not quietly become an hour.
+        if value is None and item.default and not options and (item.key not in said or len(item.find(actor, clean)) == 1):
             value = item.default(actor, clean)
         if value is not None and item.key != ask:
             try:
@@ -134,8 +136,8 @@ def card(actor, row, note=''):
     question, confirm = None, None
     if item := settled['open']:
         options = settled['options'] or item.find(actor, settled['clean'])
-        question = {'key': item.key, 'label': item.label, 'question': item.question, 'kind': item.kind, 'most': item.most,
-                    'options': options[:SHOWN], 'more': len(options) > SHOWN or settled['options'] is not None}
+        question = {'key': item.key, 'label': item.label, 'question': item.question, 'kind': item.kind, 'most': item.most, 'skip': item.skip,
+                    'options': options[:SHOWN], 'more': len(options) > SHOWN or (settled['options'] is not None and bool(item.several))}
     elif preview := settled['preview']:
         confirm = {'button': task.button, 'danger': task.danger, 'warnings': preview.warnings, 'check': fingerprint(settled),
                    'rows': [{'label': label, 'value': value} for label, value in preview.rows]}
@@ -148,8 +150,8 @@ def start(actor, conversation_id, key, said):
         raise HttpError(409, task.nothing)
     known = {item.key for item in task.fields}
     drafts.close_others(actor.id, conversation_id)  # One task at a time, so "make it 3 pm" is about this one.
-    row = drafts.create_draft(actor.id, conversation_id, key, {'said': {
-        name: str(value)[:2000] for name, value in said.items() if name in known and str(value).strip()}})
+    said = task.understand({name: str(value)[:2000] for name, value in said.items() if name in known and str(value).strip()})
+    row = drafts.create_draft(actor.id, conversation_id, key, {'said': said})
     return card(actor, row)
 
 
@@ -182,7 +184,7 @@ def change(actor, conversation_id, said):
     if row is None:
         raise HttpError(409, 'There is no open task. Start one')
     task, values = task_for(actor, row['task']), row['values']
-    said = {key: str(value)[:2000] for key, value in said.items() if task.field(key) and str(value).strip()}
+    said = task.understand({key: str(value)[:2000] for key, value in said.items() if task.field(key) and str(value).strip()})
     row = drafts.save_draft(row, {'set': {key: value for key, value in values.get('set', {}).items() if key not in said},
                                   'said': {**values.get('said', {}), **said}})
     return card(actor, row)

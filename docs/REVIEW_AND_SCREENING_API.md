@@ -24,6 +24,7 @@ The OpenAPI schema describes exact fields and response types.
 | `GET /applications/{id}/history/` | Existing application read scope; stage history, every job move and original job ID |
 | `POST /applications/{id}/calls/` | HR role plus `calls.log`, `pay.view` and application access |
 | `GET /applications/{id}/calls/` | `pay.view` plus existing application read scope; paginated call history |
+| `GET /screening-calls/latest/` | `pay.view` plus existing application read scope; expected pay and notice period from the last call with everybody whose row in a list shows them, up to 500 a page |
 | `GET /screening-callbacks/` | `pay.view`; scoped latest callbacks, through the end of today in Asia/Kolkata by default |
 | `POST /imports/` | `candidates.manage`; CSV/XLSX preview or import with row-level reports |
 | `POST /resume-zips/read/` | `candidates.manage`; suggest a name, email and phone number for each resume in a ZIP, saves nothing |

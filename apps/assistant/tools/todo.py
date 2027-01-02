@@ -6,16 +6,16 @@ from apps.assistant.tools.words import APPROVALS, ATS, JOINERS, candidate_href, 
 from apps.hrms.services import approvals
 from apps.recruitment.services import todo as hiring
 
-WORK = {
-    'applied': 'Assign a reviewer', 'shortlist': 'Review the resume', 'screening': 'Screening call', 'callback': 'Call back',
-    'screened': 'Send for approval', 'approval': 'Approve for interview', 'schedule': 'Schedule the interview',
-    'interview': 'Take the interview', 'confirm': 'Confirm that the interview took place', 'feedback': 'Give feedback',
-    'skip_request': 'Answer the request to skip feedback', 'decide': 'Decide after the feedback', 'offer_call': 'Call about the offer',
-    'offer_email': 'Send the offer email', 'offer_email_failed': 'The offer email failed, send it again',
-    'offer_answer': 'Get the answer to the offer', 'on_hold': 'On hold, decide', 'joining': 'Did they join?',
-    'posting': 'Post the job on more sites', 'onboarding_start': 'Start onboarding', 'onboarding_help': 'Account needs help',
-    'onboarding_verify': 'Verify the onboarding forms', 'onboarding_late': 'Onboarding forms are late',
-    'onboarding_document': 'Check a new document', 'onboarding_missing': 'Document still missing',
+WORK = {  # As on the overview page of the ATS.
+    'applied': 'Assign Reviewer', 'shortlist': 'Review Resume', 'screening': 'Screening Call', 'callback': 'Callback',
+    'screened': 'Send for Approval', 'approval': 'Approve for Interview', 'schedule': 'Schedule Interview',
+    'interview': 'Interview', 'confirm': 'Confirm Interview', 'feedback': 'Give Feedback',
+    'skip_request': 'Respond to Skip Request', 'decide': 'Decide After Feedback', 'offer_call': 'Offer Call',
+    'offer_email': 'Send Offer Email', 'offer_email_failed': 'Resend Failed Offer Email',
+    'offer_answer': 'Record Offer Response', 'on_hold': 'Decide on Hold', 'joining': 'Confirm Joining',
+    'posting': 'Post Job on More Sites', 'onboarding_start': 'Start Onboarding', 'onboarding_help': 'Account Needs Attention',
+    'onboarding_verify': 'Verify Onboarding Forms', 'onboarding_late': 'Overdue Onboarding Forms',
+    'onboarding_document': 'Check New Document', 'onboarding_missing': 'Missing Document',
 }
 
 
@@ -39,7 +39,7 @@ def items(actor):
         work = WORK[row['kind']]
         found.append({
             'kind': row['kind'], 'count': row['count'],
-            'title': work + (f"{'' if work.endswith('?') else ':'} {about}" if about else ''),
+            'title': f'{work}: {about}' if about else work,
             'note': f"{row['job_title']}" + (f", round {row['round']}" if row.get('round') else '') + f" · {short(row['since'], True) if row['kind'] == 'interview' else f"since {short(row['since'])}"}",
             'href': href(row, one),
         })
@@ -60,5 +60,7 @@ def my_todo(actor, params):
     if not found:
         return Result({'waiting': [], 'note': 'Nothing waits for this person.'})
     card = {'type': 'list', 'title': 'Pending work', 'items': found}  # the page groups them by kind, like the to-do
+    sources = [{'label': 'Overview', 'href': ATS}] if any(item['kind'] != 'leave' for item in found) else []
+    sources += [{'label': 'My team', 'href': APPROVALS}] if any(item['kind'] == 'leave' for item in found) else []
     return Result({'total': sum(item['count'] for item in found), 'waiting': [{key: item[key] for key in ('title', 'note')} for item in found[:30]]},
-                  cards=[card], sources=[{'label': 'Overview', 'href': ATS}])
+                  cards=[card], sources=sources)

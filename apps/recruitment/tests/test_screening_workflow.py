@@ -135,3 +135,26 @@ def test_calls_belong_to_the_screening_step(shortlisted, hr):
     path = f"applications/{shortlisted['id']}/calls/"
     assert post(hr[1], path, {'outcome':'connected','recommendation':'proceed'}).status_code == 200
     assert post(hr[1], path, {'outcome':'no_answer'}).status_code == 409
+
+
+def test_latest_calls_give_lists_the_same_pay_to_the_same_people(shortlisted, hr, staff, admin, reviewers):
+    application_id = str(shortlisted['id'])
+    path = f'applications/{application_id}/calls/'
+    for pay, notice in ((500000, 60), (700000, 30)):
+        # The step moves on after the first call, so the second is written the way a later call would be.
+        execute("UPDATE applications SET step='screening_pending' WHERE id=%s", (application_id,))
+        assert post(hr[1], path, {'request_id': str(uuid4()), 'outcome': 'connected', 'recommendation': 'proceed', 'current_pay': 400000,
+                                  'expected_pay': pay, 'notice_period_days': notice, 'notes': 'private notes'}).status_code == 200
+    latest = BASE + 'screening-calls/latest/'
+    for _, client in (hr, admin):
+        call = client.get(BASE + path, {'limit': 1}).json()['items'][0]
+        answer = client.get(latest).json()
+        assert answer['items'] == [{'application_id': application_id, 'expected_pay': 700000, 'notice_period_days': 30}]
+        assert answer['total'] == 1 and call['expected_pay'] == 700000
+    for _, client in (reviewers[0][:2], staff(role='admin')):
+        assert client.get(latest).status_code == client.get(BASE + path).status_code == 403
+    # Someone with pay.view still sees only the candidates who are theirs.
+    _, other = staff(role='employee', permissions={'pay.view', 'reviews.do'})
+    assert other.get(latest).json()['items'] == []
+    execute("UPDATE applications SET step='rejected',left_step='screened' WHERE id=%s", (application_id,))
+    assert hr[1].get(latest).json()['total'] == 0

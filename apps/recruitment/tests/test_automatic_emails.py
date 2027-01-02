@@ -270,6 +270,51 @@ def test_reminder_is_for_the_morning_only(setup_interviews, admin, monkeypatch):
     assert f"https://intranet.example.test/recruitment/interviews/{interview['id']}/feedback" in digest['body']
 
 
+def test_admins_are_told_once_when_feedback_is_missing_for_48_hours(setup_interviews, admin, staff, monkeypatch):
+    data = setup_interviews
+    other, plain, hr = staff(role='admin'), staff(role='admin'), staff(role='hr')
+    execute("DELETE FROM user_permissions WHERE user_id=%s", (plain[0].id,))
+    execute("UPDATE users SET role='super_admin' WHERE id=%s", (admin[0].id,))
+    interview = schedule(admin, data)
+
+    def ends(moment):
+        execute("UPDATE interviews SET starts_at=%s::timestamptz-interval '1 hour',ends_at=%s WHERE id=%s", (moment, moment, interview['id']))
+
+    def at(day, hour, minute=0):
+        moment = datetime(2026, 12, day, hour, minute, tzinfo=service.LOCAL)
+        monkeypatch.setattr(service.timezone, 'now', lambda: moment.astimezone(utc.utc))
+        return service.alert_admins()
+    ends('2026-12-28T15:00+05:30')  # Monday
+    assert at(30, 14, 59) == 0
+    put(admin[1], 'feedback_overdue_admin', html='{{feedback_list}}', subject='Late', is_active=False)
+    assert at(30, 15) == 0
+    put(admin[1], 'feedback_overdue_admin', html='{{feedback_list}}', subject='Late: {{pending_count}}')
+    assert at(30, 15) == 1 and at(30, 15, 1) == at(31, 15) == 0
+    alert, = fetch_all("SELECT * FROM email_outbox WHERE dedupe_key LIKE 'feedback.overdue:%%'")
+    assert alert['to_email'] == address(admin[0]) and alert['subject'] == 'Late: 1'
+    assert address(other[0]) in alert['cc_emails'] and address(plain[0]) not in alert['cc_emails'] and address(hr[0]) not in alert['cc_emails']
+    assert 'Synthetic Applicant' in alert['body'] and f"/recruitment/applications/{interview['application_id']}" in alert['body']
+    ends('2026-12-31T15:00+05:30')  # Moved afterwards. 48 hours later it is Saturday.
+    monkeypatch.setattr(service.timezone, 'now', lambda: datetime(2027, 1, 2, 16, tzinfo=service.LOCAL))
+    assert service.alert_admins() == 0
+    monkeypatch.setattr(service.timezone, 'now', lambda: datetime(2027, 1, 4, 11, tzinfo=service.LOCAL))
+    assert service.alert_admins() == 1
+
+
+@pytest.mark.parametrize('change', [
+    "UPDATE interviews SET feedback_required=false",
+    "UPDATE interviews SET status='cancelled'",
+    "INSERT INTO feedback_skips(interview_id,asked_by,reason,status,decided_by,decided_at) SELECT id,scheduled_by,'x','approved',scheduled_by,now() FROM interviews",
+])
+def test_admins_are_not_told_about_feedback_that_is_not_needed(setup_interviews, admin, monkeypatch, change):
+    execute("UPDATE users SET role='super_admin' WHERE id=%s", (admin[0].id,))
+    interview = schedule(admin, setup_interviews)
+    execute("UPDATE interviews SET starts_at='2026-12-21T14:00+05:30',ends_at='2026-12-21T15:00+05:30' WHERE id=%s", (interview['id'],))
+    execute(change)
+    monkeypatch.setattr(service.timezone, 'now', lambda: datetime(2026, 12, 28, 11, tzinfo=service.LOCAL))
+    assert service.alert_admins() == 0
+
+
 # ---------- templates ----------
 
 def draft(key='scheduled_candidate', **changes):
@@ -282,7 +327,7 @@ def put(client, key='scheduled_candidate', **changes):
 
 def test_defaults_are_complete_and_pass_their_own_checks(admin):
     listed = admin[1].get(AUTO).json()
-    assert len(listed) == 14 == len(EMAILS) and not any(e['is_custom'] for e in listed) and all(e['is_active'] for e in listed)
+    assert len(listed) == 15 == len(EMAILS) and not any(e['is_custom'] for e in listed) and all(e['is_active'] for e in listed)
     for item in listed:
         response = admin[1].post(f"{AUTO}{item['key']}/preview/", {'subject': item['subject'], 'html': item['html']}, content_type='application/json')
         assert response.status_code == 200, (item['key'], response.content)

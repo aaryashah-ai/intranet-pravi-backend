@@ -4,8 +4,8 @@ from apps.assistant.queries.conversations import prune
 
 
 class Command(BaseCommand):
-    help = 'Delete conversations with the assistant after 30 days, unfinished drafts after one, and its log after a year; schedule daily.'
+    help = 'Delete conversations with the assistant after 30 days, saved summaries after 90, unfinished drafts after one, and its log after a year; schedule daily.'
 
     def handle(self, *args, **options):
-        conversations, drafts = prune()
-        self.stdout.write(f'Deleted {conversations} conversations and {drafts} drafts.')
+        conversations, drafts, summaries = prune()
+        self.stdout.write(f'Deleted {conversations} conversations, {drafts} drafts and {summaries} summaries.')
