@@ -25,7 +25,7 @@ def remind_review():
     if not total:
         return 0
     title = f'{total} candidate{"s are" if total != 1 else " is"} past the review date'
-    link = '/recruitment/retention'
+    link = '/recruitment/candidates?stage=not-selected'
     count = 0
     for person in queries.reviewers():
         key = f"retention:{today():%Y-%m}:{person['user_id']}"

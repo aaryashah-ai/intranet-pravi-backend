@@ -93,7 +93,10 @@ def active_template(template_id, kind):
 
 
 def send(actor, application, key, subject, body, template_id=None, given=None):
-    """Fill in the variables and queue one email to a candidate. The body has formatting, the subject does not."""
+    """Fill in the variables and queue one email to a candidate. The body has formatting, the subject does not.
+
+    An answer from the candidate goes to whoever sent the email, not to the address the intranet sends from.
+    """
     validate_text(subject, body)
     values = values_for(actor, application, subject, body, given or {})
     subject = TOKEN.sub(lambda match: values[match.group(1)], subject)
@@ -101,7 +104,8 @@ def send(actor, application, key, subject, body, template_id=None, given=None):
     if '\n' in subject or '\r' in subject:
         raise HttpError(400, 'Rendered email subject contains a newline')
     return enqueue(dedupe_key=key, application_id=application['id'], created_by=actor.id, channel='email',
-                   to_email=application['email'], subject=subject, body=body, template_id=template_id, data={**values, 'formatted': True})
+                   to_email=application['email'], subject=subject, body=body, template_id=template_id,
+                   reply_to=actor.email, data={**values, 'formatted': True})
 
 
 @write_transaction

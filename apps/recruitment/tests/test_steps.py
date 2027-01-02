@@ -298,6 +298,8 @@ def test_offer_email_template_resend_and_refusals(submit, admin, staff):
     execute("UPDATE email_outbox SET status='failed'")
     assert post(admin[1], path, text).status_code == 202
     assert fetch_one("SELECT COUNT(*) AS n FROM email_outbox WHERE dedupe_key LIKE 'offer:%%'")['n'] == 2
+    sender = fetch_one('SELECT email FROM users WHERE id=%s', (admin[0].id,))['email']
+    assert {row['reply_to'] for row in fetch_all('SELECT reply_to FROM email_outbox')} == {sender}
     assert admin[1].get(BASE + f"applications/{application['id']}/emails/").json()['total'] == 2
     # A rejection email never uses the offer text.
     put_at(application, 'rejected')
