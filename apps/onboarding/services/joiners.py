@@ -14,7 +14,7 @@ from apps.common.services.audit import audited_transaction
 from apps.onboarding.configuration import live, practice
 from apps.onboarding.integrations import google_directory
 from apps.onboarding.queries import files, onboardings as queries
-from apps.onboarding.services import accounts, emails, filing
+from apps.onboarding.services import accounts, emails, filing, forms
 from apps.onboarding.services.common import OPEN, allowed, audit, locked
 from apps.onboarding.services.names import suggested_address
 from apps.people.queries import employees, users
@@ -126,15 +126,17 @@ def start(actor, payload):
         raise HttpError(409, f"{works['name']} {'works here already' if works['is_active'] else 'worked here before'}. "
                              'Change their record under People instead')
     check_place(values)
+    chosen = forms.chosen(actor, values['forms'])
     onboarding_id = queries.create({
         'application_id': application_id, 'is_practice': practice(), 'full_name': values['full_name'], 'contact_email': email,
         'job_title': values['job_title'], 'joining_on': values['joining_on'], 'team_id': values['team_id'], 'manager_id': values['manager_id'],
-        'is_experienced': values['is_experienced'], 'due_on': values['due_on'] or due_day(values['joining_on']), 'hr_id': actor.id,
+        'due_on': values['due_on'] or due_day(values['joining_on']), 'hr_id': actor.id,
         'company_email': free_address(values['company_name'], contact_email=email), 'role': values['role'],
         'google_by_hand': not values['create_google'],
     })
-    queries.copy_questions(onboarding_id, values['is_experienced'], {'name': values['full_name'], 'phone': phone})
-    audit(actor.id, 'started', onboarding_id, application_id=application_id, practice=practice(), create_google=values['create_google'])
+    queries.copy_forms(onboarding_id, chosen, {'name': values['full_name'], 'phone': phone})
+    audit(actor.id, 'started', onboarding_id, application_id=application_id, practice=practice(), create_google=values['create_google'],
+          forms=', '.join(form['name'] for form in chosen))
     # In live mode the job makes the account within a minute.
     return result(actor, onboarding_id, accounts.practice_accounts(actor, queries.get(onboarding_id)) if practice() else ())
 
@@ -261,9 +263,9 @@ def send_back(actor, onboarding_id):
         raise HttpError(400, 'Choose at least one answer that has to be corrected')
     queries.update(onboarding_id, status='sent_back', reminded_on=today())
     audit(actor.id, 'sent_back', onboarding_id, answers=len(again))
-    if person['is_practice']:
-        return result(actor, onboarding_id, [emails.would_email(person, 'again')])
-    emails.queue({**person, 'status': 'sent_back'}, 'again', actor_id=actor.id)
+    # Their page asks for the corrections from now on. The email is for whoever has it closed.
+    if not person['is_practice']:
+        emails.queue({**person, 'status': 'sent_back'}, 'again', actor_id=actor.id)
     return result(actor, onboarding_id)
 
 

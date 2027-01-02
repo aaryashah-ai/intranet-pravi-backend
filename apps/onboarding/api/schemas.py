@@ -3,7 +3,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from ninja import Schema
-from pydantic import Field, StrictBool, StringConstraints
+from pydantic import Field, StrictBool, StringConstraints, model_validator
 
 from apps.people.api.schemas import Input, Name, Role
 
@@ -13,8 +13,37 @@ Key = Annotated[str, StringConstraints(min_length=20, max_length=400)]
 CompanyName = Annotated[str, StringConstraints(strip_whitespace=True, to_lower=True, pattern=r'^[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*$', max_length=64)]
 Status = Literal['creating', 'needs_help', 'sent', 'to_verify', 'sent_back', 'done', 'stopped']
 Kind = Literal['text', 'long_text', 'phone', 'date', 'choice', 'file']
-Section = Literal['details', 'documents']  # The two forms.
-Audience = Literal['everyone', 'experienced', 'freshers']
+# Where in the employee record the answer goes.
+Fills = Literal['name', 'phone', 'date_of_birth', 'address', 'emergency_contact_name', 'emergency_contact_phone', 'blood_group', 'wedding_date']
+
+
+FormName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+
+
+class QuestionIn(Input):
+    id: UUID | None = None
+    # The field of the employee record. Only needed for a copy: normally the name of the question decides it.
+    fills: Fills | None = None
+    label: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+    help: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] = ''
+    kind: Kind
+    choices: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]] = Field(default_factory=list, max_length=20)
+    is_required: StrictBool = False
+    may_come_later: StrictBool = False
+    max_files: int = Field(1, ge=1, le=5)
+
+
+class ChosenForm(Input):
+    """A template as it is, or with its own name and questions for this person only."""
+    id: UUID | None = None  # Of the template. None for a form that was made for this person.
+    name: FormName | None = None
+    questions: list[QuestionIn] | None = Field(None, min_length=1, max_length=80)
+
+    @model_validator(mode='after')
+    def complete(self):
+        if (self.name is None) != (self.questions is None) or (self.id is None and self.name is None):
+            raise ValueError('Give a template, or a name with questions')
+        return self
 
 
 class Start(Input):
@@ -28,7 +57,7 @@ class Start(Input):
     role: Role = 'employee'
     team_id: UUID | None = None
     manager_id: UUID | None = None
-    is_experienced: StrictBool
+    forms: list[ChosenForm] = Field(min_length=1, max_length=20)
     joining_on: date | None = None
     due_on: date | None = None
 
@@ -71,7 +100,7 @@ class FileOut(Schema):
 
 class AnswerOut(Schema):
     id: UUID
-    section: Section
+    form: str
     fills: str | None
     label: str
     kind: Kind
@@ -151,7 +180,6 @@ class Joiner(Schema):
     team_name: str | None
     manager_id: UUID | None
     manager_name: str | None
-    is_experienced: bool
     due_on: date
     hr_name: str
     submitted_at: datetime | None
@@ -185,36 +213,30 @@ class PathOut(Schema):
     path: str
 
 
-# ---------- the two forms that HR edits ----------
-class QuestionIn(Input):
-    id: UUID | None = None
-    section: Section
-    label: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
-    help: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] = ''
-    kind: Kind
-    choices: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]] = Field(default_factory=list, max_length=20)
-    is_required: StrictBool = False
-    audience: Audience = 'everyone'
-    may_come_later: StrictBool = False
-    max_files: int = Field(1, ge=1, le=5)
-
-
+# ---------- the form templates ----------
 class FormIn(Input):
+    name: FormName
+    is_default: StrictBool = False
     questions: list[QuestionIn] = Field(min_length=1, max_length=80)
 
 
 class QuestionOut(Schema):
     id: UUID
     fills: str | None
-    section: Section
     label: str
     help: str
     kind: Kind
     choices: list[str]
     is_required: bool
-    audience: Audience
     may_come_later: bool
     max_files: int
+
+
+class FormOut(Schema):
+    id: UUID
+    name: str
+    is_default: bool
+    questions: list[QuestionOut]
 
 
 # ---------- the page behind the first email ----------
@@ -240,7 +262,7 @@ class PasswordOut(Schema):
 # ---------- the forms, for the new joiner ----------
 class OwnAnswer(Schema):
     id: UUID
-    section: Section
+    form: str
     fills: str | None
     label: str
     help: str
@@ -303,6 +325,14 @@ class DocumentOut(Schema):
     can_change: bool
 
 
+class GivenAnswer(Schema):
+    id: UUID
+    label: str
+    kind: Kind
+    value: str
+
+
 class EmployeeDocuments(Schema):
     onboarding_id: UUID | None
     documents: list[DocumentOut]
+    answers: list[GivenAnswer]  # What the forms asked for besides the fields of the employee record.

@@ -1,7 +1,7 @@
 from uuid import UUID
 
 from django.views.decorators.clickjacking import xframe_options_sameorigin
-from ninja import File, Query, Router
+from ninja import File, Query, Router, Status
 from ninja.errors import HttpError
 from ninja.files import UploadedFile
 
@@ -9,13 +9,13 @@ from apps.common.authentication import JoinerAuth
 from apps.common.db.rls import with_rls
 from apps.common.services.files import file_response
 from apps.onboarding.api.schemas import (
-    AddressOut, AnswerIn, Check, DocumentOut, EmployeeDocuments, FormIn, Joiner, OpenLink, Overview, OwnAnswer, OwnForms, PasswordOut, Patch, PathOut,
-    QuestionOut, Result, Setup, Start, StatusOut, Submit, TryAgain, Verify, Welcome,
+    AddressOut, AnswerIn, Check, DocumentOut, EmployeeDocuments, FormIn, FormOut, Joiner, OpenLink, Overview, OwnAnswer, OwnForms, PasswordOut, Patch, PathOut,
+    Result, Setup, Start, StatusOut, Submit, TryAgain, Verify, Welcome,
 )
-from apps.onboarding.services import documents, form, joiners, own, welcome
+from apps.onboarding.services import documents, forms, joiners, own, welcome
 
 router = Router(tags=['onboarding'])
-# For a new joiner who signed in: their two forms, until HR has verified them.
+# For a new joiner who signed in: their forms, until HR has verified them.
 own_router = Router(tags=['my onboarding'], auth=JoinerAuth())
 # For everybody who works here: their own documents.
 documents_router = Router(tags=['my documents'])
@@ -49,16 +49,29 @@ def address(request, name: str = Query('', max_length=64), full_name: str = Quer
     return joiners.address(request.auth, name=name, full_name=full_name, application_id=application_id)
 
 
-@router.get('/form/', response=list[QuestionOut])
+@router.get('/forms/', response=list[FormOut])
 @with_rls
-def questions(request):
-    return form.questions(request.auth)
+def form_templates(request):
+    return forms.templates(request.auth)
 
 
-@router.put('/form/', response=list[QuestionOut])
+@router.post('/forms/', response=FormOut)
 @with_rls
-def save_questions(request, payload: FormIn):
-    return form.save(request.auth, [row.model_dump() for row in payload.questions])
+def add_form(request, payload: FormIn):
+    return forms.save(request.auth, None, **payload.model_dump())
+
+
+@router.put('/forms/{form_id}/', response=FormOut)
+@with_rls
+def save_form(request, form_id: UUID, payload: FormIn):
+    return forms.save(request.auth, form_id, **payload.model_dump())
+
+
+@router.delete('/forms/{form_id}/', response={204: None})
+@with_rls
+def remove_form(request, form_id: UUID):
+    forms.remove(request.auth, form_id)
+    return Status(204, None)
 
 
 @router.get('/files/{file_id}/')

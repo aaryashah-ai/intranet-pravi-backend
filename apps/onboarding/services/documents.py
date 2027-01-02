@@ -55,7 +55,8 @@ def upload(user, answer_id, file):
         queries.reopen(answer_id)
         row = next(row for row in listed(onboarding_id) if row['id'] == answer_id)
         # Several files of one document on one day are one message.
-        emails.tell_hr(queries.get(onboarding_id), 'Somebody uploaded a document that you waited for', f'document:{answer_id}:{today()}')
+        person = queries.get(onboarding_id)
+        emails.tell_hr(person, f"{person['full_name']} uploaded a document: {row['label']}", f'document:{answer_id}:{today()}')
         return row
     return filing.save(onboarding_id, file, allowed=lambda: changeable(onboarding_id, answer_id), saved=saved)
 
@@ -85,4 +86,8 @@ def open_own(user, file_id):
 def of_employee(actor, employee_id):
     allowed(actor)
     onboarding_id = queries.of_employee(employee_id)
-    return {'onboarding_id': onboarding_id, 'documents': listed(onboarding_id) if onboarding_id else []}
+    if onboarding_id is None:
+        return {'onboarding_id': None, 'documents': [], 'answers': []}
+    # What has a field of its own is in the employee record already.
+    answers = [row for row in queries.answers(onboarding_id) if row['value'] and not row['fills']]
+    return {'onboarding_id': onboarding_id, 'documents': listed(onboarding_id), 'answers': answers}

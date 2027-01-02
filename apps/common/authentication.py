@@ -81,7 +81,7 @@ class GoogleSessionAuth(AnySessionAuth):
 
 
 class JoinerAuth(AnySessionAuth):
-    """The two forms of a new joiner, only for that person."""
+    """The forms of a new joiner, only for that person."""
 
     def authenticate(self, request, key):
         user = authenticate_session(request)

@@ -1,6 +1,6 @@
 # Plan: from hired candidate to employee with access
 
-> **Status, 31 December 2026, version 7:** steps 1 to 4 are built and work in practice mode, see section 15. The Google account is made **before** the verification. Nothing is live.
+> **Status, 31 December 2026, version 9:** forms are templates, any number of them, and a form can be changed for one person only, see section 9.1. Steps 1 to 4 are built and work in practice mode, see section 15. The Google account is made **before** the verification. Nothing is live.
 > It covers both repositories: `intranet-pravi-backend` and `intranet-pravi` (frontend).
 >
 > [ONBOARDING_FORM_DEMO.html](ONBOARDING_FORM_DEMO.html) is the first draft of the form. The real one now opens inside the intranet.
@@ -23,7 +23,7 @@
 2. The candidate now has two buttons: **Start onboarding** and **Did not join**.
 3. **Start onboarding** opens a pop-up with the option **Create a Google account**. The system makes the account.
 4. An email goes to the private address: the new company address and how to sign in.
-5. The new joiner signs in to Google, then to the intranet. They see **only their two forms**: personal details and documents.
+5. The new joiner signs in to Google, then to the intranet. They see **only the forms that HR added for them**, such as personal details and documents.
 6. They send the forms. From now on they see **Verification pending**, and HR gets a message.
 7. HR checks every line. Something wrong goes back with a reason, and only that has to be done again.
 8. HR presses **Verify**. The employee record is made from the answers, and the new joiner sees the intranet like everybody else.
@@ -148,10 +148,10 @@ To the new person it works like a Google Form: one link, simple questions, an up
 | 3 | Within a minute | System | | Makes the Google account and an intranet login that opens only the forms |
 | 4 | Directly after | System | | Emails the private address: company address, how to sign in, until when the forms are needed |
 | 5 | Then | New joiner | Opens the sign-in page from the email, sees the first password once, signs in to Google and chooses their own | |
-| 6 | Before the due date | New joiner | Signs in to the intranet, fills in both forms. Can stop and come back later | Shows only the forms. Saves every answer. Checks type and size of each file |
+| 6 | Before the due date | New joiner | Signs in to the intranet, fills in the forms. Can stop and come back later | Shows only the forms. Saves every answer. Checks type and size of each file |
 | 7 | When complete | New joiner | **Send** | Locks the forms, shows **Verification pending**, tells HR |
 | 8 | Next | HR | Goes through it: every line **OK** or **Ask again** with a reason | Remembers who checked what and when |
-| 9a | Something is wrong | HR | **Send back** | One email. The new joiner sees only the lines to do again. Back to step 7 |
+| 9a | Something is wrong | HR | **Send back** | The open page of the new joiner changes by itself and asks only for these lines, with the reason. One email, for whoever closed the page. Back to step 7 |
 | 9b | All is OK | HR | **Verify** | Makes the employee record with all answers, opens the intranet, tells the manager, sends a welcome email |
 | 10 | Directly after | New joiner | | An open "Verification pending" page turns into the intranet by itself |
 | 11 | First working day | HR | **Mark joined** in the ATS | Closes the application |
@@ -241,32 +241,39 @@ Pay from the screening call is **not** copied. It is what the candidate asked fo
 
 ## 9. The form
 
-### 9.1 Two forms
+### 9.1 Form templates
+
+HR keeps any number of forms under **New joiners → Form templates** and adds the ones a person needs when onboarding starts. Every form can ask questions and for files.
+Three exist from the beginning:
 
 1. **Personal details:** name, date of birth (gives the age), phone, address, emergency contact, blood group, wedding anniversary, and any question HR adds.
-2. **Documents:** see below. A question without a file, such as a PAN number, can stand here too.
+2. **Documents:** see below.
+3. **Previous employment:** the documents of experienced people. HR adds it for whom it is needed; the other two are chosen already.
 
 Before sending there is the privacy notice and "Everything I entered is correct".
 
-HR edits both on one page: **New joiners → Edit the forms**. Each line has a text, a short help, the kind of answer, *required or optional*, and *everyone, experienced or
-freshers only*. Changes apply to people who start from then on; forms that were already sent stay as they were. The fields that the intranet needs cannot be removed.
+Each line has a text, a short help, the kind of answer and *required or optional*. Every answer goes to the employee page by itself: a question called Phone, Date of birth and
+so on fills that field of the record, everything else is listed there under **Other details**. When two forms ask for the same field, the new joiner is asked once.
+Templates can be copied and deleted. Changes apply to people who start from then on; forms that were already sent stay as they were. **A form that HR edits inside the
+Start onboarding pop-up changes only for that person**, and a new form made there is only for them too, unless HR ticks "Save as a template too".
+What no form asked for is empty in the employee record, and HR fills it in under People.
 A super admin can give this access, `onboarding.manage`, to somebody else under Roles.
 
 ### 9.2 Documents, to be confirmed by HR and the accountant
 
-| Document | For | Required | Note |
+| Document | Form | Required | Note |
 |---|---|---|---|
-| PAN card | Everyone | Yes | For salary and tax |
-| Photo ID and address proof | Everyone | Yes | Passport, driving licence, voter ID, or masked Aadhaar. The person chooses |
-| Passport-size photo | Everyone | Yes | |
-| Highest degree certificate or mark sheet | Everyone | Yes | |
-| Class 10 and class 12 mark sheets | Everyone | No | |
-| Cancelled cheque or bank passbook page | Everyone | Yes | For salary |
-| Signed offer letter | Everyone | Yes | |
-| Relieving or experience letter | Experienced | Yes, can come later | Often only exists after the last working day |
-| Last three salary slips | Experienced | Yes | Several files on one line |
-| PF number (UAN) and PF declaration | Experienced | Yes | |
-| Income and tax statement of the last employer | Experienced | No | Form numbers changed in April 2026; ask the accountant |
+| PAN card | Documents | Yes | For salary and tax |
+| Photo ID and address proof | Documents | Yes | Passport, driving licence, voter ID, or masked Aadhaar. The person chooses |
+| Passport-size photo | Documents | Yes | |
+| Highest degree certificate or mark sheet | Documents | Yes | |
+| Class 10 and class 12 mark sheets | Documents | No | |
+| Cancelled cheque or bank passbook page | Documents | Yes | For salary |
+| Signed offer letter | Documents | Yes | |
+| Relieving or experience letter | Previous employment | Yes, can come later | Often only exists after the last working day |
+| Last three salary slips | Previous employment | Yes | Several files on one line |
+| PF number (UAN) and PF declaration | Previous employment | Yes | |
+| Income and tax statement of the last employer | Previous employment | No | Form numbers changed in April 2026; ask the accountant |
 
 **Files:** PDF, JPG or PNG, up to 5 MB each and 5 per line. Photos are made smaller in the browser first, because phone photos are often larger.
 **I will have it later:** allowed where HR permits it, with a date. It does not stop the verification. They upload it later under **My profile → Documents**, and HR checks it.
@@ -284,7 +291,9 @@ A super admin can give this access, `onboarding.manage`, to somebody else under 
 │ Team           [ Governance     v ]                  │
 │ Reports to     [ Arjun Rao      v ]                  │
 │ Role           [ Employee       v ]                  │
-│ Documents for  ( ) A fresher   (•) Someone experienced│
+│ Forms          Personal details      [ Edit ] [ x ]  │
+│                Documents             [ Edit ] [ x ]  │
+│                [ + Add a form ]                      │
 │                       Cancel   [ Start onboarding ]  │
 └──────────────────────────────────────────────────────┘
 ```
@@ -296,7 +305,7 @@ The joining date may stay empty until the verification. The forms are due seven 
 | When | Screen |
 |---|---|
 | Before the first sign-in | A small page behind the email: company address, first password once, two steps |
-| Signed in, forms open | The two forms, and nothing else of the intranet |
+| Signed in, forms open | The forms HR added, and nothing else of the intranet |
 | Forms sent | **Verification pending** |
 | Sent back | Only the lines to do again, with HR's reason |
 | Verified | The intranet, like every employee |
@@ -492,13 +501,14 @@ The database rows have row-level security from the first day, and each file has 
 
 ## 14. What changes in the code
 
-### 14.1 Database: migration `0038_onboarding`
+### 14.1 Database: migrations `0038_onboarding` and `0040_onboarding_form_templates`
 
 | Table | Change |
 |---|---|
-| `onboarding_questions` | **New.** The two forms: section, text, help, kind, required, for whom, may come later, order, active, and which employee field it fills |
+| `onboarding_forms` | **New.** The form templates: name, whether it is chosen already, active |
+| `onboarding_questions` | **New.** The questions and files of each template: text, help, kind, required, may come later, order, active, and which employee field it fills |
 | `onboardings` | **New.** One per person: application (may be empty), status, HR in charge, contact email (encrypted), planned company email, role, team, manager, due date, link number, accepted notice, Google ID, first password (encrypted, deleted when shown), state and tries of both accounts, fixed error code |
-| `onboarding_answers` | **New.** One line per question and person: the question as it was, answer (encrypted), state, reason, promised day, who checked it and when |
+| `onboarding_answers` | **New.** One line per question and person: the name of the form and the question as they were, answer (encrypted), state, reason, promised day, who checked it and when |
 | `onboarding_files` | **New.** One line per file: its random name in S3, file name, type, size and checksum. The old, unused table `employee_documents` stays as it is |
 | `users` | `onboarding_id` and `is_joining`: this login opens only the forms |
 | `stored_files` | **New.** Takes the place of S3 in practice mode. Always empty in production |
@@ -530,7 +540,7 @@ All addresses are described in [ONBOARDING_API.md](ONBOARDING_API.md).
 | Part | Change |
 |---|---|
 | `features/recruitment/dialogs/offer-dialogs.tsx`, `use-actions.tsx`, `candidate-panel.tsx`, `todo-text.ts` | Start onboarding and Did not join after the acceptance |
-| `features/onboarding/`, `app/people/joiners/`, `shared/lib/navigation.ts` | **New.** List, verify page, form editor, menu entry |
+| `features/onboarding/`, `app/people/joiners/`, `shared/lib/navigation.ts` | **New.** List, verify page, form templates, menu entry |
 | `app/welcome/` | **New** sign-in page for the first day, outside the login |
 | `features/onboarding/own/`, `shell/layout/app-shell.tsx` | **New.** Forms and "Verification pending" instead of the intranet |
 | `features/settings/my-profile-page.tsx`, `features/people/person-page.tsx` | Documents card |
@@ -543,7 +553,7 @@ Each step works on its own and gets its own pull requests, backend and frontend.
 |---|---|---|
 | **0. Google**, by your Workspace administrator | Section 7.1. Only needed for production | Waiting |
 | **1. Start** | Two buttons after the acceptance, pop-up, Google account, login for the forms only, email, sign-in page | **Built** |
-| **2. Two forms** | Personal details and documents, form editor, "Verification pending" | **Built** |
+| **2. Forms** | Form templates that HR edits and adds to each person, "Verification pending" | **Built** |
 | **3. Verify** | Check, send back, employee record, the intranet opens, did not join | **Built** |
 | **4. Nobody forgets** | Reminders, deleting old documents, to-do lines for HR, Documents under My profile and on the person page, editable emails, handing over when HR in charge leaves | **Built** |
 | **5. Additions** | See section 17 | Chosen after step 4 |
@@ -552,7 +562,7 @@ Each step works on its own and gets its own pull requests, backend and frontend.
 
 ### How we know it works
 
-- Accepted → start → sign-in → both forms → pending → sent back → sent again → verified → intranet opens, once from start to end in the browser.
+- Accepted → start → sign-in → all forms → pending → sent back → sent again → verified → intranet opens, once from start to end in the browser.
 - Before the verification the login of a new joiner is refused everywhere except at their own forms.
 - The employee record has every field of section 8 and the documents, without HR typing them again.
 - Google is replaced by a fake in the tests: success, address taken, our own account found again, no licence, no permission, no answer, and a break between the two accounts. Never two

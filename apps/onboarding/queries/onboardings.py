@@ -13,7 +13,7 @@ OPEN = "('creating','needs_help','sent','to_verify','sent_back')"
 IN_CHARGE = """(h.is_active AND EXISTS (SELECT 1 FROM user_permissions hp JOIN permissions p ON p.id=hp.permission_id
     WHERE hp.user_id=h.id AND p.key='onboarding.manage'))"""
 COLUMNS = f"""o.id,o.application_id,o.is_practice,o.status,o.full_name,o.contact_email_enc,o.contact_email_hmac,o.job_title,
-    COALESCE(a.joining_on,o.joining_on) AS joining_on,o.team_id,t.name AS team_name,o.manager_id,mu.name AS manager_name,o.is_experienced,
+    COALESCE(a.joining_on,o.joining_on) AS joining_on,o.team_id,t.name AS team_name,o.manager_id,mu.name AS manager_name,
     o.due_on,o.hr_id,h.name AS hr_name,h.email AS hr_email,{IN_CHARGE} AS hr_in_charge,o.link_version,o.link_until,o.submitted_at,o.reminders,
     o.reminded_on,o.company_email,o.role,o.google_by_hand,o.google_id,o.attempts,o.problem,o.verified_by,o.verified_at,o.done_at,o.employee_id,
     o.stopped_at,o.cleared_at,o.created_at,l.id AS user_id,l.is_active AS login_is_active,
@@ -22,7 +22,7 @@ FROM = """ FROM onboardings o LEFT JOIN applications a ON a.id=o.application_id 
     LEFT JOIN employees m ON m.id=o.manager_id LEFT JOIN users mu ON mu.id=m.user_id JOIN users h ON h.id=o.hr_id
     LEFT JOIN users l ON l.onboarding_id=o.id """
 DONE = "(x.value_enc IS NOT NULL OR x.later_on IS NOT NULL OR EXISTS (SELECT 1 FROM onboarding_files f WHERE f.answer_id=x.id AND f.removed_at IS NULL))"
-ANSWER = """x.id,x.onboarding_id,x.fills,x.section,x.label,x.help,x.kind,x.choices,x.is_required,x.may_come_later,x.max_files,x.value_enc,
+ANSWER = """x.id,x.onboarding_id,x.fills,x.form_name AS form,x.label,x.help,x.kind,x.choices,x.is_required,x.may_come_later,x.max_files,x.value_enc,
     x.later_on,x.state,x.reason,x.checked_by,x.checked_at,x.changed_at"""
 
 
@@ -117,17 +117,22 @@ def move_joining(application_id, joining_on):
 
 
 # ---------- answers ----------
-def copy_questions(onboarding_id, is_experienced, values):
-    """The form of this person. What the ATS knows already is filled in."""
-    for question in fetch_all('SELECT * FROM onboarding_questions WHERE is_active AND audience=ANY(%s) ORDER BY position,id',
-                              (['everyone', 'experienced' if is_experienced else 'freshers'],)):
-        answer_id = uuid4()
-        sealed = ONBOARDING_ANSWERS.seal(answer_id, {'value': values.get(question['fills'])})
-        execute("""INSERT INTO onboarding_answers (id,onboarding_id,question_id,fills,section,label,help,kind,choices,is_required,may_come_later,
-            max_files,position,value_enc) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s,%s,%s,%s,%s)""",
-            (answer_id, onboarding_id, question['id'], *(question[key] for key in ('fills', 'section', 'label', 'help', 'kind')),
-             question['choices'] if isinstance(question['choices'], str) else json.dumps(question['choices']),
-             *(question[key] for key in ('is_required', 'may_come_later', 'max_files', 'position')), sealed['value_enc']))
+def copy_forms(onboarding_id, forms, values):
+    """The forms of this person as they are now. What the ATS knows already is filled in."""
+    asked, place = set(), 0
+    for form in forms:
+        for question in form['questions']:
+            # Two forms may both ask for the phone number. The new joiner is asked once.
+            if question['fills'] in asked:
+                continue
+            asked |= {question['fills']} - {None}
+            place += 10
+            answer_id = uuid4()
+            sealed = ONBOARDING_ANSWERS.seal(answer_id, {'value': values.get(question['fills'])})
+            row = {**{key: question[key] for key in ('fills', 'label', 'help', 'kind', 'is_required', 'may_come_later', 'max_files')},
+                   'id': answer_id, 'onboarding_id': onboarding_id, 'question_id': question['id'], 'form_name': form['name'],
+                   'choices': json.dumps(question['choices']), 'position': place, 'value_enc': sealed['value_enc']}
+            execute(f"INSERT INTO onboarding_answers ({','.join(row)}) VALUES ({','.join(['%s'] * len(row))})", tuple(row.values()))
 
 
 def _answer(row):
