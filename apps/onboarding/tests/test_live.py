@@ -124,6 +124,14 @@ def test_somebody_elses_address_is_never_taken(started, live, hr):
     assert create_due() == (1, 0) and 'ananya.r@example.test' in live.users
 
 
+def test_a_suggested_address_is_free_in_google_too(live, hr):
+    live.users[ADDRESS] = {'id': 'other'}
+    name, domain = ADDRESS.split('@')
+    full_name = ' '.join(part.capitalize() for part in name.split('.'))
+    suggested = hr[1].get(f'{HR}address/', {'full_name': full_name}).json()
+    assert suggested['email'] == f'{name}2@{domain}'
+
+
 def test_without_a_google_account_only_the_login_is_made(started, live, mailoutbox, settings):
     _, onboarding_id = started(create_google=False)
     assert create_due() == (1, 0) and live.users == {} and state(onboarding_id)['status'] == 'sent'

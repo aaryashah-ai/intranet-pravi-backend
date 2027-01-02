@@ -368,7 +368,7 @@ def put(client, key='scheduled_candidate', **changes):
 
 def test_defaults_are_complete_and_pass_their_own_checks(admin):
     listed = admin[1].get(AUTO).json()
-    assert len(listed) == 17 == len(EMAILS) and not any(e['is_custom'] for e in listed) and all(e['is_active'] for e in listed)
+    assert len(listed) == 18 == len(EMAILS) and not any(e['is_custom'] for e in listed) and all(e['is_active'] for e in listed)
     for item in listed:
         response = admin[1].post(f"{AUTO}{item['key']}/preview/", {'subject': item['subject'], 'html': item['html']}, content_type='application/json')
         assert response.status_code == 200, (item['key'], response.content)

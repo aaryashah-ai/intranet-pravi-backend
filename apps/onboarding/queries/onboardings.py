@@ -268,10 +268,15 @@ def address_is_used(email, *, contact_email=None, onboarding_id=None):
 
 
 # ---------- emails ----------
-def promised(today):
-    """Documents that somebody who works here wanted to bring by now."""
-    return fetch_all("""SELECT x.id,x.label,x.later_on,u.id AS user_id FROM onboarding_answers x JOIN onboardings o ON o.id=x.onboarding_id
-        JOIN users u ON u.onboarding_id=o.id WHERE o.status='done' AND NOT o.is_practice AND u.is_active AND x.later_on<=%s ORDER BY x.id""", (today,))
+def pending_documents(today, practice, onboarding_id=None):
+    """What somebody who works here still owes, one row a person: required and promised documents without a file, and those
+    HR asked for again. A promised one counts from its day."""
+    return fetch_all("""SELECT o.id,u.id AS user_id,array_agg(x.label ORDER BY x.position,x.id) AS labels
+        FROM onboarding_answers x JOIN onboardings o ON o.id=x.onboarding_id JOIN users u ON u.onboarding_id=o.id
+        WHERE o.status='done' AND o.is_practice=%s AND u.is_active AND x.kind='file' AND (%s::uuid IS NULL OR o.id=%s)
+            AND (x.state='again' OR ((x.is_required OR x.later_on IS NOT NULL) AND COALESCE(x.later_on<=%s,true)
+                AND NOT EXISTS (SELECT 1 FROM onboarding_files f WHERE f.answer_id=x.id AND f.removed_at IS NULL)))
+        GROUP BY o.id,u.id ORDER BY o.id""", (practice, onboarding_id, onboarding_id, today))
 
 
 def to_remind(today):

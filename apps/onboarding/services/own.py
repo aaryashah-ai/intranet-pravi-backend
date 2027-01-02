@@ -159,8 +159,10 @@ def submit(user, *, notice_version):
         person, answers = locked_open(user), queries.answers(user.joining_id)
         if notice_version != notice()['version']:
             raise HttpError(409, 'The notice has changed. Please reload the page')
-        missing = [row['label'] for row in answers if row['is_required'] and not is_answered(row)]
-        missing += [row['label'] for row in answers if row['label'] not in missing and not is_corrected(row)]
+        # Nobody is held up by a document they do not have yet: it is asked for every day once they work here.
+        missing = [row['label'] for row in answers if row['kind'] != 'file' and row['is_required'] and not is_answered(row)]
+        missing += [row['label'] for row in answers if row['label'] not in missing and not is_corrected(row)
+                    and not (row['kind'] == 'file' and not row['files'])]
         if missing:
             raise HttpError(400, f"Still missing: {', '.join(missing)}")
         born, married = (next((row['value'] for row in answers if row['fills'] == key), None) for key in ('date_of_birth', 'wedding_date'))
