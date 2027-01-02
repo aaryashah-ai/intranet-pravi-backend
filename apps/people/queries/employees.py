@@ -9,7 +9,7 @@ from apps.common.security.fields import EMPLOYEES
 WORK_COLUMNS = """e.id, e.user_id, u.name, e.job_title, e.team_id, t.name AS team_name,
     t.department_id, d.name AS department_name, e.manager_id, e.meeting_provider"""
 PRIVATE_COLUMNS = """e.joined_on, e.left_on, e.application_id, e.phone, e.personal_email,
-    e.date_of_birth, e.address, e.emergency_contact_name, e.emergency_contact_phone, e.blood_group,
+    e.date_of_birth, e.address, e.emergency_contact_name, e.emergency_contact_relation, e.emergency_contact_phone, e.blood_group,
     e.wedding_date, e.leave_group, """ + ", ".join(
     "e." + column for column in EMPLOYEES.stored)
 JOINS = """FROM employees e JOIN users u ON u.id = e.user_id
@@ -19,7 +19,7 @@ YEARLY_DATES = replace(EMPLOYEES, columns={key: EMPLOYEES.columns[key] for key i
                        indexes={})
 # What people may change on their own record.
 PERSONAL_FIELDS = ("phone", "personal_email", "date_of_birth", "address", "emergency_contact_name",
-                   "emergency_contact_phone", "blood_group", "wedding_date")
+                   "emergency_contact_relation", "emergency_contact_phone", "blood_group", "wedding_date")
 PROFILE_FIELDS = ("job_title", "team_id", "manager_id", "meeting_provider", "joined_on", "left_on", "leave_group",
                   *PERSONAL_FIELDS)
 WRITE_COLUMNS = (*PROFILE_FIELDS, *EMPLOYEES.stored)

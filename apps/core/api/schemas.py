@@ -16,6 +16,7 @@ class CurrentUserOut(Schema):
     role: str
     permissions: list[str]
     is_joining: bool  # Sees only the onboarding forms.
+    company_domain: str  # A new company address is firstname.lastname at this.
 
 
 class PendingWorkOut(Schema):

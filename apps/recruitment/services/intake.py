@@ -4,6 +4,7 @@ from django.core.validators import validate_email
 from django.utils import timezone
 from ninja.errors import HttpError
 
+from apps.common.phone import WRONG as WRONG_PHONE, indian_mobile
 from apps.common.services.audit import record_event
 from apps.people.services.common import found, write_transaction
 from apps.recruitment.services import protection
@@ -21,6 +22,9 @@ def apply(slug, payload, upload):
         validate_email(payload.email)
     except ValidationError as exc:
         raise HttpError(400, 'Enter a valid email address') from exc
+    if (number := indian_mobile(payload.phone)) is None:
+        raise HttpError(400, WRONG_PHONE)
+    payload = payload.model_copy(update={'phone': number})
     protection.verify_bot(payload.bot_token)
     file_name, mime_type, content = inspect_resume(upload)
     persist(slug, payload, file_name, mime_type, content)

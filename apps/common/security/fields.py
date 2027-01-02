@@ -48,7 +48,7 @@ class EncryptedTable:
 
 EMPLOYEES = EncryptedTable('employees', {
     'phone': str, 'personal_email': str, 'date_of_birth': date.fromisoformat, 'address': str,
-    'emergency_contact_name': str, 'emergency_contact_phone': str, 'blood_group': str,
+    'emergency_contact_name': str, 'emergency_contact_relation': str, 'emergency_contact_phone': str, 'blood_group': str,
     'wedding_date': date.fromisoformat,
 }, {'personal_email': 'personal_email_hmac'})
 CANDIDATES = EncryptedTable('candidates', {'email': str, 'phone': str}, {'email': 'email_hmac'})

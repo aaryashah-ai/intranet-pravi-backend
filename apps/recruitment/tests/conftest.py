@@ -89,7 +89,7 @@ def bot(monkeypatch):
 @pytest.fixture
 def form(pdf):
     def make(**changes):
-        values = dict(full_name='Synthetic Applicant', email='applicant@example.test', phone='1234567890',
+        values = dict(full_name='Synthetic Applicant', email='applicant@example.test', phone='9876500000',
             city='Ahmedabad', experience_years='2.5', notice_period_days='30', class_10='80%', class_12='85%',
             degree='B.Tech', consent='true', consent_version='test-v1', bot_token=uuid4().hex, resume=pdf())
         return {**values, **changes}
