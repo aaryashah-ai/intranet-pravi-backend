@@ -243,5 +243,7 @@ echo "Running $tag at https://$DOMAIN"
 keep="$tag|$(basename "${previous:-none}")"
 old_frontend=$(frontend_of "${previous:-none}")
 images="$keep|${frontend##*:}|${old_frontend##*:}"
-docker images "${image%:*}" --format '{{.Tag}}' | { grep -vxE "$images" || true; } | xargs -r -I{} docker rmi "${image%:*}:{}"
+docker images "${image%:*}" --format '{{.Tag}}' | { grep -vxE "$images|<none>" || true; } | xargs -r -I{} docker rmi "${image%:*}:{}"
+# Deploying a version again leaves its earlier image without a name.
+docker image prune -f > /dev/null
 find "$root/releases" -mindepth 1 -maxdepth 1 -type d | { grep -vE "/($keep)$" || true; } | xargs -r rm -rf
