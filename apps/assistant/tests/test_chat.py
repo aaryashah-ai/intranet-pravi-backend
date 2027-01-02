@@ -10,7 +10,7 @@ from django.core.management import call_command
 from apps.assistant.configuration import validate_assistant
 from apps.assistant.providers import fake, openai_compatible, provider
 from apps.assistant.providers.base import Answer, ProviderError
-from apps.assistant.services import limits, resumes
+from apps.assistant.services import limits, resumes, summaries
 from apps.assistant.tests.conftest import URL, ask, only
 from apps.assistant.tools import registry
 from apps.assistant.tools.leave import long_breaks
@@ -234,6 +234,18 @@ def test_changed_feedback_is_summed_up_again(person, setup_interviews, admin, ai
     assert only(ask(hr.client, summary=wanted), 'card')[0]['points'][0]['tone'] == 'negative' and len(ai.seen) == 2
 
 
+def test_written_feedback_comes_before_ticked():
+    def question(number, kind, label):
+        return {'id': number, 'kind': kind, 'label': label}
+    later = {'question': question(4, 'written', 'Notice period'), 'answer': 'Two months', 'answered_at': 'now'}
+    text = summaries.feedback_text({
+        'questions': [question(1, 'agreement', 'Was clear'), question(2, 'written', 'Observations'), question(3, 'yes_no', 'Fits')],
+        'answers': [{'question_id': 1, 'value': 'Disagree'}, {'question_id': 2, 'value': 'Needs guidance'}, {'question_id': 3, 'value': True}],
+        'additional_answers': [later, {**later, 'answered_at': None, 'answer': None}], 'note': 'Needs guidance'})
+    assert text.split('\n') == ['WRITTEN BY THE INTERVIEWERS', 'Note: Needs guidance', 'Notice period: Two months',
+                                'TICKED ON THE FORM', 'Was clear: Disagree', 'Fits: Yes']
+
+
 def test_text_of_a_real_file():
     import hashlib
     import io
@@ -303,6 +315,26 @@ def test_the_provider_puts_pieces_together(monkeypatch, settings):
 def test_the_provider_fails_politely(monkeypatch, reply, message):
     with pytest.raises(ProviderError, match=message):
         run(monkeypatch, reply)
+
+
+@pytest.mark.parametrize('error', [requests.ReadTimeout('x'), requests.ConnectionError('x')])
+def test_a_stalled_connection_is_opened_again(monkeypatch, error):
+    clock, replies = [100.0], [error, error, Reply([{'choices': [{'delta': {'content': 'Hi'}}]}])]
+
+    def post(url, **_):
+        reply = replies.pop(0)
+        if isinstance(reply, Exception):
+            clock[0] += spent
+            raise reply
+        return reply
+    monkeypatch.setattr(openai_compatible.requests, 'post', post)
+    monkeypatch.setattr(openai_compatible.time, 'monotonic', lambda: clock[0])
+    spent = openai_compatible.TIME_TO_CONNECT
+    assert list(openai_compatible.stream([], deadline=clock[0] + 40))[-1].text == 'Hi' and not replies
+    replies, spent = [error, Reply([])], 30  # The question arrived and the answer is slow. Asking twice would cost twice.
+    with pytest.raises(ProviderError):
+        list(openai_compatible.stream([], deadline=clock[0] + 90))
+    assert len(replies) == 1
 
 
 def test_a_provider_at_its_limit(monkeypatch, settings):

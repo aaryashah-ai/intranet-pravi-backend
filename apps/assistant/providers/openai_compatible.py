@@ -15,6 +15,8 @@ SLOW = 'This took too long. Try a shorter question.'
 MAX_TEXT = 20_000
 LONGEST_WAIT = 25  # Seconds, when a provider says its limit is over soon.
 TIME_TO_ANSWER = 8
+TIME_TO_CONNECT = 3  # Seconds. A connection that works is there in less than one.
+CONNECT_TRIES = 4
 
 
 def send(body, deadline):
@@ -23,9 +25,7 @@ def send(body, deadline):
     while True:
         waits = []
         for model in models:
-            response = requests.post(
-                f'{settings.AI_BASE_URL}/chat/completions', json={**body, 'model': model}, stream=True, allow_redirects=False,
-                headers={'Authorization': f'Bearer {settings.AI_API_KEY}'}, timeout=(5, max(1, min(30, deadline - time.monotonic()))))
+            response = post({**body, 'model': model}, deadline)
             if response.status_code == 200:
                 return response
             response.close()
@@ -38,6 +38,21 @@ def send(body, deadline):
         if wait > LONGEST_WAIT or time.monotonic() + wait + TIME_TO_ANSWER > deadline:
             raise ProviderError(BUSY)
         time.sleep(wait)
+
+
+def post(body, deadline):
+    """Connects again when the network stalls before the question is sent. A slow answer is never asked for twice."""
+    for tries_left in reversed(range(CONNECT_TRIES)):
+        started = time.monotonic()
+        try:
+            return requests.post(
+                f'{settings.AI_BASE_URL}/chat/completions', json=body, stream=True, allow_redirects=False,
+                headers={'Authorization': f'Bearer {settings.AI_API_KEY}'},
+                timeout=(TIME_TO_CONNECT, max(TIME_TO_CONNECT + 2, min(30, deadline - started))))
+        except (requests.Timeout, requests.ConnectionError):
+            now = time.monotonic()
+            if not tries_left or now - started > TIME_TO_CONNECT + 1 or now + TIME_TO_ANSWER > deadline:
+                raise
 
 
 def seconds(text):

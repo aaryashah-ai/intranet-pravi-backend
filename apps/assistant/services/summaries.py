@@ -47,6 +47,13 @@ MAX_BULLETS = 4
 FEEDBACK_RULES = """You sum up interview feedback for a hiring team. Answer only with JSON:
 {"positives": [{"text": "...", "source": "S1"}], "negatives": [{"text": "...", "source": "S1"}]}
 - Each text is a short bullet of at most 12 words. At most 4 in each list. A list with nothing to say stays empty.
+- First put everything under WRITTEN BY THE INTERVIEWERS into bullets. Never leave any of it out.
+- Only then use the room that is left for TICKED ON THE FORM, with similar statements joined in one bullet.
+- Every doubt, weakness, missing experience or need for help is a negative, also in a friendly sentence. A statement ticked
+  Disagree is a negative too.
+- Split a sentence that holds both. "Good with data, would need training" becomes the positive "Good with data" and the
+  negative "Would need training".
+- Say the same thing only once, also when several rounds say it.
 - Every bullet comes from one source and names it. Say nothing that is not in the sources.
 """ + SAFETY
 
@@ -76,10 +83,19 @@ def answer_text(value):
 
 
 def feedback_text(feedback):
+    """What the interviewers wrote comes before what they ticked, because it says more. The same words are sent once."""
     answers = {str(item['question_id']): item['value'] for item in feedback['answers']}
-    lines = [f"{question['label']}: {answer_text(answers.get(str(question['id']), 'not answered'))}" for question in feedback['questions']]
-    lines += [f"{item['question']['label']}: {answer_text(item['answer'])}" for item in feedback['additional_answers'] if item.get('answered_at')]
-    return '\n'.join([*lines, f"Note: {feedback['note']}"])
+    given = [(question, answers.get(str(question['id']), 'not answered')) for question in feedback['questions']]
+    given += [(item['question'], item['answer']) for item in feedback['additional_answers'] if item.get('answered_at')]
+    written, ticked, seen = [], [], set()
+    for question, answer in [({'label': 'Note', 'kind': 'written'}, feedback['note']), *given]:
+        line = f"{question['label']}: {answer_text(answer)}"
+        if question['kind'] != 'written':
+            ticked.append(line)
+        elif answer and answer not in seen:
+            seen.add(answer)
+            written.append(line)
+    return '\n'.join(['WRITTEN BY THE INTERVIEWERS', *written, 'TICKED ON THE FORM', *ticked])
 
 
 def add_feedback(actor, material, application_id, only_round=None):
