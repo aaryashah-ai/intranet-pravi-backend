@@ -246,6 +246,14 @@ def test_written_feedback_comes_before_ticked():
                                 'TICKED ON THE FORM', 'Was clear: Disagree', 'Fits: Yes']
 
 
+def test_rounds_that_say_the_same_make_one_point():
+    texts = [(summaries.Source('Round 1 feedback', '', ''), ''), (summaries.Source('Round 2 feedback', '', ''), '')]
+    written = json.dumps({'positives': [{'text': 'Clear', 'source': 'S1'}, {'text': 'clear.', 'source': 'S2'}, {'text': 'Calm', 'source': 'S2'}],
+                          'negatives': [{'text': 'Made up', 'source': 'S9'}]})
+    assert [(point['text'], point['source']) for point in summaries.read_points('rounds', written, texts)] == [
+        ('Clear', 'Round 1 feedback'), ('Calm', 'Round 2 feedback')]
+
+
 def test_text_of_a_real_file():
     import hashlib
     import io
@@ -305,6 +313,13 @@ def test_the_provider_puts_pieces_together(monkeypatch, settings):
     assert run.sent['allow_redirects'] is False and run.sent['json']['tools'] == [{}]
     run(monkeypatch, Reply([]), as_json=True)
     assert run.sent['json']['response_format'] == {'type': 'json_object'} and 'tools' not in run.sent['json']
+
+
+def test_only_a_summary_by_a_model_that_allows_it_thinks_less(monkeypatch, settings):
+    for model, as_json, effort in (('openai/gpt-oss-120b', True, 'low'), ('openai/gpt-oss-120b', False, None), ('gemini', True, None)):
+        settings.AI_MODEL = model
+        run(monkeypatch, Reply([]), as_json=as_json)
+        assert run.sent['json'].get('reasoning_effort') == effort
 
 
 @pytest.mark.parametrize('reply, message', [

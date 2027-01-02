@@ -49,6 +49,7 @@ FEEDBACK_RULES = """You sum up interview feedback for a hiring team. Answer only
 - Each text is a short bullet of at most 12 words. At most 4 in each list. A list with nothing to say stays empty.
 - First put everything under WRITTEN BY THE INTERVIEWERS into bullets. Never leave any of it out.
 - Only then use the room that is left for TICKED ON THE FORM, with similar statements joined in one bullet.
+  Ticked answers that are alike in several rounds also make one bullet, not one for each round.
 - Every doubt, weakness, missing experience or need for help is a negative, also in a friendly sentence. A statement ticked
   Disagree is a negative too.
 - Split a sentence that holds both. "Good with data, would need training" becomes the positive "Good with data" and the
@@ -208,7 +209,12 @@ def read_points(kind, text, texts):
     names = {f'S{number}': source.label for number, (source, _) in enumerate(texts, 1)}
 
     def real(items):
-        return [item for item in items if item.get('text') and item.get('source') in names]
+        """Two rounds that say the same make one point."""
+        kept = {}
+        for item in items:
+            if item.get('text') and item.get('source') in names:
+                kept.setdefault(str(item['text']).strip(' .').lower(), item)
+        return list(kept.values())
 
     try:
         written = json.loads(text[text.index('{'):text.rindex('}') + 1])

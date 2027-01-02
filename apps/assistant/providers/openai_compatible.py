@@ -25,7 +25,9 @@ def send(body, deadline):
     while True:
         waits = []
         for model in models:
-            response = post({**body, 'model': model}, deadline)
+            # A summary needs little thought, and thinking costs more tokens than the answer. Other models can refuse this setting.
+            effort = {'reasoning_effort': 'low'} if 'response_format' in body and 'gpt-oss' in model else {}
+            response = post({**body, **effort, 'model': model}, deadline)
             if response.status_code == 200:
                 return response
             response.close()
