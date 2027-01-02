@@ -1,5 +1,6 @@
 from ninja.errors import HttpError
 
+from apps.common import permissions as P
 from apps.common.authorization import require_permission
 from apps.hrms.services.reassignment import reassign_pending_requests
 from apps.people.queries import employees, organization
@@ -27,9 +28,18 @@ def require_active_department(department_id):
     return department
 
 
+def require_change(actor, changes, old):
+    """Retiring and bringing back is removing. Everything else is changing."""
+    retiring = "is_active" in changes and changes["is_active"] != old["is_active"]
+    if retiring:
+        require_permission(actor, P.DEPARTMENTS_DELETE)
+    if not retiring or any(key != "is_active" and value != old.get(key) for key, value in changes.items()):
+        require_permission(actor, P.DEPARTMENTS_UPDATE)
+
+
 @write_transaction
 def create_department(actor, values):
-    require_permission(actor, "departments.manage")
+    require_permission(actor, P.DEPARTMENTS_CREATE)
     require_active_employee(values.get("head_id"))
     department_id = organization.create_department(values)
     result = organization.get_department(department_id)
@@ -39,8 +49,9 @@ def create_department(actor, values):
 
 @write_transaction
 def patch_department(actor, department_id, changes):
-    require_permission(actor, "departments.manage")
+    require_permission(actor, P.DEPARTMENTS_READ)
     old = found(organization.get_department(department_id), "Department")
+    require_change(actor, changes, old)
     nonnull(changes, ("name", "is_active"))
     if "head_id" in changes and changes["head_id"] != old["head_id"]:
         require_active_employee(changes["head_id"])
@@ -62,7 +73,7 @@ def validate_parent(parent_id, department_id):
 
 @write_transaction
 def create_team(actor, values):
-    require_permission(actor, "departments.manage")
+    require_permission(actor, P.DEPARTMENTS_CREATE)
     require_active_department(values["department_id"])
     validate_parent(values.get("parent_team_id"), values["department_id"])
     require_team_manager(values.get("manager_id"))
@@ -74,8 +85,9 @@ def create_team(actor, values):
 
 @write_transaction
 def patch_team(actor, team_id, changes):
-    require_permission(actor, "departments.manage")
+    require_permission(actor, P.DEPARTMENTS_READ)
     old = found(organization.get_team(team_id), "Team")
+    require_change(actor, changes, old)
     nonnull(changes, ("name", "department_id", "is_active"))
     new = {**old, **changes}
     descendants = organization.subtree(team_id)

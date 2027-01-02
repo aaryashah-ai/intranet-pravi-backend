@@ -1,5 +1,6 @@
 from uuid import UUID
 from ninja import Query, Router
+from apps.common import permissions as P
 from apps.common.authorization import require_permission
 from apps.people.api.schemas import Page
 from apps.recruitment.api.workflow_schemas import (
@@ -15,7 +16,7 @@ router = Router(tags=['reviews and screening workflow'])
 
 @router.get('/review-jobs/', response=Page[ReviewJob])
 def review_job_options(request, limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
-    require_permission(request.auth, 'reviews.do')
+    require_permission(request.auth, P.REVIEW)
     return queries.review_jobs(limit, offset)
 
 
@@ -36,7 +37,7 @@ def assign_selected_reviews(request, payload: SelectedAssignment):
 
 @router.get('/reviews/mine/', response=Page[ReviewOut])
 def my_reviews(request, status: ReviewStatus | None = 'pending', limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
-    require_permission(request.auth, 'reviews.do')
+    require_permission(request.auth, P.REVIEW)
     return queries.review_page(request.auth, status, limit, offset)
 
 

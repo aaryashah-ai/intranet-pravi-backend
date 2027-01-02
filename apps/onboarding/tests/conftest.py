@@ -8,6 +8,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client
 from pypdf import PdfWriter
 
+from apps.common import permissions as P
 from apps.common.authentication import AuthenticatedUser
 from apps.common.db.queries import execute, fetch_all, fetch_one
 from apps.common.security.fields import CANDIDATES
@@ -35,7 +36,7 @@ def staff():
         user_id = create_user(role=role, permissions=permissions)
         client = Client()
         login_session(client, user_id)
-        return AuthenticatedUser(user_id, f'{user_id}@example.test', 'Test', role, frozenset(permissions)), client
+        return AuthenticatedUser(user_id, f'{user_id}@example.test', 'Test', role, frozenset(P.expand(permissions))), client
     return make
 
 

@@ -5,6 +5,7 @@ from datetime import datetime
 from django.utils import timezone
 from ninja.errors import HttpError
 
+from apps.common import permissions as P
 from apps.common.authorization import require_permission
 from apps.common.queries.messaging import enqueue
 from apps.common.services.actors import current_actor
@@ -111,7 +112,7 @@ def alert_failure(message):
 @write_transaction
 def send_again(actor, interview_id, message_id):
     actor = current_actor(actor)
-    require_permission(actor, 'interviews.schedule')
+    require_permission(actor, P.INTERVIEWS_UPDATE)
     interview = found(interviews.get(interview_id), 'Interview')
     message = found(next((row for row in queries.history(interview_id) if row['id'] == message_id), None), 'Email')
     if not message['can_resend']:

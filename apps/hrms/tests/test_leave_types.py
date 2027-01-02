@@ -8,6 +8,7 @@ from django.core import mail
 from django.core.management import call_command
 from django.db import DatabaseError, IntegrityError, transaction
 
+from apps.common import permissions as P
 from apps.common.db.queries import execute, fetch_all, fetch_one
 from apps.hrms.queries import settings as settings_queries
 from apps.hrms.services import approvals, calendar, holidays, ledger, requests, special_days
@@ -59,7 +60,8 @@ def test_only_leave_management_permission_may_credit_whatever_the_role(people, b
     for person in ('employee', 'manager', 'other'):
         refused(403, credit, people, day, by=person)
         assert send(people[person], 'leave/birthdays', employee_id=people['ids']['employee'], year=day.year).status_code == 403
-    execute(GRANT, (people['other'].id, people['hr'].id, 'leave.manage'))  # Still has the employee role.
+    for key in P.expand({'leave.manage'}):  # Still has the employee role.
+        execute(GRANT, (people['other'].id, people['hr'].id, key))
     created = send(people['other'], 'leave/birthdays', employee_id=people['ids']['employee'], year=day.year)
     assert (created.status_code, created.json()['leave_type'], created.json()['from_day']) == (201, 'birthday', str(day))
 

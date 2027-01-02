@@ -6,6 +6,7 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 from ninja.errors import HttpError
+from apps.common import permissions as P
 from apps.common.authorization import has_permission, require_permission
 from apps.common.queries import messaging
 from apps.common.services.actors import current_actor
@@ -29,12 +30,12 @@ def super_admin(actor):
 
 
 def own_panel(actor, interview):
-    return has_permission(actor, 'interviews.take') and any(p['user_id'] == actor.id for p in q.panel(interview['id']))
+    return has_permission(actor, P.INTERVIEW) and any(p['user_id'] == actor.id for p in q.panel(interview['id']))
 
 
 def sees_all(actor):
     # HR reads every interview, also without the permission to book or cancel one.
-    return has_permission(actor, 'interviews.schedule') or has_permission(actor, 'candidates.manage')
+    return has_permission(actor, P.INTERVIEWS_READ) or has_permission(actor, P.CANDIDATES_READ)
 
 
 def scoped(actor, interview_id):
@@ -78,7 +79,7 @@ def done(interview):
 
 
 def configuration(actor):
-    if not any(has_permission(actor, p) for p in ('interviews.schedule','candidates.manage','forms.edit','interviews.take')) and actor.role != 'super_admin':
+    if not any(has_permission(actor, p) for p in (P.INTERVIEWS_READ, P.CANDIDATES_READ, P.FEEDBACK_FORMS_READ, P.INTERVIEW)) and actor.role != 'super_admin':
         raise HttpError(403, 'Permission denied')
     return q.configuration()
 
@@ -109,7 +110,7 @@ def unique_questions(questions):
 @write_transaction
 def edit_questions(actor, position, payload):
     actor = current_actor(actor)
-    require_permission(actor, 'forms.edit')
+    require_permission(actor, P.FEEDBACK_FORMS_UPDATE)
     old = found(q.round_config(position), 'Round')
     unique_questions(payload.questions)
     # Only the super admin may rename rounds; forms editors only change questions.
@@ -127,7 +128,7 @@ def job_rounds(job_id):
 
 
 def job_forms(actor, job_id):
-    require_permission(actor, 'forms.edit')
+    require_permission(actor, P.FEEDBACK_FORMS_READ)
     found(jobs.get(job_id), 'Job')
     return job_rounds(job_id)
 
@@ -136,7 +137,7 @@ def job_forms(actor, job_id):
 def edit_job_form(actor, job_id, position, payload=None):
     """Without a payload the round goes back to the standard form. Booked interviews keep their questions."""
     actor = current_actor(actor)
-    require_permission(actor, 'forms.edit')
+    require_permission(actor, P.FEEDBACK_FORMS_UPDATE)
     found(jobs.get(job_id), 'Job')
     found(q.round_config(position), 'Round')
     old = q.job_forms(job_id).get(position)
@@ -180,7 +181,7 @@ def round_form(job_id, position):
 @write_transaction
 def schedule(actor, application_id, payload):
     actor = current_actor(actor)
-    require_permission(actor, 'interviews.schedule')
+    require_permission(actor, P.INTERVIEWS_CREATE)
     application = found(workflow.lock_application(application_id), 'Application')
     def run():
         if application['step'] != 'schedule_pending' or application['round'] != payload.round:
@@ -212,7 +213,7 @@ def detail(actor, interview_id):
 
 
 def list_interviews(actor, application_id):
-    if not (sees_all(actor) or has_permission(actor,'interviews.take')):
+    if not (sees_all(actor) or has_permission(actor,P.INTERVIEW)):
         raise HttpError(403,'Permission denied')
     return [detail(actor,i['id']) for i in q.for_application(application_id)
             if sees_all(actor) or own_panel(actor,i)]
@@ -221,10 +222,10 @@ def list_interviews(actor, application_id):
 def list_rounds(actor, limit, offset):
     """What lists show about the interviews of many candidates: the same facts, and the same limits on who may read
     them, as the single interview, its feedback and its requests. Nobody's answers are in it."""
-    if not (sees_all(actor) or has_permission(actor,'interviews.take')):
+    if not (sees_all(actor) or has_permission(actor,P.INTERVIEW)):
         raise HttpError(403,'Permission denied')
-    takes = has_permission(actor,'interviews.take')
-    decides = has_permission(actor,'feedback.confidential')
+    takes = has_permission(actor,P.INTERVIEW)
+    decides = has_permission(actor,P.CONFIDENTIAL_READ)
     total,rounds = q.listed(actor,sees_all(actor),limit,offset)
     skips,access = defaultdict(list),defaultdict(list)
     for skip in q.skips_of([r['id'] for r in rounds]):
@@ -251,8 +252,10 @@ def list_rounds(actor, limit, offset):
 @write_transaction
 def update_time(actor, interview_id, payload, cancel=False):
     actor = current_actor(actor)
-    if cancel or not has_permission(actor,'candidates.manage'):
-        require_permission(actor,'interviews.schedule')
+    if cancel:
+        require_permission(actor, P.INTERVIEWS_DELETE)
+    elif not has_permission(actor, P.CANDIDATES_UPDATE):
+        require_permission(actor, P.INTERVIEWS_UPDATE)
     interview = scoped(actor,interview_id)
     def run():
         removed = []
@@ -313,7 +316,7 @@ def confirm(actor, interview_id, payload):
     """The interviewer says whether the interview happened. If it did not, it has to be booked again."""
     actor = current_actor(actor)
     interview = scoped(actor,interview_id)
-    if not (own_panel(actor,interview) or has_permission(actor,'interviews.schedule')):
+    if not (own_panel(actor,interview) or has_permission(actor, P.INTERVIEWS_UPDATE)):
         raise HttpError(403,'Only an interviewer or a scheduler can confirm an interview')
     def run():
         active(interview)
@@ -382,7 +385,7 @@ def read_feedback(actor, interview_id):
     feedback = found(q.feedback(interview_id),'Feedback')
     employee = q.own_employee(actor.id)
     panel = own_panel(actor,interview)
-    privileged = actor.role=='super_admin' or has_permission(actor,'feedback.confidential')
+    privileged = actor.role=='super_admin' or has_permission(actor, P.CONFIDENTIAL_READ)
     manager = employee and q.manager_on_application(interview['application_id'],employee['id'])
     grant = q.access(feedback['id'],employee['id']) if manager else None
     if feedback['confidential']:
@@ -402,7 +405,7 @@ def confidential(actor, interview_id, payload):
     actor = current_actor(actor)
     interview = found(q.get(interview_id),'Interview')
     feedback = found(q.feedback(interview_id),'Feedback')
-    if not (own_panel(actor,interview) or has_permission(actor,'feedback.confidential') or actor.role=='super_admin'):
+    if not (own_panel(actor,interview) or has_permission(actor, P.CONFIDENTIAL_UPDATE) or actor.role=='super_admin'):
         raise HttpError(403,'Permission denied')
     q.set_confidential(feedback['id'],payload.confidential)
     audit(actor.id,'feedback.confidentiality_changed',interview['application_id'],feedback_id=feedback['id'],confidential=payload.confidential)
@@ -490,7 +493,7 @@ def pending_skips(actor, limit=100, offset=0):
 
 
 def access_list(actor, interview_id):
-    require_permission(actor,'feedback.confidential')
+    require_permission(actor, P.CONFIDENTIAL_READ)
     feedback = found(q.feedback(interview_id),'Feedback')
     return q.access_list(feedback['id'])
 
@@ -501,7 +504,7 @@ def access(actor, interview_id, payload=None):
     interview = found(q.get(interview_id),'Interview')
     feedback = found(q.feedback(interview_id),'Feedback')
     if payload:
-        require_permission(actor,'feedback.confidential')
+        require_permission(actor,P.CONFIDENTIAL_UPDATE)
         manager_id,status,decider = payload.manager_id,payload.status,actor.id
     else:
         employee = found(q.own_employee(actor.id),'Employee')
@@ -523,7 +526,7 @@ def access(actor, interview_id, payload=None):
 @write_transaction
 def request_extra(actor, interview_id, payload):
     actor = current_actor(actor)
-    require_permission(actor,'forms.edit')
+    require_permission(actor,P.FEEDBACK_FORMS_UPDATE)
     feedback = read_feedback(actor,interview_id)
     interview = q.get(interview_id)
     def run():

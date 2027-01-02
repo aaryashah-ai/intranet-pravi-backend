@@ -7,6 +7,7 @@ from ninja import Schema
 from ninja.errors import HttpError
 from pydantic import Field
 
+from apps.common import permissions as P
 from apps.assistant.queries import hiring as queries
 from apps.assistant.services import summaries
 from apps.assistant.tools.registry import Result, tool, with_any
@@ -19,8 +20,8 @@ from apps.recruitment.services.access_log import record_open
 from apps.recruitment.services.screening import require_access
 from apps.recruitment.services.workflow import get_history
 
-CANDIDATES = with_any('candidates.manage', 'reviews.do', 'interviews.take', 'interviews.schedule')
-INTERVIEWS = with_any('candidates.manage', 'interviews.take', 'interviews.schedule')
+CANDIDATES = with_any(P.CANDIDATES_READ, P.REVIEW, P.INTERVIEW, P.INTERVIEWS_READ)
+INTERVIEWS = with_any(P.CANDIDATES_READ, P.INTERVIEW, P.INTERVIEWS_READ)
 MOST = 25
 
 
@@ -125,7 +126,7 @@ def pipeline(actor, params):
         job['total'] += row['count']
         job['steps'][step(row)] = job['steps'].get(step(row), 0) + row['count']
     stuck = queries.waiting_longest(actor, params.job, params.waiting_more_than_days, MOST)
-    everything = has_permission(actor, 'candidates.manage')
+    everything = has_permission(actor, P.CANDIDATES_READ)
     card = {'type': 'list', 'title': f'Not moved for more than {params.waiting_more_than_days} days', 'items': [
         {'title': row['full_name'], 'note': f"{row['job_title']} · {step(row)} · since {short(row['since'])}", 'href': candidate_href(row['id'])} for row in stuck]}
     return Result({'jobs': list(grouped.values()), 'not_moved': [
@@ -134,7 +135,7 @@ def pipeline(actor, params):
         cards=[card] if stuck else [], sources=[{'label': job['job'], 'href': job_href(key)} for key, job in list(grouped.items())[:3]])
 
 
-@tool('The jobs of the company with their status and number of candidates.', step='Reading the jobs', params=Jobs, allowed=with_any('jobs.manage'))
+@tool('The jobs of the company with their status and number of candidates.', step='Reading the jobs', params=Jobs, allowed=with_any(P.JOBS_READ))
 def list_jobs(actor, params):
     page = jobs.page(status=params.status, department_id=None, search=params.title, limit=50, offset=0)
     return Result({'total': page['total'], 'jobs': [

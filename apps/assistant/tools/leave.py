@@ -11,6 +11,7 @@ from pydantic import Field
 from apps.assistant.tools.people import one_person
 from apps.assistant.tools.registry import Result, tool
 from apps.assistant.tools.words import APPROVALS, MY_LEAVE, amount, day, days, moment, number, request_href
+from apps.common import permissions as P
 from apps.common.authorization import has_permission
 from apps.hrms.queries import employees
 from apps.hrms.services import calendar, holidays, ledger, requests
@@ -129,7 +130,7 @@ def who_is_away(actor, params):
             for row in feed['leaves'] if row['status'] in ('approved', 'pending')]
     # Birthday and anniversary leave is only said to be leave: the dates are private.
     away += [{'person': row['employee_name'], 'days': day(row['day']), 'status': 'approved'} for row in feed['birthdays']]
-    decides = has_permission(actor, 'leave.requests') or any(row['access'] == 'manager' for row in feed['people'])
+    decides = has_permission(actor, P.LEAVE_REQUESTS_READ) or any(row['access'] == 'manager' for row in feed['people'])
     return Result({'away': away[:100], 'people_visible': len(feed['people']), 'note': 'Only people whose leave this person may see are included.',
                    'holidays': [{'day': day(row['day']), 'name': row['name']} for row in feed['holidays']]}, sources=[TEAM_PAGE if decides else MY_PAGE])
 

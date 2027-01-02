@@ -1,4 +1,5 @@
 """Who is under whom in a team. A super admin is always on top, then the team's manager, then everyone else."""
+from apps.common import permissions as P
 from apps.common.authorization import require_permission
 from apps.people.queries import employees, organization
 from .common import found, today
@@ -66,7 +67,7 @@ def build(team_id, manager_id):
 
 
 def team_tree(actor, team_id):
-    require_permission(actor, "departments.manage")
+    require_permission(actor, P.DEPARTMENTS_READ)
     team = found(organization.get_team(team_id), "Team")
     return {"team_id": team_id, "has_manager": employees.active_employee(team["manager_id"], today()) is not None,
             "people": build(team_id, team["manager_id"])}

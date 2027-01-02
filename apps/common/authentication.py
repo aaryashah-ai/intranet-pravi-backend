@@ -9,7 +9,7 @@ from django.conf import settings
 from ninja.errors import HttpError
 from ninja.security import APIKeyCookie
 
-from apps.accounts.queries import identity_matches
+from apps.accounts.queries import find_microsoft_identity, identity_matches
 from apps.common.queries.users import get_active_user_with_permissions
 
 
@@ -24,6 +24,15 @@ def signed_in_with_staging_code(session) -> bool:
 def signed_in_with_google(session, user_id) -> bool:
     identity = identity_matches(user_id=user_id, subject=session.get("google_subject", ""))
     return identity is not None and identity["hosted_domain"] in settings.GOOGLE_ALLOWED_DOMAINS
+
+
+def signed_in_with_microsoft(session, user_id) -> bool:
+    subject = session.get("microsoft_subject")
+    if not subject or not settings.MICROSOFT_TENANT_ID:
+        return False
+    identity = find_microsoft_identity(user_id=user_id)
+    return (identity is not None and identity["subject"] == subject
+            and identity["tenant_id"] == settings.MICROSOFT_TENANT_ID)
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,7 +54,9 @@ def authenticate_session(request) -> AuthenticatedUser | None:
 
     row = get_active_user_with_permissions(user_id)
     if (row is None
-            or not (signed_in_with_google(request.session, user_id) or signed_in_with_staging_code(request.session))
+            or not (signed_in_with_google(request.session, user_id)
+                    or signed_in_with_microsoft(request.session, user_id)
+                    or signed_in_with_staging_code(request.session))
             or row["email"].lower() != request.session.get("authenticated_email")
             or row["email"].rsplit("@", 1)[-1].lower() not in settings.GOOGLE_ALLOWED_DOMAINS):
         request.session.flush()

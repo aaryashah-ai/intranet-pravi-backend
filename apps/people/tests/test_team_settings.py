@@ -3,6 +3,7 @@ import json
 
 import pytest
 
+from apps.common import permissions as P
 from apps.common.db.queries import execute, fetch_all
 from apps.hrms.tests.test_protections import GRANT, browser
 from apps.hrms.tests.test_team_visibility import org  # noqa: F401
@@ -60,7 +61,8 @@ def test_only_a_super_admin_can_change_values(org, team):  # noqa: F811
     admin = _make_user(email='admin@example.test', name='Admin', role='admin')
     execute('INSERT INTO google_identities (user_id,subject,hosted_domain) VALUES (%s,%s,%s)',
             (admin.id, str(admin.id), 'example.test'))
-    execute(GRANT, (admin.id, admin.id, 'departments.manage'))
+    for key in P.expand({'departments.manage'}):
+        execute(GRANT, (admin.id, admin.id, key))
     for user in (admin, org['users']['hr'], org['users']['lead'], org['users']['ana']):
         for url in (team, COMPANY):
             assert patch(user, url, member_leave_view='details').status_code == 403

@@ -10,6 +10,7 @@ from apps.onboarding.configuration import is_on, require_on
 from apps.onboarding.queries import files, onboardings as queries
 from apps.onboarding.services import emails, filing
 from apps.onboarding.services.common import allowed, audit
+from apps.onboarding.services.names import download_name
 from apps.people.services.common import found, today
 
 FIELDS = ('id', 'label', 'help', 'is_required', 'max_files', 'later_on', 'state', 'reason', 'files')
@@ -79,7 +80,8 @@ def open_own(user, file_id):
             raise HttpError(404, 'File not found')
         content = filing.read(file)
         audit(user.id, 'file_opened', onboarding_id, file_id=file_id)
-    return {**file, 'content': content}
+        named = files.described(file_id)
+    return {**file, 'content': content, 'file_name': download_name(named['full_name'], named)}
 
 
 # ---------- for HR ----------

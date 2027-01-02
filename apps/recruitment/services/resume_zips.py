@@ -16,6 +16,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.validators import validate_email
 from ninja.errors import HttpError
 
+from apps.common import permissions as P
 from apps.common.authorization import require_permission
 from apps.common.services.actors import current_actor
 from apps.common.services.audit import record_event
@@ -96,7 +97,7 @@ def read_texts(content, positions):
 
 def read_zip(actor, job_id, upload):
     """What the resumes seem to say. Saves nothing."""
-    require_permission(actor, 'candidates.manage')
+    require_permission(actor, P.CANDIDATES_CREATE)
     found(jobs.get(job_id), 'Job')
     content, archive, members = open_zip(upload)
     problems = {}
@@ -119,7 +120,7 @@ def read_zip(actor, job_id, upload):
 
 def add_people(actor, job_id, request_id, channel, people, upload):
     """Add the people HR has checked, each with their resume. All of them, or nobody."""
-    require_permission(actor, 'candidates.manage')
+    require_permission(actor, P.CANDIDATES_CREATE)
     if channel != 'referral' and any(person.referred_by for person in people):
         raise HttpError(400, 'Only referred candidates have someone who referred them')
     content, archive, members = open_zip(upload)
@@ -148,7 +149,7 @@ def add_people(actor, job_id, request_id, channel, people, upload):
 @write_transaction
 def persist(actor, job_id, request_id, channel, people, resumes, digest):
     actor = current_actor(actor)
-    require_permission(actor, 'candidates.manage')
+    require_permission(actor, P.CANDIDATES_CREATE)
     found(jobs.get(job_id), 'Job')
 
     def run():

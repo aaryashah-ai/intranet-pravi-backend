@@ -2,6 +2,7 @@ from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from ninja.errors import HttpError
 
+from apps.common import permissions as P
 from apps.common.authorization import has_permission, require_permission
 from apps.common.services.accounts import require_account_manager
 from apps.hrms.services.reassignment import reassign_pending_requests
@@ -12,9 +13,29 @@ from .team_tree import top_super_admin
 
 
 def profile(actor, *, employee_id=None, own=False):
-    return found(employees.get_profile(actor_id=actor.id, can_manage=has_permission(actor, "people.manage"),
+    return found(employees.get_profile(actor_id=actor.id, can_manage=has_permission(actor, P.PEOPLE_READ),
                                       super_admin=actor.role == "super_admin", employee_id=employee_id, own=own),
-                 "Employee")
+                 "Employee") if own else hide_private(actor, found(employees.get_profile(
+        actor_id=actor.id, can_manage=has_permission(actor, P.PEOPLE_READ), super_admin=actor.role == "super_admin",
+        employee_id=employee_id, own=own), "Employee"))
+
+
+def hide_private(actor, record):
+    """Without "See private details" they are left out, and the answer says so, so that no form saves the emptiness."""
+    if record["user_id"] == actor.id or has_permission(actor, P.PERSONAL_READ):
+        return record
+    return {**record, **{field: None for field in employees.PERSONAL_FIELDS}, "private_hidden": True}
+
+
+def require_for_changes(actor, changes, old):
+    """The last working day ends somebody's access, and private details have a permission of their own."""
+    changed = {key for key, value in changes.items() if value != old.get(key)}
+    if "left_on" in changed:
+        require_permission(actor, P.PEOPLE_DELETE)
+    if changed & set(employees.PERSONAL_FIELDS):
+        require_permission(actor, P.PERSONAL_UPDATE)
+    if not changed or changed - {"left_on", *employees.PERSONAL_FIELDS}:
+        require_permission(actor, P.PEOPLE_UPDATE)
 
 
 def validate(values, *, old=None, employee_id=None):
@@ -62,17 +83,20 @@ def with_manager(values, *, role, employee_id=None):
 
 
 @write_transaction
-def create_employee(actor, *, user_id, values, application_id=None):
-    require_permission(actor, "people.manage")
+def create_employee(actor, *, user_id, values, application_id=None, from_joiner=False):
+    """from_joiner: the private details are what the new joiner filled in and HR verified."""
+    require_permission(actor, P.PEOPLE_CREATE)
     user = found(users.get_user(user_id), "User")
-    require_account_manager(actor, user["role"])
+    require_account_manager(actor, user["role"], P.PEOPLE_CREATE)
+    if not from_joiner and any(values.get(field) is not None for field in employees.PERSONAL_FIELDS):
+        require_permission(actor, P.PERSONAL_UPDATE)
     if not user["is_active"]:
         raise HttpError(400, "Cannot create a record for an inactive account")
     values = with_manager({"meeting_provider": "google_meet", **values}, role=user["role"])
     validate(values)
     if application_id is not None:
         # Knowing that somebody applied is only for people who see candidates.
-        require_permission(actor, "candidates.manage")
+        require_permission(actor, P.CANDIDATES_READ)
         application = found(employees.lock_joined(application_id), "Application")
         # HR verified the onboarding forms, or the person is here.
         if not (application["joined_at"] or application["is_verified"]):
@@ -88,9 +112,11 @@ def create_employee(actor, *, user_id, values, application_id=None):
 
 @write_transaction
 def patch_employee(actor, employee_id, changes):
-    require_permission(actor, "people.manage")
+    require_permission(actor, P.PEOPLE_READ)
     old = found(employees.get_record(employee_id), "Employee")
-    require_account_manager(actor, old["role"])
+    if actor.role != "super_admin" and old["role"] in {"admin", "super_admin"}:
+        raise HttpError(403, "Permission denied")
+    require_for_changes(actor, changes, old)
     new = {**old, **changes}
     if "team_id" in changes or "manager_id" in changes:
         new = with_manager(new, role=old["role"], employee_id=employee_id)
@@ -120,15 +146,17 @@ def patch_own_record(actor, changes):
 
 
 def directory(actor, *, permission, limit, offset):
+    permission = next(iter(P.split([permission]))) if permission else None
     full_access = any(has_permission(actor, key) for key in (
-        "people.manage", "departments.manage", "leave.manage", "leave.requests", "leave.view"))
+        P.PEOPLE_READ, P.DEPARTMENTS_READ, P.BALANCES_UPDATE, P.LEAVE_REQUESTS_READ, P.BALANCES_READ))
     # HR picks approvers and may change who takes a booked interview.
-    picks_for_candidates = permission is not None and has_permission(actor, "candidates.manage")
+    picks_for_candidates = permission is not None and has_permission(actor, P.CANDIDATES_UPDATE)
     if not (full_access or picks_for_candidates):
-        if permission == "reviews.do":
-            require_permission(actor, "reviews.assign")
-        elif permission == "interviews.take":
-            require_permission(actor, "interviews.schedule")
+        if permission == P.REVIEW:
+            require_permission(actor, P.ASSIGN_REVIEWS)
+        elif permission == P.INTERVIEW:
+            if not any(has_permission(actor, key) for key in (P.INTERVIEWS_CREATE, P.INTERVIEWS_UPDATE)):
+                raise HttpError(403, "Permission denied")
         else:
             raise HttpError(403, "Choose an authorized assignment list")
     return employees.directory_page(permission=permission, today=today(), limit=limit, offset=offset)

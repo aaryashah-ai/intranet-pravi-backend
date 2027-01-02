@@ -210,7 +210,7 @@ def test_interviews_of_today_come_first_and_distant_ones_wait(setup_interviews, 
     execute("UPDATE interviews SET starts_at=now()+interval '30 days',ends_at=now()+interval '31 days'")
     assert kinds(client) == []
     execute("UPDATE interviews SET starts_at=now()+interval '3 days',ends_at=now()+interval '73 hours'")
-    execute("INSERT INTO user_permissions (user_id,permission_id,granted_by) SELECT %s,id,%s FROM permissions WHERE key='reviews.do'",
+    execute("INSERT INTO user_permissions (user_id,permission_id,granted_by) SELECT %s,id,%s FROM permissions WHERE key IN ('reviews.do','my_reviews.update')",
             (data['panel'][0][0].id, admin[0].id))
     _, resume = submit(data['job'], email='resume@example.test')
     send(admin[1], data['panel'][0], resume)

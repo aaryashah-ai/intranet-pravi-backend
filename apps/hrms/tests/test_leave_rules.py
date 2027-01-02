@@ -125,7 +125,7 @@ def test_status_transitions_and_authorization():
     # Self-approval is always forbidden, even for leave.approve
     assert not can_decide_request(
         actor_employee_id="emp-1",
-        actor_permissions={"leave.approve"},
+        actor_permissions={"leave_approvals.update"},
         request_employee_id="emp-1",
         request_approver_id="emp-1",
         request_escalated_at="2026-12-28T00:00:00Z",
@@ -141,7 +141,7 @@ def test_status_transitions_and_authorization():
     # HR with leave.approve cannot hijack non-escalated active manager's request
     assert not can_decide_request(
         actor_employee_id="hr-1",
-        actor_permissions={"leave.approve"},
+        actor_permissions={"leave_approvals.update"},
         request_employee_id="emp-1",
         request_approver_id="mgr-1",
         request_escalated_at=None,
@@ -150,7 +150,7 @@ def test_status_transitions_and_authorization():
     # HR with leave.approve can decide escalated request
     assert can_decide_request(
         actor_employee_id="hr-1",
-        actor_permissions={"leave.approve"},
+        actor_permissions={"leave_approvals.update"},
         request_employee_id="emp-1",
         request_approver_id="mgr-1",
         request_escalated_at="2026-12-28T00:00:00Z",
@@ -162,12 +162,12 @@ def test_cancellation_overlap_and_eligibility():
         return can_cancel_request(actor_employee_id=actor, actor_permissions=permissions,
                                   request_employee_id="emp-1", request_status=status, leave_type=leave_type)
     assert may_cancel("pending") and not may_cancel("approved") and not may_cancel("rejected")
-    assert not may_cancel("approved", {"leave.approve"})  # Their own leave needs someone else.
-    assert may_cancel("approved", {"leave.approve"}, actor="hr") and not may_cancel("approved", actor="other")
+    assert not may_cancel("approved", {"leave_approvals.update"})  # Their own leave needs someone else.
+    assert may_cancel("approved", {"leave_approvals.update"}, actor="hr") and not may_cancel("approved", actor="other")
     # Credited days belong to the people who credit them.
-    assert not may_cancel("approved", {"leave.manage"}, actor="hr")
-    assert may_cancel("approved", {"leave.manage"}, actor="hr", leave_type="birthday")
-    assert not may_cancel("approved", {"leave.approve"}, actor="hr", leave_type="birthday")
+    assert not may_cancel("approved", {"leave_balances.update"}, actor="hr")
+    assert may_cancel("approved", {"leave_balances.update"}, actor="hr", leave_type="birthday")
+    assert not may_cancel("approved", {"leave_approvals.update"}, actor="hr", leave_type="birthday")
     assert dates_overlap(date(2026, 12, 10), date(2026, 12, 12), date(2026, 12, 12), date(2026, 12, 15))
     assert not dates_overlap(date(2026, 12, 10), date(2026, 12, 12), date(2026, 12, 13), date(2026, 12, 15))
     assert is_employee_eligible_for_period(

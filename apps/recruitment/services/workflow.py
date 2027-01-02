@@ -1,6 +1,7 @@
 from uuid import uuid4
 from ninja.errors import HttpError
 
+from apps.common import permissions as P
 from apps.common.authorization import require_permission
 from apps.common.services.audit import record_event
 from apps.common.services.actors import current_actor
@@ -35,7 +36,7 @@ def transition(application, target, actor_id, reason=None, round=None, restore=F
 
 def get_settings(actor):
     if actor.role != 'super_admin':
-        require_permission(actor, 'reviews.assign')
+        require_permission(actor, P.ASSIGN_REVIEWS)
     return queries.settings()
 
 
@@ -73,7 +74,7 @@ def assign(application, reviewer, actor_id, batch_id, hours):
 def assign_selected(actor, payload):
     """Give chosen applications to chosen reviewers, leaving the rest of the job's list alone."""
     actor = current_actor(actor)
-    require_permission(actor, 'reviews.assign')
+    require_permission(actor, P.ASSIGN_REVIEWS)
 
     def run():
         chosen = {}
@@ -102,7 +103,7 @@ def assign_selected(actor, payload):
 @write_transaction
 def decide(actor, review_id, payload):
     actor = current_actor(actor)
-    require_permission(actor, 'reviews.do')
+    require_permission(actor, P.REVIEW)
     review = found(queries.owned_review(review_id, actor.id), 'Review')
     application = found(queries.lock_application(review['application_id']), 'Application')
     def run():
@@ -156,7 +157,7 @@ def eligible_approver(employee_id):
 def request_approval(actor, payload):
     """Send screened candidates to the person who approves the interview, or change that person."""
     actor = current_actor(actor)
-    require_permission(actor, 'candidates.manage')
+    require_permission(actor, P.CANDIDATES_UPDATE)
 
     def run():
         if len(set(payload.application_ids)) != len(payload.application_ids):
@@ -176,7 +177,7 @@ def request_approval(actor, payload):
 def decide_approval(actor, application_id, payload):
     """Yes sends the candidate to be scheduled. No sends them back to HR, with the reason."""
     actor = current_actor(actor)
-    require_permission(actor, 'reviews.do')
+    require_permission(actor, P.REVIEW)
     application = found(queries.lock_application(application_id), 'Application')
 
     def run():
@@ -241,7 +242,7 @@ def next_round(application):
 def move(actor, payload):
     """Move one or many candidates that are all at the same step. All of them move, or none."""
     actor = current_actor(actor)
-    require_permission(actor, 'candidates.manage')
+    require_permission(actor, P.CANDIDATES_UPDATE)
 
     def run():
         if len(set(payload.application_ids)) != len(payload.application_ids):

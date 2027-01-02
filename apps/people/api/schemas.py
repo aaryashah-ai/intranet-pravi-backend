@@ -90,6 +90,12 @@ class PermissionOut(Schema):
     name: str
     description: str
     default_roles: list[Role]
+    area: str | None  # Empty for an old permission.
+    area_name: str | None
+    section: str | None
+    action: Literal["read", "create", "update", "delete"] | None
+    needs: list[str]
+    is_old: bool
 
 
 class RoleCreate(Input):
@@ -216,6 +222,7 @@ class EmployeeOut(WorkEmployee):
     emergency_contact_phone: str | None
     blood_group: BloodGroup | None
     wedding_date: date | None
+    private_hidden: bool = False
 
 
 class EmployeeCreate(EmployeeFields):

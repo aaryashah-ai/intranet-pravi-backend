@@ -43,7 +43,7 @@ def reviewers():
     return fetch_all("""SELECT u.id AS user_id,u.email FROM users u LEFT JOIN employees e ON e.user_id=u.id
         WHERE u.is_active AND u.role='hr' AND (e.left_on IS NULL OR e.left_on >= current_date)
         AND EXISTS (SELECT 1 FROM user_permissions up JOIN permissions p ON p.id=up.permission_id
-            WHERE up.user_id=u.id AND p.key='candidates.manage') ORDER BY u.id""")
+            WHERE up.user_id=u.id AND p.key='candidates.update') ORDER BY u.id""")
 
 
 def eligible_candidates(limit):

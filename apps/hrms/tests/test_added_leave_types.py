@@ -7,6 +7,7 @@ from django.core.management import call_command
 from django.db import DatabaseError, connection, transaction
 from django.db.migrations.loader import MigrationLoader
 
+from apps.common import permissions as P
 from apps.common.db.queries import execute, fetch_all, fetch_one
 from apps.common.db.rls import rls_context
 from apps.common.services.actors import current_actor
@@ -32,7 +33,7 @@ def on(monkeypatch):
 @pytest.fixture
 def boss(people):  # noqa: F811
     user = _make_user(email='boss@example.test', name='boss', role='super_admin')
-    for key in ('leave.manage', 'leave.types'):
+    for key in P.expand({'leave.manage', 'leave.types'}):
         execute(GRANT, (user.id, user.id, key))
     execute('INSERT INTO google_identities (user_id,subject,hosted_domain) VALUES (%s,%s,%s)', (user.id, str(user.id), 'example.test'))
     execute("UPDATE employees SET joined_on='2020-01-01'")
@@ -74,7 +75,8 @@ def test_only_someone_with_the_access_adds_renames_and_removes(people, boss):  #
     assert patch(people['hr'], name='Medical') == patch(people['employee'], leave_days=9) == 403
     assert patch(boss, name='Medical') == 200
     assert browser(people['hr']).delete(address).status_code == 403
-    execute(GRANT, (people['hr'].id, boss.id, 'leave.types'))  # Passed on.
+    for key in P.expand({'leave.types'}):  # Passed on.
+        execute(GRANT, (people['hr'].id, boss.id, key))
     assert browser(people['hr']).delete(address).status_code == 204
     assert [row['name'] for row in browser(people['employee']).get(API + 'leave/types').json() if not row['special']] == []
     actions = {row['action'] for row in fetch_all("SELECT action FROM audit_events WHERE entity='leave_types'")}
@@ -237,7 +239,8 @@ def test_it_works_with_the_restricted_database_role(people, boss, become):  # no
 
 def test_super_admins_get_the_access_and_it_needs_leave_manage(people, boss):  # noqa: F811
     from apps.common.services.accounts import set_user_permission
-    execute(GRANT, (boss.id, boss.id, 'people.manage'))
+    for key in P.expand({'people.manage'}):
+        execute(GRANT, (boss.id, boss.id, key))
     boss = current_actor(boss)
     refused(400, set_user_permission, boss, target_user_id=people['other'].id, permission_key='leave.types', enabled=True)
     for key in ('leave.manage', 'leave.types'):

@@ -11,6 +11,7 @@ from django.db import connection, connections
 from ninja.errors import HttpError
 from psycopg import sql
 
+from apps.common import permissions as P
 from apps.common.authentication import AuthenticatedUser
 from apps.people.services.employees import patch_employee
 
@@ -39,7 +40,7 @@ def test_concurrent_reporting_changes_cannot_create_mutual_manager_loop():
                         VALUES (%s, 'Engineer', '2020-01-01') RETURNING id""", (user_id,))
                     employee_ids.append(cursor.fetchone()[0])
                 actor = AuthenticatedUser(operator, "operator@example.test", "Operator", "super_admin",
-                                          frozenset({"people.manage"}))
+                                          frozenset(P.expand({"people.manage"})))
                 barrier = Barrier(2)
 
                 def change(employee_id, manager_id):

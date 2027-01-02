@@ -4,6 +4,7 @@ from uuid import uuid4
 import pytest
 from django.test import Client
 
+from apps.common import permissions as P
 from apps.common.db.queries import execute, fetch_all, fetch_one
 from apps.common.tests.test_authentication import login_session
 
@@ -122,7 +123,7 @@ def test_permission_batch_is_atomic_and_dependency_order_does_not_follow_json_or
     assert response.status_code == 404
     response = patch(client, path, {"permissions": {"interviews.take": True, "pay.view": False}})
     assert response.status_code == 400  # It comes with the HR role.
-    assert client.get(BASE + f"/users/{target.id}/").json()["permissions"] == ["calls.log", "pay.view"]
+    assert client.get(BASE + f"/users/{target.id}/").json()["permissions"] == sorted(P.expand(["calls.log", "pay.view"]))
 
 
 def test_self_privilege_changes_and_admin_changes_to_admins_are_forbidden(admin, staff):
@@ -142,30 +143,30 @@ def test_changing_the_role_swaps_its_access_and_keeps_additional_access(admin, s
     _, client = admin
     created = post(client, "/users/", {"email": "p@example.test", "name": "P", "role": "employee",
                                        "permissions": {"reviews.do": True}}).json()
-    assert set(created["permissions"]) == comes_with("employee") | {"reviews.do"}
+    assert set(created["permissions"]) == comes_with("employee") | P.expand(["reviews.do"])
     _, hr_client = staff(role="hr")  # HR may change the role, but not the additional access.
     path = f"/users/{created['id']}/"
     promoted = patch(hr_client, path, {"role": "hr"})
-    assert promoted.status_code == 200 and set(promoted.json()["permissions"]) == comes_with("hr") | {"reviews.do"}
+    assert promoted.status_code == 200 and set(promoted.json()["permissions"]) == comes_with("hr") | P.expand(["reviews.do"])
     assert patch(hr_client, path, {"permissions": {"interviews.take": True}}).status_code == 403
     moved = patch(client, path, {"role": "admin"}).json()["permissions"]
-    assert set(moved) == comes_with("admin") | {"reviews.do"} and "calls.log" not in moved
+    assert set(moved) == comes_with("admin") | P.expand(["reviews.do"]) and "calls.log" not in moved
     back = patch(client, path, {"role": "employee", "permissions": {"reviews.do": False}})
-    assert back.status_code == 200 and back.json()["permissions"] == ["ai.use"]
+    assert back.status_code == 200 and back.json()["permissions"] == sorted(P.expand(["ai.use"]))
 
 
 def test_saving_the_role_gives_back_its_missing_access_but_other_edits_do_not(admin, staff):
     _, client = admin
     target, _ = staff(role="hr", permissions={"reviews.do"})
     path = f"/users/{target.id}/"
-    assert patch(client, path, {"name": "Renamed"}).json()["permissions"] == ["reviews.do"]
-    assert set(patch(client, path, {"role": "hr"}).json()["permissions"]) == comes_with("hr") | {"reviews.do"}
+    assert patch(client, path, {"name": "Renamed"}).json()["permissions"] == sorted(P.expand(["reviews.do"]))
+    assert set(patch(client, path, {"role": "hr"}).json()["permissions"]) == comes_with("hr") | P.expand(["reviews.do"])
 
 
 def test_saving_your_own_unchanged_role_does_not_change_your_access(staff):
     actor, client = staff(role="super_admin", permissions={"people.manage"})
     response = patch(client, f"/users/{actor.id}/", {"role": "super_admin", "name": "Me"})
-    assert response.status_code == 200 and response.json()["permissions"] == ["people.manage"]
+    assert response.status_code == 200 and response.json()["permissions"] == sorted(P.expand(["people.manage"]))
 
 
 def test_permission_catalog_says_which_roles_have_each_permission(admin):
@@ -370,7 +371,7 @@ def test_user_and_employee_lists_catalog_and_reporting_tree(admin, staff, employ
     _, limited_admin = staff(role="admin")
     assert client.get(BASE + "/users/?limit=1&offset=100").json()["total"] == 3
     assert len(client.get(BASE + "/users/?limit=1").json()["items"]) == 1
-    assert client.get(BASE + f"/users/{ordinary.id}/").json()["permissions"] == ["ai.use"]
+    assert client.get(BASE + f"/users/{ordinary.id}/").json()["permissions"] == sorted(P.expand(["ai.use"]))
     assert "departments.manage" in {p["key"] for p in client.get(BASE + "/permissions/").json()}
     assert client.get(BASE + f"/departments/{department}/").status_code == 200
     assert client.get(BASE + "/employees/").json()["total"] == 2

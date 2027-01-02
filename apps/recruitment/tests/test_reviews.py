@@ -190,7 +190,7 @@ def test_no_recipient_does_not_consume_the_only_reminder(pending,admin):
     execute('DELETE FROM user_permissions')
     call_command('remind_overdue_reviews',stdout=io.StringIO())
     assert fetch_one('SELECT reminded_at FROM reviews')['reminded_at'] is None
-    execute("INSERT INTO user_permissions (user_id,permission_id,granted_by) SELECT %s,id,%s FROM permissions WHERE key='reviews.assign'",(admin[0].id,admin[0].id))
+    execute("INSERT INTO user_permissions (user_id,permission_id,granted_by) SELECT %s,id,%s FROM permissions WHERE key IN ('reviews.assign','review_assignments.create')",(admin[0].id,admin[0].id))
     call_command('remind_overdue_reviews',stdout=io.StringIO())
     assert fetch_one('SELECT reminded_at FROM reviews')['reminded_at'] is not None
 

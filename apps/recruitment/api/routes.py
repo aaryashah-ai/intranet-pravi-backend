@@ -6,6 +6,7 @@ from ninja import File, Form, Query, Router, Status
 from ninja.errors import HttpError
 from ninja.files import UploadedFile
 
+from apps.common import permissions as P
 from apps.common.authorization import has_permission, require_permission
 from apps.common.db.rls import with_rls
 from apps.common.services.files import check_unchanged, file_response
@@ -34,7 +35,7 @@ public_router = Router(tags=['public careers'], auth=None)
 
 
 def require_candidate_reader(actor):
-    if not any(has_permission(actor, key) for key in ('candidates.manage', 'reviews.do', 'interviews.take', 'interviews.schedule')):
+    if not any(has_permission(actor, key) for key in (P.CANDIDATES_READ, P.REVIEW, P.INTERVIEW, P.INTERVIEWS_READ)):
         raise HttpError(403, 'Permission denied')
 
 
@@ -42,7 +43,7 @@ def require_candidate_reader(actor):
 def list_jobs(request, status: JobStatus | None = None, department_id: UUID | None = None,
               search: str = Query('', max_length=200),
               limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
-    require_permission(request.auth, 'jobs.manage')
+    require_permission(request.auth, P.JOBS_READ)
     return jobs.page(status=status, department_id=department_id, search=search, limit=limit, offset=offset)
 
 
@@ -53,7 +54,7 @@ def create_job(request, payload: JobCreate):
 
 @router.get('/jobs/{job_id}/', response=JobOut)
 def job_detail(request, job_id: UUID):
-    require_permission(request.auth, 'jobs.manage')
+    require_permission(request.auth, P.JOBS_READ)
     return found(jobs.get(job_id), 'Job')
 
 
@@ -75,7 +76,7 @@ def my_todo(request):
 
 @router.get('/jobs/{job_id}/channels/', response=list[ChannelOut])
 def list_channels(request, job_id: UUID):
-    require_permission(request.auth, 'jobs.manage')
+    require_permission(request.auth, P.JOBS_READ)
     found(jobs.get(job_id), 'Job')
     return jobs.channels(job_id)
 
@@ -87,7 +88,7 @@ def update_channel(request, job_id: UUID, platform: Platform, payload: ChannelPa
 
 @router.get('/channels/to-post/', response=Page[PendingChannel])
 def channels_to_post(request, limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
-    require_permission(request.auth, 'jobs.manage')
+    require_permission(request.auth, P.JOBS_READ)
     return jobs.channels_to_post(limit, offset)
 
 
@@ -126,7 +127,7 @@ def resume_content(request, resume_id: UUID, download: bool = False):
 @router.get('/retention/', response=Page[RetentionCandidate])
 def candidates_past_review_date(request, limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0, le=100_000)):
     # Read only: the anonymize_candidates command removes details, and only once that is approved.
-    require_permission(request.auth, 'candidates.manage')
+    require_permission(request.auth, P.CANDIDATES_READ)
     return retention.review_page(limit, offset)
 
 

@@ -72,7 +72,7 @@ def employee(employee_id):
         WHERE e.id=%s AND u.is_active AND e.joined_on<=%s
         AND (e.left_on IS NULL OR e.left_on>%s)
         AND EXISTS(SELECT 1 FROM user_permissions up JOIN permissions p ON p.id=up.permission_id
-        WHERE up.user_id=u.id AND p.key='interviews.take')""", (employee_id,today(),today()))
+        WHERE up.user_id=u.id AND p.key='my_interview_feedback.create')""", (employee_id,today(),today()))
 
 
 def own_employee(user_id):
@@ -251,7 +251,7 @@ def access_list(feedback_id):
 def decision_recipients(super_only=False):
     return fetch_all('''SELECT u.id AS user_id,u.email FROM users u WHERE u.is_active AND
         ((%s AND u.role='super_admin') OR (NOT %s AND EXISTS(SELECT 1 FROM user_permissions up
-        JOIN permissions p ON p.id=up.permission_id WHERE up.user_id=u.id AND p.key='feedback.confidential')))''', (super_only,super_only))
+        JOIN permissions p ON p.id=up.permission_id WHERE up.user_id=u.id AND p.key='confidential_feedback.update')))''', (super_only,super_only))
 
 
 def access(feedback_id, employee_id):
@@ -299,7 +299,7 @@ def reminder_rows(user_id=None, ended_by=None):
         AND u.is_active AND u.role<>'super_admin' AND e.joined_on<=%s
         AND (e.left_on IS NULL OR e.left_on>%s)
         AND EXISTS(SELECT 1 FROM user_permissions up JOIN permissions pm ON pm.id=up.permission_id
-        WHERE up.user_id=u.id AND pm.key='interviews.take')
+        WHERE up.user_id=u.id AND pm.key='my_interview_feedback.create')
         AND (%s::uuid IS NULL OR e.user_id=%s)
         ORDER BY e.user_id,i.starts_at,i.id''', (ended_by,today(),today(),user_id,user_id))
 
@@ -322,5 +322,5 @@ def admins():
     """Super admins first, the oldest account before the others. Admins only if they may see candidates."""
     return fetch_all("""SELECT u.id AS user_id,u.email,u.name,u.role FROM users u LEFT JOIN employees e ON e.user_id=u.id
         WHERE u.is_active AND (e.left_on IS NULL OR e.left_on>%s) AND (u.role='super_admin' OR (u.role='admin' AND EXISTS(
-            SELECT 1 FROM user_permissions up JOIN permissions p ON p.id=up.permission_id WHERE up.user_id=u.id AND p.key='candidates.manage')))
+            SELECT 1 FROM user_permissions up JOIN permissions p ON p.id=up.permission_id WHERE up.user_id=u.id AND p.key='candidates.read')))
         ORDER BY u.role<>'super_admin',u.created_at,u.id""", (today(),))

@@ -11,7 +11,7 @@ CONTACT = replace(ONBOARDINGS, columns={'contact_email': str})
 OPEN = "('creating','needs_help','sent','to_verify','sent_back')"
 # Whoever started somebody may have left, or lost the access. Then all of HR looks after it.
 IN_CHARGE = """(h.is_active AND EXISTS (SELECT 1 FROM user_permissions hp JOIN permissions p ON p.id=hp.permission_id
-    WHERE hp.user_id=h.id AND p.key='onboarding.manage'))"""
+    WHERE hp.user_id=h.id AND p.key='onboarding.update'))"""
 COLUMNS = f"""o.id,o.application_id,o.is_practice,o.status,o.full_name,o.contact_email_enc,o.contact_email_hmac,o.job_title,
     COALESCE(a.joining_on,o.joining_on) AS joining_on,o.team_id,t.name AS team_name,o.manager_id,mu.name AS manager_name,
     o.due_on,o.hr_id,h.name AS hr_name,h.email AS hr_email,{IN_CHARGE} AS hr_in_charge,o.link_version,o.link_until,o.submitted_at,o.reminders,
@@ -71,7 +71,7 @@ def of_employee(employee_id):
 def stand_ins():
     """All of HR with this access, or the super admins when there is nobody."""
     return [row['id'] for row in fetch_all("""WITH able AS (SELECT u.id,u.role FROM users u JOIN user_permissions up ON up.user_id=u.id
-            JOIN permissions p ON p.id=up.permission_id WHERE u.is_active AND p.key='onboarding.manage' AND u.role IN ('hr','super_admin'))
+            JOIN permissions p ON p.id=up.permission_id WHERE u.is_active AND p.key='onboarding.update' AND u.role IN ('hr','super_admin'))
         SELECT id FROM able WHERE role='hr' OR NOT EXISTS (SELECT 1 FROM able WHERE role='hr') ORDER BY id""")]
 
 
@@ -114,6 +114,18 @@ def update(onboarding_id, **values):
 
 def move_joining(application_id, joining_on):
     execute('UPDATE applications SET joining_on=%s,updated_at=now() WHERE id=%s', (joining_on, application_id))
+
+
+def count_as_joined(application_id, latest):
+    """The candidate has joined, when their joining date is `latest` or earlier. True when this recorded it."""
+    return bool(execute('''UPDATE applications SET joined_at=now(),updated_at=now()
+        WHERE id=%s AND step='accepted' AND joined_at IS NULL AND joining_on<=%s''', (application_id, latest)))
+
+
+def due_to_join(before):
+    """Verified candidates whose joining date was before this day, and who are not recorded as joined yet."""
+    return fetch_all('''SELECT o.id, o.application_id FROM onboardings o JOIN applications a ON a.id=o.application_id
+        WHERE o.status='done' AND a.step='accepted' AND a.joined_at IS NULL AND a.joining_on<%s ORDER BY o.id''', (before,))
 
 
 # ---------- answers ----------

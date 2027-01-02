@@ -42,6 +42,7 @@ not installed, so there is no competing `auth_user` table; the schema's `users` 
 account source of truth. `GET /api/v1/me/` requires a server-side Google login session.
 The development identity header has been removed. Follow [Google sign-in setup](docs/GOOGLE_AUTH.md)
 to configure the company Workspace domain, OAuth credentials and first super admin.
+[Sign-in with Microsoft](docs/MICROSOFT_AUTH.md) is optional.
 The schema document still has explicit open
 choices; use the current product repository at `../docs/pravi-schema.md` and
 `../docs/docs/prd.md` before implementing those workflows.

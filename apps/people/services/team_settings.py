@@ -4,6 +4,7 @@ from decimal import Decimal
 
 from ninja.errors import HttpError
 
+from apps.common import permissions as P
 from apps.common.authorization import has_permission
 from apps.common.services.actors import current_actor
 from apps.common.services.audit import record_event
@@ -101,7 +102,7 @@ def patch_company(actor, changes):
 def patch_leave_numbers(actor, changes):
     """The leave policy. Who sees whose leave, and the numbers of one team, stay with super admins."""
     now = current_actor(actor)
-    if now.role != "super_admin" and not has_permission(now, "leave.manage"):
+    if now.role != "super_admin" and not has_permission(now, P.POLICY_UPDATE):
         raise HttpError(403, "Permission denied")
     return save_company(actor, changes)
 
@@ -131,7 +132,7 @@ def team_view(team):
 def for_team(actor, team_id):
     team = found(organization.get_team(team_id), "Team")
     if actor.role != "super_admin" and not any(
-            has_permission(actor, key) for key in ("leave.manage", "departments.manage")):
+            has_permission(actor, key) for key in (P.POLICY_UPDATE, P.DEPARTMENTS_READ)):
         employee = get_employee_by_user_id(actor.id)
         if employee is None or (employee["team_id"] != team_id and employee["id"] != team["manager_id"]):
             raise HttpError(403, "Permission denied")

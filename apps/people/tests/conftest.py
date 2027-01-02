@@ -1,6 +1,7 @@
 import pytest
 from django.test import Client
 
+from apps.common import permissions as P
 from apps.common.authentication import AuthenticatedUser
 from apps.common.db.queries import fetch_all, fetch_one
 from apps.common.tests.test_authentication import create_user, login_session
@@ -21,7 +22,7 @@ def staff():
         user_id = create_user(role=role, permissions=permissions)
         client = Client()
         login_session(client, user_id)
-        actor = AuthenticatedUser(user_id, f"{user_id}@example.test", "Test User", role, frozenset(permissions))
+        actor = AuthenticatedUser(user_id, f"{user_id}@example.test", "Test User", role, frozenset(P.expand(permissions)))
         return actor, client
     return make
 

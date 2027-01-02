@@ -4,6 +4,7 @@ from uuid import UUID
 from ninja import Query, Router, Status
 from ninja.errors import HttpError
 
+from apps.common import permissions as P
 from apps.common.authorization import has_permission, require_permission
 from apps.people.queries import employees, organization, roles, users
 from apps.people.services import employees as employee_services
@@ -27,21 +28,21 @@ router = Router(tags=["people and organization"])
 
 def require_organization_reader(actor):
     if not any(has_permission(actor, key) for key in (
-        "people.manage", "departments.manage", "jobs.manage", "candidates.manage",
-        "reviews.assign", "interviews.schedule", "leave.manage", "leave.requests", "leave.view",
+        P.PEOPLE_READ, P.DEPARTMENTS_READ, P.JOBS_READ, P.CANDIDATES_READ,
+        P.ASSIGN_REVIEWS, P.INTERVIEWS_READ, P.BALANCES_READ, P.LEAVE_REQUESTS_READ,
     )):
         raise HttpError(403, "Permission denied")
 
 
 @router.get("/permissions/", response=list[PermissionOut])
 def permission_catalog(request):
-    require_permission(request.auth, "people.manage")
+    require_permission(request.auth, P.PEOPLE_READ)
     return users.permission_catalog()
 
 
 @router.get("/users/", response=Page[UserSummary])
 def list_users(request, limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
-    require_permission(request.auth, "people.manage")
+    require_permission(request.auth, P.PEOPLE_READ)
     return users.page(limit=limit, offset=offset)
 
 
@@ -72,7 +73,7 @@ def deactivate_user(request, user_id: UUID):
 
 @router.get("/roles/", response=list[RoleOut])
 def list_roles(request):
-    require_permission(request.auth, "people.manage")
+    require_permission(request.auth, P.PEOPLE_READ)
     return roles.list_roles()
 
 
@@ -174,7 +175,8 @@ def update_team_settings(request, team_id: UUID, payload: TeamSettingsPatch):
 
 
 @router.get("/directory/", response=Page[WorkEmployee])
-def directory(request, permission: Literal["reviews.do", "interviews.take"] | None = None,
+def directory(request, permission: Literal["reviews.do", "interviews.take", "my_reviews.update",
+                                           "my_interview_feedback.create"] | None = None,
               limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
     return employee_services.directory(request.auth, permission=permission, limit=limit, offset=offset)
 
@@ -191,7 +193,7 @@ def direct_reports(request):
 
 @router.get("/reporting-tree/", response=list[WorkEmployee])
 def reporting_tree(request):
-    if not any(has_permission(request.auth, key) for key in ("people.manage", "departments.manage", "leave.manage")):
+    if not any(has_permission(request.auth, key) for key in (P.PEOPLE_READ, P.DEPARTMENTS_READ, P.BALANCES_UPDATE)):
         raise HttpError(403, "Permission denied")
     return employees.reporting_tree()
 
@@ -213,9 +215,10 @@ def own_meeting_preference(request, payload: MeetingPreference):
 
 @router.get("/employees/", response=Page[EmployeeOut])
 def list_employees(request, limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
-    require_permission(request.auth, "people.manage")
-    return employees.profile_page(super_admin=request.auth.role == "super_admin",
+    require_permission(request.auth, P.PEOPLE_READ)
+    page = employees.profile_page(super_admin=request.auth.role == "super_admin",
                                   actor_id=request.auth.id, limit=limit, offset=offset)
+    return {**page, "items": [employee_services.hide_private(request.auth, item) for item in page["items"]]}
 
 
 @router.post("/employees/", response={201: EmployeeOut})

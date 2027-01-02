@@ -9,6 +9,7 @@ from django.utils.html import format_html, format_html_join
 from django.utils.safestring import mark_safe
 from ninja.errors import HttpError
 
+from apps.common import permissions as P
 from apps.common.authorization import require_permission
 from apps.common.queries.messaging import enqueue
 from apps.common.services.actors import current_actor
@@ -202,7 +203,7 @@ def validated(key, subject, html):
 
 
 def catalog(actor):
-    require_permission(actor, 'templates.edit')
+    require_permission(actor, P.TEMPLATES_READ)
     saved = queries.saved()
     return [describe(key, saved.get(key)) for key in EMAILS if is_on() or not key.startswith('onboarding_')]
 
@@ -210,7 +211,7 @@ def catalog(actor):
 @write_transaction
 def save(actor, key, payload):
     actor = current_actor(actor)
-    require_permission(actor, 'templates.edit')
+    require_permission(actor, P.TEMPLATES_UPDATE)
     validated(key, payload.subject, payload.html)
     if key == SIGN_IN and not payload.is_active:
         raise HttpError(400, 'New joiners need this email to sign in, so it cannot be switched off')
@@ -225,7 +226,7 @@ def save(actor, key, payload):
 
 
 def preview(actor, key, payload):
-    require_permission(actor, 'templates.edit')
+    require_permission(actor, P.TEMPLATES_UPDATE)
     validated(key, payload.subject, payload.html)
     page = fill(payload.subject, payload.html, sample(key, actor.name))
     return {'subject': page['subject'], 'html': page['body_html']}
@@ -233,7 +234,7 @@ def preview(actor, key, payload):
 
 def send_test(actor, key, payload):
     """Only ever to the person who asks for it."""
-    require_permission(actor, 'templates.edit')
+    require_permission(actor, P.TEMPLATES_UPDATE)
     validated(key, payload.subject, payload.html)
     page = fill(payload.subject, payload.html, sample(key, actor.name))
     enqueue(dedupe_key=f'template_test:{uuid4()}', application_id=None, created_by=actor.id, channel='email', to_email=actor.email,

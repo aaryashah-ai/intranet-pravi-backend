@@ -1,6 +1,7 @@
 import secrets
 from urllib.parse import urlsplit
 from ninja.errors import HttpError
+from apps.common import permissions as P
 from apps.common.authorization import require_permission
 from apps.common.services.audit import record_event
 from apps.people.services.common import found, nonnull, today, write_transaction
@@ -45,7 +46,7 @@ def create(actor, values):
 @write_transaction
 def create_version(actor, job_id, values):
     """Open the same job again. Earlier versions keep their own postings and candidates. The feedback forms are copied."""
-    require_permission(actor, 'jobs.manage')
+    require_permission(actor, P.JOBS_CREATE)
     job = found(jobs.get(job_id), 'Job')
     first = job['version_of'] or job['id']
     new = add(actor, {**values, 'version_of': first, 'version_no': jobs.last_version(first) + 1})
@@ -54,7 +55,7 @@ def create_version(actor, job_id, values):
 
 
 def add(actor, values):
-    require_permission(actor, 'jobs.manage')
+    require_permission(actor, P.JOBS_CREATE)
     if not values.get('hr_owner_id') and actor.role == 'hr' and jobs.hr_owner(actor.id):
         values = {**values, 'hr_owner_id': actor.id}
     validate_references(values)
@@ -67,9 +68,15 @@ def add(actor, values):
 
 @write_transaction
 def patch(actor, job_id, changes):
-    require_permission(actor, 'jobs.manage')
+    require_permission(actor, P.JOBS_READ)
     old = found(jobs.get(job_id), 'Job')
     nonnull(changes, ('title', 'department_id', 'location', 'description', 'status'))
+    # Closing a job, and opening a closed one again, is removing it. Everything else is changing it.
+    closing = 'status' in changes and changes['status'] != old['status'] and 'closed' in (changes['status'], old['status'])
+    if closing:
+        require_permission(actor, P.JOBS_DELETE)
+    if not closing or any(key != 'status' and value != old.get(key) for key, value in changes.items()):
+        require_permission(actor, P.JOBS_UPDATE)
     values = {**old, **changes}
     validate_references(values, old)
     jobs.update(job_id, values)
@@ -79,7 +86,7 @@ def patch(actor, job_id, changes):
 
 @write_transaction
 def patch_channel(actor, job_id, platform, changes):
-    require_permission(actor, 'jobs.manage')
+    require_permission(actor, P.JOBS_UPDATE)
     job = found(jobs.get(job_id), 'Job')
     old = found(next((row for row in jobs.channels(job_id) if row['platform'] == platform), None), 'Channel')
     nonnull(changes, ('status',))
