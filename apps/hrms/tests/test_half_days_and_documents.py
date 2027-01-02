@@ -246,15 +246,14 @@ def test_only_the_people_involved_can_open_a_document(people, admin):  # noqa: F
     assert (response.status_code, document['file_name'], document['mime_type'], document['size_bytes']) == (
         201, 'note.png', 'image/png', len(PNG))
     path = f"leave/documents/{document['id']}/content"
-    for person in ('employee', 'manager', 'hr'):
+    for person in ('employee', 'manager', 'hr', 'other'):  # "other" is copied in.
         answer = get(people, person, path)
         assert (answer.status_code, b''.join(answer.streaming_content)) == (200, PNG)
         assert answer['Content-Security-Policy'].startswith('sandbox') and 'attachment' not in answer['Content-Disposition']
         assert [row['id'] for row in get(people, person, f'leave/requests/{request_id}').json()['documents']] == [document['id']]
     assert get(people, 'manager', path + '?download=true')['Content-Disposition'].startswith('attachment')
-    for person in ('other', 'new_manager'):  # "other" is copied in, and sees the request without its documents.
+    for person in ('new_manager',):  # Neither involved nor copied in.
         assert get(people, person, path).status_code == 404
-    assert get(people, 'other', f'leave/requests/{request_id}').json()['documents'] == []
     day = fetch_one('SELECT from_day FROM leave_requests')['from_day']
     row, = get(people, 'manager', f'leave/calendar?from_day={day}&to_day={day}').json()['leaves']
     assert [d['id'] for d in row['documents']] == [document['id']]

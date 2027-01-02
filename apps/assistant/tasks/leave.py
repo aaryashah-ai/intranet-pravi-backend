@@ -13,8 +13,9 @@ from apps.assistant.tools.words import MY_LEAVE, amount, day, days, request_href
 from apps.hrms.queries import employees as employee_queries
 from apps.hrms.queries import requests as request_queries
 from apps.hrms.services import approvals, calendar, holidays, ledger, requests, withdrawals
-from apps.hrms.services.leave_rules import FULL_DAY, earliest_leave_start, needs_no_approval, today_ist
+from apps.hrms.services.leave_rules import FULL_DAY, earliest_leave_start, is_weekend, needs_no_approval, today_ist
 from apps.people.queries.employees import colleagues
+from apps.people.queries.team_settings import get_saturdays_off
 
 ORDINARY = 'ordinary'
 PARTS = [option(FULL_DAY, 'Whole day'), option('first_half', 'First half'), option('second_half', 'Second half')]
@@ -64,11 +65,17 @@ def type_id(values):
     return None if values['kind'] == ORDINARY else UUID(values['kind'])
 
 
+def weekly_off():
+    """Says whether a day is a weekly off, by the leave policy."""
+    saturdays_off = get_saturdays_off()
+    return lambda value: is_weekend(value, saturdays_off)
+
+
 def next_days(actor, values):
     first = today_ist()
     closed = {row['day'] for row in holidays.list_holidays(from_day=first, to_day=first + timedelta(days=30))}
     return [option(value, 'Today' if value == first else 'Tomorrow' if value == first + timedelta(days=1) else day(value), day(value)
-                   if (value - first).days < 2 else '') for value in working_days(first, 5, closed)]
+                   if (value - first).days < 2 else '') for value in working_days(first, 5, closed, weekly_off())]
 
 
 def possible_start(actor, values, value):
@@ -79,7 +86,7 @@ def possible_start(actor, values, value):
 def last_days(actor, values):
     first = date.fromisoformat(values['from_day'])
     return [option(value, 'Only this day' if value == first else day(value)) for value in
-            dict.fromkeys([first, *working_days(first + timedelta(days=1), 4)])]
+            dict.fromkeys([first, *working_days(first + timedelta(days=1), 4, off=weekly_off())])]
 
 
 def possible_end(actor, values, value):

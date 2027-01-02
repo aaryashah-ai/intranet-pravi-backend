@@ -262,6 +262,7 @@ def test_each_team_keeps_its_own_carry_limit(org):
         execute("""INSERT INTO leave_entries (employee_id,days,kind,note,created_by,created_at)
             VALUES (%s,20,'correction','Opening',%s,%s)""",
                 (org['ids'][name], org['users']['hr'].id, datetime(year, 6, 1, tzinfo=UTC)))
+    execute('UPDATE settings SET leave_carry_limit=14')
     rule(org, 'team', leave_carry_limit=0)
     accrual.run_year_end_expiry(org['users']['hr'], year=year)
     assert [ledger.get_balance_summary(org['users'][name])['available_balance'] for name in ('ana', 'outsider')] == [0, 14]

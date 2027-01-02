@@ -135,13 +135,18 @@ def test_credits_only_for_started_quarters_and_closed_years(people):
 
 # Reading requests
 
-def test_copied_people_see_dates_but_not_reasons(people):
+def test_copied_people_see_the_reason_but_nothing_else_private(people):
     request_id = ask(people, cc_employee_ids=[people['ids']['other']])
     approvals.approve_leave_request(people['manager'], request_id=request_id, decision_note='Private note')
     copied = browser(people['other']).get(f'{API}leave/requests/{request_id}')
     assert copied.status_code == 200
-    assert (copied.json()['reason'], copied.json()['decision_note'], copied.json()['history']) == (None, None, [])
-    assert 'Private' not in copied.content.decode()
+    shown = copied.json()
+    assert shown['reason'] == 'Private medical reason'
+    assert (shown['decision_note'], shown['history'], shown['documents'], shown['leave_type_name'], shown['unpaid_days']) == (None, [], [], None, None)
+    assert 'Private note' not in copied.content.decode()
+    # Reading it on the page, never in an email or a message.
+    sent = fetch_all('SELECT subject, body, data::text AS data FROM email_outbox')
+    assert sent and not any('Private medical' in str(value) for row in sent for value in row.values())
     for name in ('employee', 'manager', 'hr'):
         full = browser(people[name]).get(f'{API}leave/requests/{request_id}').json()
         assert full['reason'] == 'Private medical reason' and len(full['history']) == 2

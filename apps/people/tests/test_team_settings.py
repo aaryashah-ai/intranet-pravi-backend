@@ -38,10 +38,10 @@ def events():
 def test_team_value_replaces_the_company_value_and_null_returns_to_it(owner, team):
     changed = patch(owner, team, member_leave_view='details', leave_carry_limit=0).json()
     assert changed['member_leave_view'] == {'value': 'details', 'source': 'team', 'company_value': 'dates'}
-    assert changed['leave_carry_limit'] == {'value': 0, 'source': 'team', 'company_value': 14}
+    assert changed['leave_carry_limit'] == {'value': 0, 'source': 'team', 'company_value': None}
     assert changed['manager_leave_scope']['source'] == 'company'
     assert patch(owner, team, leave_carry_limit=None).json()['leave_carry_limit'] == {
-        'value': 14, 'source': 'company', 'company_value': 14}
+        'value': None, 'source': 'company', 'company_value': None}
     patch(owner, team, member_leave_view='details')  # Nothing new, so nothing is recorded.
     assert events() == [
         ('team_settings.updated', {'member_leave_view': None, 'leave_carry_limit': None},

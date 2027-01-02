@@ -1,14 +1,13 @@
 """Birthday and wedding anniversary leave.
 
-One day off on the date itself, once a year. It needs no approval and never uses the leave balance. On a weekend or
-holiday there is no day off that year, and it is never moved to another day. The leave policy can also give them on a day
-of the month instead. Then they are ordinary leave types with a balance, see leave_types.py.
+One day off a year, for either the birthday or the wedding anniversary, on the date itself. The person takes it by choosing
+that date, without anyone's approval, and it is never carried over or moved to another day. It does not use the leave
+balance. On a weekend or holiday there is no day off. The leave policy can also give them on a day of the month instead.
+Then they are ordinary leave types with a balance, see leave_types.py.
 """
 
 from __future__ import annotations
 
-import logging
-from dataclasses import dataclass
 from datetime import date, timedelta
 from uuid import UUID
 
@@ -29,13 +28,14 @@ from apps.hrms.services.leave_rules import (
     SPECIAL_LEAVE_NAMES,
     calculate_working_days,
     date_in_year,
+    earliest_leave_start,
     given_on_date,
+    is_covered,
     today_ist,
 )
 from apps.hrms.services.requests import days_off
 from apps.people.queries import employees as people_queries
-
-logger = logging.getLogger(__name__)
+from apps.people.queries.team_settings import get_saturdays_off
 
 # How far ahead the dashboard looks.
 CELEBRATION_DAYS = 30
@@ -47,17 +47,11 @@ REFUSALS = {
     "too_early": (422, "The first wedding anniversary is one year after the wedding"),
     "on_birthday": (409, "The wedding anniversary is on their birthday, so it is one day off"),
     "not_employed": (422, "This employee does not work here on that day"),
-    "credited": (409, "{name} leave is already credited for this year"),
+    "credited": (409, "Birthday or anniversary leave is already used for this year"),
     "day_off": (422, "The {name} is on a weekend or holiday, so there is no day off this year"),
     "has_leave": (409, "This employee already has leave on their {name}. Cancel that leave first"),
+    "not_covered": (422, "The leave policy does not cover this employee"),
 }
-
-
-@dataclass(frozen=True, slots=True)
-class CreditResult:
-    credited: int
-    skipped_for_leave: int
-    failed: int
 
 
 def _given_on_date(year: int) -> list[str]:
@@ -83,17 +77,25 @@ def _find_day(record: dict, leave_type: str, year: int, given: list[str]) -> tup
 
 
 def _is_day_off(day: date) -> bool:
-    return calculate_working_days(day, day, days_off(None, day, day)).working_days == 0
+    return calculate_working_days(day, day, days_off(None, day, day), saturdays_off=get_saturdays_off()).working_days == 0
+
+
+def _taken(employee_id: UUID, year: int) -> dict | None:
+    """The birthday or anniversary day of this year, whichever of the two it was for."""
+    found = request_queries.list_special_days(employee_id, date(year, 1, 1), date(year, 12, 31))
+    return found[0] if found else None
 
 
 def _check(employee: dict, record: dict, leave_type: str, year: int, given: list[str]) -> tuple[date | None, str | None]:
     """The day to credit, or why it cannot be. The employee row is locked."""
+    if not is_covered(employee_queries.get_leave_group(employee["id"])):
+        return None, "not_covered"
     day, problem = _find_day(record, leave_type, year, given)
     if problem:
         return day, problem
     if not employee["is_active"] or day < employee["joined_on"] or (employee["left_on"] and day > employee["left_on"]):
         return day, "not_employed"
-    if request_queries.list_special_days(employee["id"], date(year, 1, 1), date(year, 12, 31), leave_type=leave_type):
+    if _taken(employee["id"], year):
         return day, "credited"
     if _is_day_off(day):
         return day, "day_off"
@@ -122,7 +124,7 @@ def _credit(actor: AuthenticatedUser, employee: dict, *, leave_type: str, day: d
 def credit_special_day(
     actor: AuthenticatedUser, *, employee_id: UUID, leave_type: str = BIRTHDAY_LEAVE, year: int | None = None,
 ) -> dict:
-    """Credit one day by hand, for what the daily job leaves to HR."""
+    """Give someone their day, for one who cannot take it themselves."""
     require_permission(actor, LEAVE_MANAGE_PERMISSION)
     name = SPECIAL_LEAVE_NAMES[leave_type]
     today = today_ist()
@@ -146,47 +148,67 @@ def credit_special_day(
     return _credit(actor, employee, leave_type=leave_type, day=day, approver_id=approver_id)
 
 
-@audited_transaction
-def _credit_person(actor: AuthenticatedUser, employee_id: UUID, today: date, given: list[str]) -> tuple[int, int]:
-    employee = employee_queries.get_employee_for_update(employee_id)
-    record = people_queries.get_record(employee_id)
-    credited = skipped = 0
-    for leave_type in given:
-        # Also a day that HR took back. Crediting it again is for HR to decide.
-        if request_queries.list_special_days(
-                employee_id, date(today.year, 1, 1), date(today.year, 12, 31), leave_type=leave_type, taken_back=True):
-            continue
-        day, problem = _check(employee, record, leave_type, today.year, given)
-        if day is None or day < today:
-            continue  # A date added after it had passed is left to HR.
-        if problem == "has_leave":
-            skipped += 1
-            notifications.notify_special_day_skipped(
-                actor_user_id=actor.id, employee_id=employee_id, leave_type=leave_type, year=today.year)
-        elif problem is None:
-            _credit(actor, employee, leave_type=leave_type, day=day, approver_id=resolve_approver(employee, today=today)[0])
-            credited += 1
-    return credited, skipped
+def find_own_day(actor: AuthenticatedUser, day: date) -> dict:
+    """What choosing this day for leave means for the person asking, when it is their birthday or anniversary.
 
-
-def credit_upcoming_days(actor: AuthenticatedUser, *, today: date | None = None) -> CreditResult:
-    """Credit everyone's days still to come this year. Safe to repeat: each day is given once.
-
-    Each person has their own transaction, so a problem with one does not hold back the others.
+    status is none for any other day. Otherwise it says whether the day off can be taken, and if not why not: used
+    (the one day of the year is gone), day_off (a weekend or holiday), has_leave or closed.
     """
-    today = today or today_ist()
-    credited = skipped = failed = 0
-    given = _given_on_date(today.year)
-    for person in employee_queries.list_current_employees(today, joining_later=True):
-        try:
-            new, left_out = _credit_person(actor, person["employee_id"], today, given)
-        except Exception:
-            logger.exception("Birthday and anniversary leave failed for employee %s", person["employee_id"])
-            failed += 1
-            continue
-        credited += new
-        skipped += left_out
-    return CreditResult(credited=credited, skipped_for_leave=skipped, failed=failed)
+    employee = employee_queries.get_employee_by_user_id(actor.id)
+    nothing = {"leave_type": None, "status": "none", "used_on": None}
+    if employee is None or not is_covered(employee_queries.get_leave_group(employee["id"])):
+        return nothing
+    record = people_queries.get_record(employee["id"])
+    given = _given_on_date(day.year)
+    # Birthdays come first in given, so a date that is both is the birthday.
+    leave_type = next((kind for kind in given if _find_day(record, kind, day.year, given) == (day, None)), None)
+    if leave_type is None:
+        return nothing
+    today = today_ist()
+    used = _taken(employee["id"], day.year)
+    if used:
+        status = "used"
+    elif _is_day_off(day):
+        status = "day_off"
+    elif (day < earliest_leave_start(today) or day.year > today.year + 1 or day < employee["joined_on"]
+          or (employee["left_on"] and day > employee["left_on"])):
+        status = "closed"
+    elif request_queries.has_leave_on(employee["id"], day):
+        status = "has_leave"
+    else:
+        status = "available"
+    return {"leave_type": leave_type, "status": status, "used_on": used and used["day"]}
+
+
+# Why someone cannot take the day.
+OWN_REFUSALS = {
+    "none": (422, "Choose your birthday or wedding anniversary"),
+    "used": (409, "Birthday or anniversary leave is already used for this year"),
+    "day_off": (422, "That day is already off"),
+    "closed": (422, "That day can no longer be taken"),
+    "has_leave": (409, "You already have leave on that day. Cancel it first"),
+}
+
+
+@audited_transaction
+def take_own_day(actor: AuthenticatedUser, *, day: date) -> dict:
+    """Use this year's birthday or anniversary day. It needs no approval, and nobody is sent anything."""
+    employee = employee_queries.get_employee_by_user_id(actor.id)
+    if employee is None:
+        raise HttpError(403, "Employee profile required")
+    # Locked, so two requests cannot both take the one day.
+    employee_queries.get_employee_for_update(employee["id"])
+    found = find_own_day(actor, day)
+    if found["status"] != "available":
+        raise HttpError(*OWN_REFUSALS[found["status"]])
+    leave_type = found["leave_type"]
+    created = request_queries.insert_special_leave(
+        employee_id=employee["id"], leave_type=leave_type, reason=f"{SPECIAL_LEAVE_NAMES[leave_type].capitalize()} leave",
+        day=day, approver_id=None, credited_by=actor.id)
+    record_event(actor_id=actor.id, action=f"leave_request.{leave_type}_taken", entity="leave_requests",
+                 entity_id=created["id"], old_value={},
+                 new_value={"employee_id": str(employee["id"]), "year": day.year, "status": "approved"})
+    return created
 
 
 def describe_special_days(employee_id: UUID) -> dict[str, dict | None]:
@@ -196,16 +218,20 @@ def describe_special_days(employee_id: UUID) -> dict[str, dict | None]:
     """
     record = people_queries.get_record(employee_id)
     year = today_ist().year
+    if not is_covered(record["leave_group"]):
+        return {"birthday_leave": None, "anniversary_leave": None}
     given = _given_on_date(year)
 
+    taken = _taken(employee_id, year)
+
     def describe(leave_type: str, no_date: str) -> dict | None:
-        credited = request_queries.list_special_days(
-            employee_id, date(year, 1, 1), date(year, 12, 31), leave_type=leave_type)
-        if credited:
-            return {"status": "credited", "day": credited[0]["day"]}
         day, problem = _find_day(record, leave_type, year, given)
+        if taken and taken["leave_type"] == leave_type:
+            return {"status": "credited", "day": taken["day"]}
         if problem == "not_given":
             return None
+        if taken:  # The one day of the year went to the other of the two.
+            return {"status": "other_taken", "day": day}
         if problem:
             return {"status": no_date if problem == "no_date" else problem, "day": day}
         return {"status": "day_off" if _is_day_off(day) else "not_credited", "day": day}
@@ -214,19 +240,23 @@ def describe_special_days(employee_id: UUID) -> dict[str, dict | None]:
             "anniversary_leave": describe(ANNIVERSARY_LEAVE, "no_wedding_date")}
 
 
-def list_celebrations(*, today: date | None = None) -> list[dict]:
-    """Everyone's birthdays and wedding anniversaries of the next weeks, also on weekends and holidays.
+def dates_between(names: dict, first: date, last: date) -> list[dict]:
+    """The birthdays and wedding anniversaries of these people from first to last, also on weekends and holidays.
 
-    Every signed-in person sees them, so the day is all they get: never the year of birth or of the wedding.
+    names is {employee id: name}. The day is all that comes out: never the year of birth or of the wedding.
     """
-    today = today or today_ist()
-    until = today + timedelta(days=CELEBRATION_DAYS)
-    names = {row["employee_id"]: row["employee_name"] for row in employee_queries.list_current_employees(today)}
     found = []
     for record in people_queries.list_yearly_dates(list(names)):
-        for leave_type, first in ((BIRTHDAY_LEAVE, record["date_of_birth"]), (ANNIVERSARY_LEAVE, record["wedding_date"])):
-            for year in {today.year, until.year}:
-                if first is not None and year > first.year and today <= (day := date_in_year(year, first)) <= until:
+        for leave_type, date_of in ((BIRTHDAY_LEAVE, record["date_of_birth"]), (ANNIVERSARY_LEAVE, record["wedding_date"])):
+            for year in range(first.year, last.year + 1):
+                if date_of is not None and year > date_of.year and first <= (day := date_in_year(year, date_of)) <= last:
                     found.append({"employee_id": record["id"], "employee_name": names[record["id"]],
                                   "leave_type": leave_type, "day": day})
     return sorted(found, key=lambda row: (row["day"], row["employee_name"], row["leave_type"]))
+
+
+def list_celebrations(*, today: date | None = None) -> list[dict]:
+    """Everyone's birthdays and wedding anniversaries of the next weeks. Every signed-in person sees them."""
+    today = today or today_ist()
+    names = {row["employee_id"]: row["employee_name"] for row in employee_queries.list_current_employees(today)}
+    return dates_between(names, today, today + timedelta(days=CELEBRATION_DAYS))

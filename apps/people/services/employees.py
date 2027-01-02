@@ -39,7 +39,7 @@ def require_for_changes(actor, changes, old):
 
 
 def validate(values, *, old=None, employee_id=None):
-    nonnull(values, ("job_title", "joined_on", "meeting_provider"))
+    nonnull(values, ("job_title", "joined_on", "meeting_provider", "leave_group"))
     if values.get("left_on") is not None and values["left_on"] < values["joined_on"]:
         raise HttpError(400, "left_on must be on or after joined_on")
     if values.get("personal_email") is not None:
@@ -117,6 +117,8 @@ def patch_employee(actor, employee_id, changes):
     if actor.role != "super_admin" and old["role"] in {"admin", "super_admin"}:
         raise HttpError(403, "Permission denied")
     require_for_changes(actor, changes, old)
+    if old["user_id"] == actor.id and actor.role != "super_admin" and changes.get("leave_group", old["leave_group"]) != old["leave_group"]:
+        raise HttpError(403, "Someone else must change whether the leave policy covers you")
     new = {**old, **changes}
     if "team_id" in changes or "manager_id" in changes:
         new = with_manager(new, role=old["role"], employee_id=employee_id)

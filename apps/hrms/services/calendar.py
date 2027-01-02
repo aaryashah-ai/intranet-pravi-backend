@@ -16,6 +16,8 @@ from apps.hrms.queries import holidays as holiday_queries
 from apps.hrms.services.leave_rules import FULL_DAY, calculate_working_days, first_day_back, needs_no_approval, part_of_day, today_ist, unpaid_part
 from apps.hrms.services.approver import resolve_approver
 from apps.hrms.services.leave_types import requestable
+from apps.hrms.services.special_days import dates_between
+from apps.people.queries.team_settings import get_saturdays_off
 from apps.hrms.services.requests import attach_details, days_left, days_off
 
 MAX_CALENDAR_SPAN_DAYS = 366
@@ -49,10 +51,13 @@ def preview_working_days(
 
     employee = employee_queries.get_employee_by_user_id(actor.id)
     breakdown = calculate_working_days(
-        from_day, to_day, days_off(employee["id"] if employee else None, from_day, to_day), day_part, starts_midday, ends_midday)
+        from_day, to_day, days_off(employee["id"] if employee else None, from_day, to_day), day_part, starts_midday, ends_midday,
+        get_saturdays_off())
 
-    requestable(leave_type_id)
-    unpaid = unpaid_part(breakdown.working_days, days_left(employee["id"], leave_type_id)) if employee else Decimal(0)
+    leave_type = requestable(leave_type_id)
+    # Without a balance there is nothing unpaid. The most days each time is checked when the request is sent.
+    unpaid = Decimal(0) if employee is None or (leave_type and leave_type["per_occasion"]) else unpaid_part(
+        breakdown.working_days, days_left(employee["id"], leave_type_id))
 
     return {
         "unpaid_days": unpaid,
@@ -89,6 +94,7 @@ def get_calendar_feed(
         birthdays = calendar_queries.list_birthdays(from_day=from_day, to_day=to_day, team_id=team_id)
         people = calendar_queries.list_calendar_people(today=today, team_id=team_id)
         leaves = attach_details(actor, leaves)
+    birthdays = _mark_birthdays(people, birthdays, from_day, to_day)
     for leave in leaves:
         if leave["from_day"] is None:
             # The viewer may only know that this person is away today. Calendars need a day to draw.
@@ -96,11 +102,24 @@ def get_calendar_feed(
     return {
         "from_day": from_day,
         "to_day": to_day,
+        "saturdays_off": get_saturdays_off(),
         "holidays": holiday_queries.list_holidays(from_day=from_day, to_day=to_day),
         "people": people,
         "birthdays": birthdays,
         "leaves": leaves,
     }
+
+
+def _mark_birthdays(people: list[dict], taken: list[dict], from_day: date, to_day: date) -> list[dict]:
+    """Everyone's birthday and anniversary, with on_leave where the person takes that day off and the viewer may know it."""
+    names = {person["employee_id"]: person["employee_name"] for person in people}
+    off = {(row["employee_id"], row["day"], row["leave_type"]) for row in taken}
+    rows = [{**row, "on_leave": (row["employee_id"], row["day"], row["leave_type"]) in off}
+            for row in dates_between(names, from_day, to_day)]
+    shown = {(row["employee_id"], row["day"], row["leave_type"]) for row in rows}
+    # A day that was taken stays, also when the date on the profile has changed since.
+    rows += [{**row, "on_leave": True} for row in taken if (row["employee_id"], row["day"], row["leave_type"]) not in shown]
+    return sorted(rows, key=lambda row: (row["day"], row["employee_name"], row["leave_type"]))
 
 
 def get_team_today(actor: AuthenticatedUser, *, team_id: UUID | None = None) -> dict:
@@ -112,10 +131,11 @@ def get_team_today(actor: AuthenticatedUser, *, team_id: UUID | None = None) -> 
         leaves = calendar_queries.list_visible_leave(from_day=today, to_day=until, team_id=team_id)
         birthdays = calendar_queries.list_birthdays(from_day=today, to_day=until)
     holidays = {row["day"] for row in holiday_queries.list_holidays(from_day=today, to_day=until)}
+    saturdays_off = get_saturdays_off()
 
     approved: dict[UUID, list[dict]] = {}
     for leave in leaves:
-        if leave["status"] == "approved":
+        if leave["status"] == "approved" and not leave["working"]:  # Working from home is not being away.
             approved.setdefault(leave["employee_id"], []).append(leave)
 
     for birthday in birthdays:
@@ -138,5 +158,5 @@ def get_team_today(actor: AuthenticatedUser, *, team_id: UUID | None = None) -> 
                      for row in own]
             if halves.count(today) == 2:
                 person["day_part"] = FULL_DAY
-            person["returns_on"] = today if person["day_part"] == "first_half" else first_day_back(today, whole, holidays)
+            person["returns_on"] = today if person["day_part"] == "first_half" else first_day_back(today, whole, holidays, saturdays_off)
     return {"day": today, "people": people}

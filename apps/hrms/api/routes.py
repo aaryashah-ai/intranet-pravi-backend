@@ -1,6 +1,6 @@
 """Django Ninja router for HRMS Leave Management (mounted at /api/v1/hrms/)."""
 
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Annotated
 from uuid import UUID
 
@@ -43,6 +43,8 @@ from apps.hrms.api.schemas import (
     LeaveTypePatch,
     LeaveWithdrawIn,
     NotificationOut,
+    OwnDayIn,
+    OwnDayOut,
     SpecialDayCreditIn,
     TeamTodayOut,
     WorkingDayPreviewIn,
@@ -251,6 +253,16 @@ def credit_birthday_leave(request, payload: SpecialDayCreditIn):
         request.auth, employee_id=payload.employee_id, leave_type=payload.leave_type, year=payload.year))
 
 
+@router.get("/leave/own-day", response=OwnDayOut)
+def find_own_day(request, day: date):
+    return special_day_service.find_own_day(request.auth, day)
+
+
+@router.post("/leave/own-day", response={201: LeaveRequestSummaryOut})
+def take_own_day(request, payload: OwnDayIn):
+    return Status(201, special_day_service.take_own_day(request.auth, day=payload.day))
+
+
 @router.get("/leave/celebrations", response=list[BirthdayOut])
 def list_celebrations(request):
     return special_day_service.list_celebrations()
@@ -283,7 +295,7 @@ def approve_leave_request(request, request_id: UUID, payload: LeaveApproveReques
 def calculate_leave_part(request, request_id: UUID, payload: LeavePartIn):
     """The working and unpaid days when only this part of a request is approved."""
     return approval_service.preview_part(
-        request.auth, request_id=request_id, from_day=payload.from_day, to_day=payload.to_day)
+        request.auth, request_id=request_id, from_day=payload.from_day, to_day=payload.to_day, day_part=payload.day_part)
 
 
 @router.post("/leave/approvals/{request_id}/accept-from-email", response=LeaveRequestSummaryOut)

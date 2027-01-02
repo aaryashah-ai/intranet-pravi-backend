@@ -12,7 +12,7 @@ from apps.common import permissions as P
 from apps.common.db.queries import execute, fetch_all, fetch_one
 from apps.hrms.queries import settings as settings_queries
 from apps.hrms.services import approvals, calendar, holidays, ledger, requests, special_days
-from apps.hrms.services.leave_rules import date_in_year, first_day_back, today_ist
+from apps.hrms.services.leave_rules import date_in_year, first_day_back, is_weekend, today_ist
 from apps.people.services import employees as people_service
 from apps.people.services import team_settings
 from .test_phase3_db import _make_user
@@ -84,8 +84,8 @@ def test_nobody_credits_or_takes_back_their_own(people, born, admin, day):  # no
 
 def test_credits_that_break_a_rule_are_refused(people, admin, day):  # noqa: F811
     refused(422, credit, people, day)  # No date of birth on record.
-    saturday = day + timedelta(days=3)
-    set_birthday(people, admin, date(1995, saturday.month, saturday.day))
+    sunday = day + timedelta(days=4)
+    set_birthday(people, admin, date(1995, sunday.month, sunday.day))
     refused(422, credit, people, day)
     set_birthday(people, admin, date(1995, day.month, day.day))
     refused(400, special_days.credit_special_day, people['hr'], employee_id=people['ids']['employee'], year=day.year + 1)
@@ -116,13 +116,15 @@ def test_leave_across_the_birthday_does_not_count_that_day(people, born, day):  
 
 def test_managers_and_hr_see_credited_birthdays_without_the_year(people, born, day):  # noqa: F811
     url = f'{API}leave/calendar?from_day={day}&to_day={day}'
-    assert browser(people['manager']).get(url).json()['birthdays'] == []
+    def off(person):
+        return [row['on_leave'] for row in browser(people[person]).get(url).json()['birthdays']]
+    assert off('manager') == [False]  # Everyone sees the birthday, and nobody is on leave for it yet.
     credit(people, day)
-    assert browser(people['other']).get(url).json()['birthdays'] == []
+    assert off('other') == []  # Not in their team, so not in their calendar at all.
     response = browser(people['manager']).get(url)
     assert response.json()['birthdays'] == [
         {'employee_id': str(people['ids']['employee']), 'employee_name': 'employee', 'day': str(day),
-         'leave_type': 'birthday'}]
+         'leave_type': 'birthday', 'on_leave': True}]
     assert response.json()['leaves'] == [] and '1995' not in response.content.decode()
     execute('UPDATE users SET is_active=false WHERE id=%s', (people['employee'].id,))
     assert browser(people['manager']).get(url).json()['birthdays'] == []
@@ -137,7 +139,7 @@ def test_balance_shows_birthday_leave_without_the_year(people, admin):  # noqa: 
     set_birthday(people, admin, today.replace(year=1995))
     this_year = str(date_in_year(today.year, today.replace(year=1995)))
     # The test also runs on weekends.
-    assert shown() == {'status': 'day_off' if today.weekday() >= 5 else 'not_credited', 'day': this_year}
+    assert shown() == {'status': 'day_off' if is_weekend(today) else 'not_credited', 'day': this_year}
     execute("""INSERT INTO leave_requests (employee_id,leave_type,from_day,to_day,days,reason,approver_id,status,decided_by,decided_at)
         VALUES (%s,'birthday',%s,%s,1,'x',%s,'approved',%s,now())""",
             (people['ids']['employee'], this_year, this_year, people['ids']['manager'], people['hr'].id))
@@ -177,7 +179,7 @@ def test_company_leave_numbers_can_be_changed_at_the_leave_address(people, admin
     execute('INSERT INTO google_identities (user_id,subject,hosted_domain) VALUES (%s,%s,%s)', (admin.id, str(admin.id), 'example.test'))
     values = {'leave_days': 6.5, 'leave_every': 'quarter', 'leave_credit_day': 5, 'leave_carry_limit': 10, 'escalate_after_days': 3}
     monkeypatch.setattr(team_settings, 'today_ist', lambda: date(2028, 2, 10))
-    now = {'leave_is_active': True, 'leave_now': None, 'leave_next_credit': '2028-04-05'}
+    now = {'leave_is_active': True, 'leave_now': None, 'leave_next_credit': '2028-04-05', 'saturdays_off': [2, 4]}
 
     def save(user, **changes):
         return browser(user).patch(API + 'leave/settings', data=changes, content_type='application/json')

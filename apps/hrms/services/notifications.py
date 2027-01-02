@@ -187,32 +187,6 @@ def notify_special_day_credited(*, actor_user_id: UUID, request_id: UUID) -> Non
     )
 
 
-def notify_special_day_skipped(*, actor_user_id: UUID, employee_id: UUID, leave_type: str, year: int) -> None:
-    """Tell HR, once a year, that someone already has leave on their birthday or anniversary. The date stays out of it."""
-    person = notification_queries.get_employee_recipient(employee_id)
-    if person is None:
-        return
-    name = SPECIAL_LEAVE_NAMES[leave_type]
-    title = f"{person['name']} already has leave on their {name}"
-    for hr_user in notification_queries.list_permission_holders(LEAVE_MANAGE_PERMISSION):
-        if hr_user["id"] == person["id"]:
-            continue
-        _enqueue_portal_and_channels(
-            request_id=employee_id,
-            event="special_day_skipped",
-            key=f":{leave_type}:{year}",
-            created_by=actor_user_id,
-            recipient_user_id=hr_user["id"],
-            recipient_email=hr_user["email"],
-            cc_emails=[],
-            title=title,
-            link=f"/leave/config/balances/{employee_id}",
-            subject=title,
-            body=f"{title}, so their {name} leave for {year} was not credited. "
-                 "If they should get it, that leave has to be withdrawn or taken back first.",
-            metadata={"employee_id": str(employee_id), "event": "special_day_skipped"},
-        )
-
 
 def notify_leave_reassigned(*, actor_user_id: UUID, request_id: UUID, withdrawal_id: UUID | None = None) -> None:
     """Tell the new approver only. The applicant and copied colleagues have nothing to do."""

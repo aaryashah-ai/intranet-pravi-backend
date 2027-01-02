@@ -155,7 +155,8 @@ def test_quarterly_credit_and_year_end_rollover_idempotency():
     ledger_service.create_correction(hr, employee_id=emp_id, days=Decimal("-8.00"), note="Used 8 days")
     assert ledger_service.get_balance_summary(emp_user)["available_balance"] == Decimal("20.00")
 
-    # Rollover into the next year: 20 carried becomes 14 + 7 Q1 = 21
+    # Rollover into the next year with a carry limit: 20 carried becomes 14 + 7 Q1 = 21
+    execute("UPDATE settings SET leave_carry_limit=14")
     expiry_res, q1_res = accrual_service.run_year_start_rollover(hr, closing_year=year, today=new_year)
     assert expiry_res.created_entries == 1
     assert q1_res.created_entries == 1

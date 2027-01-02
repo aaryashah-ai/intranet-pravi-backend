@@ -39,6 +39,12 @@ SPECIAL_LEAVE_NAMES = {BIRTHDAY_LEAVE: "birthday", ANNIVERSARY_LEAVE: "wedding a
 FULL_DAY = "full"
 DAY_PART_LABELS = {"first_half": "first half", "second_half": "second half"}
 MAX_BACKDATE_DAYS = 7
+# Leave policy 4.2, until a super admin changes it: the second and fourth Saturday of each month are off.
+DEFAULT_SATURDAYS_OFF = (2, 4)
+
+# Leave policy 2.1 and 5.6: who it covers.
+CONSULTANT, SUPPORT, INTERN, SHORT_INTERN = "consultant", "support", "intern", "short_intern"
+NOT_COVERED = frozenset({SUPPORT, SHORT_INTERN})
 
 ALLOWED_LEAVE_STATUSES = frozenset({"pending", "approved", "rejected", "cancelled"})
 ALLOWED_LEDGER_KINDS = frozenset({"quarter_credit", "leave_taken", "year_end_expiry", "correction"})
@@ -71,8 +77,22 @@ def to_ist_date(value: datetime | date) -> date:
     return value
 
 
-def is_weekend(day: date) -> bool:
-    return day.weekday() >= 5  # Saturday=5, Sunday=6
+def is_weekend(day: date, saturdays_off: Collection[int] = DEFAULT_SATURDAYS_OFF) -> bool:
+    """Sunday, or a Saturday that is a weekly off: the first to the fifth of its month."""
+    return day.weekday() == 6 or (day.weekday() == 5 and (day.day - 1) // 7 + 1 in saturdays_off)
+
+
+def is_covered(leave_group: str) -> bool:
+    return leave_group not in NOT_COVERED
+
+
+def may_ask_per_occasion(standard: str | None, leave_group: str) -> bool:
+    """Leave without a balance. Maternity leave is a legal right, so it is open to everyone."""
+    if standard == "maternity":
+        return True
+    if not is_covered(leave_group):
+        return False
+    return not (standard == "wfh" and leave_group == INTERN)
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,6 +130,7 @@ def calculate_working_days(
     day_part: str = FULL_DAY,
     starts_midday: bool = False,
     ends_midday: bool = False,
+    saturdays_off: Collection[int] = DEFAULT_SATURDAYS_OFF,
 ) -> WorkingDayBreakdown:
     """Calculate working days between inclusive dates in the Asia/Kolkata calendar.
 
@@ -130,7 +151,7 @@ def calculate_working_days(
 
     current = from_day
     while current <= to_day:
-        if is_weekend(current):
+        if is_weekend(current, saturdays_off):
             weekend_count += 1
             holiday_name = holiday_map.get(current)
             label = f"Weekend ({holiday_name})" if holiday_name else current.strftime("%A")
@@ -185,7 +206,8 @@ def count_working_days_elapsed(
     elapsed = 0
     current = start_date + timedelta(days=1)
     while current <= end_date:
-        if not is_weekend(current) and current not in holiday_set:
+        # Monday to Friday, whichever Saturdays are off: how long an approver has does not follow the weekly off.
+        if current.weekday() < 5 and current not in holiday_set:
             elapsed += 1
         current += timedelta(days=1)
     return elapsed
@@ -280,8 +302,16 @@ def year_end_cutoff_utc(year: int) -> datetime:
     return datetime(year + 1, 1, 1, 0, 0, 0, tzinfo=IST).astimezone(UTC)
 
 
-def calculate_year_end_expiry(year_end_balance: Decimal, carry_limit: int) -> Decimal:
-    """Return negative year_end_expiry delta (or 0.00 when within carry_limit)."""
+def part_of_period(days: Decimal, first: date, last: date, start: date, end: date) -> Decimal:
+    """The share of days for the part first to last of the period start to end, to the nearest half day."""
+    share = days * ((last - first).days + 1) / ((end - start).days + 1)
+    return quantize_days((share * 2).quantize(Decimal(1), rounding=ROUND_HALF_UP) / 2)
+
+
+def calculate_year_end_expiry(year_end_balance: Decimal, carry_limit: int | None) -> Decimal:
+    """Return negative year_end_expiry delta (or 0.00 when within carry_limit). Without a limit everything stays."""
+    if carry_limit is None:
+        return Decimal("0.00")
     if carry_limit < 0:
         raise ValueError("carry_limit cannot be negative.")
     balance = quantize_days(year_end_balance)
@@ -385,11 +415,13 @@ def can_cancel_request(
     request_status: str,
     leave_type: str = ANNUAL_LEAVE,
     actor_role: str = "",
+    taken_by_self_ahead: bool = False,
 ) -> bool:
     """The applicant only while the request waits. Approved leave needs someone else, see withdrawals.py. Super admins
     need no approval for their own leave, so they also end it themselves.
 
-    Credited days are taken back by the people who can credit them.
+    Birthday and anniversary days are taken back by the people who can credit them. Someone who took the day
+    themselves can also give it back before it comes.
     """
     if request_status not in {"pending", "approved"}:
         return False
@@ -400,7 +432,7 @@ def can_cancel_request(
     if request_status == "pending":
         return is_owner or is_manager
     if is_owner:
-        return leave_type == ANNUAL_LEAVE and needs_no_approval(actor_role)
+        return taken_by_self_ahead or (leave_type == ANNUAL_LEAVE and needs_no_approval(actor_role))
     return is_manager
 
 
@@ -428,11 +460,12 @@ def date_in_year(year: int, first: date) -> date:
     return date(year, first.month, min(first.day, last_day))
 
 
-def first_day_back(today: date, leaves: Iterable[tuple[date, date]], holidays: Collection[date]) -> date:
+def first_day_back(today: date, leaves: Iterable[tuple[date, date]], holidays: Collection[date],
+                   saturdays_off: Collection[int] = DEFAULT_SATURDAYS_OFF) -> date:
     """Return the first working day after today that no leave covers, so back-to-back leave counts as one."""
     periods = list(leaves)
     day = today + timedelta(days=1)
-    while day.weekday() >= 5 or day in holidays or any(start <= day <= end for start, end in periods):
+    while is_weekend(day, saturdays_off) or day in holidays or any(start <= day <= end for start, end in periods):
         day += timedelta(days=1)
     return day
 

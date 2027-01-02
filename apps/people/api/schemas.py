@@ -47,12 +47,16 @@ class UserDetail(UserSummary):
     permissions: list[str]
 
 
+LeaveGroup = Literal["consultant", "support", "intern", "short_intern"]
+
+
 class EmployeeFields(Input):
     job_title: Name
     joined_on: date
     team_id: UUID | None = None
     manager_id: UUID | None = None
     meeting_provider: Provider = "google_meet"
+    leave_group: LeaveGroup = "consultant"
     left_on: date | None = None
     phone: ShortText | None = None
     personal_email: Email | None = None
@@ -214,6 +218,7 @@ class EmployeeOut(WorkEmployee):
     joined_on: date
     left_on: date | None
     application_id: UUID | None
+    leave_group: LeaveGroup  # Whether the leave policy covers them.
     phone: str | None
     personal_email: str | None
     date_of_birth: date | None
@@ -235,6 +240,7 @@ class EmployeePatch(Input):
     team_id: UUID | None = None
     manager_id: UUID | None = None
     meeting_provider: Provider | None = None
+    leave_group: LeaveGroup | None = None
     left_on: date | None = None
     phone: ShortText | None = None
     personal_email: Email | None = None
@@ -290,6 +296,7 @@ class LeaveNumbersPatch(Input):
 
 
 class LeavePolicyPatch(LeaveNumbersPatch):
+    saturdays_off: Annotated[list[Annotated[int, Field(strict=True, ge=1, le=5)]], Field(max_length=5)] | None = None
     leave_every: LeaveEvery | None = None
     leave_credit_day: CreditDay | None = None
 
@@ -319,7 +326,8 @@ class LeavePolicyOut(Schema):
     leave_now: LeaveNowOut | None  # Only while a new schedule is waiting to start.
     leave_credit_day: int
     leave_next_credit: date
-    leave_carry_limit: int
+    leave_carry_limit: int | None  # Null carries every unused day over.
+    saturdays_off: list[int]  # Which Saturdays of a month are off: 1 to 5.
     escalate_after_days: int
 
 
@@ -340,5 +348,5 @@ class TeamSettingsOut(Schema):
     member_leave_view: TeamSetting[MemberLeaveView]
     manager_leave_scope: TeamSetting[ManagerLeaveScope]
     leave_days: TeamSetting[float]
-    leave_carry_limit: TeamSetting[int]
+    leave_carry_limit: TeamSetting[int | None]
     escalate_after_days: TeamSetting[int]

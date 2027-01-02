@@ -49,7 +49,7 @@ def audit_change(actor, *, entity, entity_id, old, new):
     if not changed and old:
         return
     safe_fields = {"role", "custom_role_id", "is_active", "head_id", "manager_id", "department_id", "team_id",
-                   "parent_team_id", "meeting_provider"}
+                   "parent_team_id", "meeting_provider", "leave_group"}
 
     def safe(values):
         return {field: str(values.get(field)) if isinstance(values.get(field), UUID) else values.get(field)

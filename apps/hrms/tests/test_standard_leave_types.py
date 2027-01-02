@@ -49,6 +49,7 @@ def dated_days(employee_id):
 
 def test_both_start_on_the_date_itself(people):  # noqa: F811
     shown = browser(people['employee']).get(API + 'leave/types').json()
+    shown = [row for row in shown if not row['per_occasion']]
     assert [(row['name'], row['special'], row['on_date'], row['leave_next_credit']) for row in shown] == [
         ('Birthday', 'birthday', True, None), ('Wedding anniversary', 'anniversary', True, None)]
     assert ledger.get_balance_summary(people['employee'])['types'] == []
@@ -88,20 +89,19 @@ def test_another_day_starts_with_the_next_year(people, boss, dated, on):  # noqa
     on(2028, 3, 1)
     changed = change(boss, 'birthday', on_date=False, leave_days=2, leave_every='half_year', leave_credit_day=5)
     assert (changed['leave_next_credit'], changed['other_way_until'], changed['leave_now']) == (date(2029, 1, 5), date(2028, 12, 31), None)
-    # This year everyone still gets the date itself.
-    assert special_days.credit_upcoming_days(people['hr'], today=date(2028, 3, 1)).credited == 2
-    assert dated_days(dated) == [('birthday', date(2028, 6, 14)), ('anniversary', date(2028, 8, 16))]
+    # This year it is still the date itself.
+    special_days.take_own_day(people['employee'], day=date(2028, 6, 14))
+    assert dated_days(dated) == [('birthday', date(2028, 6, 14))]
     birthday = standard('birthday')['id']
     daily(on, (2028, 7, 5), (2029, 1, 4))
     assert credits(people, birthday) == []
     daily(on, (2029, 1, 5), (2029, 7, 5))
     assert credits(people, birthday) == [('2029-H1', 2), ('2029-H2', 2)]
-    special_days.credit_upcoming_days(people['hr'], today=date(2029, 1, 5))
-    assert ('birthday', date(2029, 6, 14)) not in dated_days(dated)
+    assert special_days.find_own_day(people['employee'], date(2029, 6, 14))['status'] == 'none'
     refused(409, special_days.credit_special_day, people['hr'], employee_id=dated, year=2029)
     summary = ledger.get_balance_summary(people['employee'])
     assert [(row['name'], row['available_balance']) for row in summary['types']] == [('Birthday', 4)]
-    assert summary['birthday_leave'] is None and summary['anniversary_leave']['status'] == 'credited'
+    assert summary['birthday_leave'] is None and summary['anniversary_leave']['status'] == 'not_credited'
 
 
 def test_going_back_to_the_date_keeps_the_days_of_this_year(people, boss, dated, on):  # noqa: F811
@@ -115,10 +115,10 @@ def test_going_back_to_the_date_keeps_the_days_of_this_year(people, boss, dated,
     birthday = standard('birthday')['id']
     assert credits(people, birthday) == [('2029', 1)]
     assert [row['name'] for row in ledger.get_balance_summary(people['employee'])['types']] == ['Birthday']
-    special_days.credit_upcoming_days(people['hr'], today=date(2029, 1, 2))
-    assert [kind for kind, _ in dated_days(dated)] == ['anniversary']
+    assert special_days.find_own_day(people['employee'], date(2029, 6, 14))['status'] == 'none'
+    assert special_days.take_own_day(people['employee'], day=date(2029, 8, 16))['leave_type'] == 'anniversary'
     on(2030, 1, 1)
-    special_days.credit_upcoming_days(people['hr'], today=date(2030, 1, 1))
+    special_days.take_own_day(people['employee'], day=date(2030, 6, 14))
     daily(on, (2030, 1, 1))
     assert credits(people, birthday) == [('2029', 1)] and ('birthday', date(2030, 6, 14)) in dated_days(dated)
     assert ledger.get_balance_summary(people['employee'])['types'] == []
@@ -157,7 +157,7 @@ def test_a_removed_birthday_gives_nothing_and_the_anniversary_takes_the_shared_d
     on(2028, 1, 1)
     people_service.patch_employee(admin, people['ids']['employee'], {'date_of_birth': date(1990, 8, 16), 'wedding_date': date(2015, 8, 16)})
     leave_types.remove_type(boss, standard('birthday')['id'])
-    special_days.credit_upcoming_days(people['hr'], today=date(2028, 1, 1))
+    special_days.take_own_day(people['employee'], day=date(2028, 8, 16))
     assert dated_days(people['ids']['employee']) == [('anniversary', date(2028, 8, 16))]
     refused(409, special_days.credit_special_day, people['hr'], employee_id=people['ids']['employee'])
     assert ledger.get_balance_summary(people['employee'])['birthday_leave'] is None
@@ -191,7 +191,6 @@ def test_it_works_with_the_restricted_database_roles(people, boss, dated, become
     execute("UPDATE leave_types SET on_date=false, starts_on=%s WHERE special='birthday'", (date(year, 1, 1),))
     birthday = standard('birthday')['id']
     become('pravi_jobs')
-    call_command('credit_special_days', verbosity=0)
     accrual.run_leave_credit(people['hr'], period=str(year), leave_type_id=birthday, require_authz=False)
     execute('RESET ROLE')
     assert credits(people, birthday) == [(str(year), 1)]

@@ -1,6 +1,7 @@
-"""Leave types next to ordinary leave.
+"""Leave types next to ordinary leave, which the leave policy calls personal leave.
 
-Each has its own number of days, schedule and balance, and is requested and approved like ordinary leave. Birthday and
+Each has its own number of days, schedule and balance, and is requested and approved like ordinary leave. Bereavement,
+paternity and maternity leave, work from home and comp off have no balance: they are asked for when the need comes. Birthday and
 wedding anniversary can also be given on the date itself, see special_days.py. Every type can be removed. Ordinary leave,
 birthday and wedding anniversary can be brought back.
 """
@@ -16,12 +17,15 @@ from apps.common.authentication import AuthenticatedUser
 from apps.common.authorization import has_permission
 from apps.common.services.actors import current_actor
 from apps.common.services.audit import audited_transaction, record_event
+from apps.hrms.queries import employees as employee_queries
 from apps.hrms.queries import leave_types as queries
+from apps.hrms.queries import requests as request_queries
 from apps.hrms.services.accrual import run_leave_credit
 from apps.hrms.services.leave_rules import (
     LEAVE_MANAGE_PERMISSION,
     SPECIAL_LEAVE_NAMES,
     given_on_date,
+    may_ask_per_occasion,
     period_bounds,
     period_for_date,
     today_ist,
@@ -30,7 +34,7 @@ from apps.people.queries import team_settings as settings_queries
 from apps.people.services.common import write_transaction
 from apps.people.services.team_settings import check_days, plain, policy_view, record_change, schedule_changes
 
-FIXED_NAMES = {"leave", "unpaid leave", *SPECIAL_LEAVE_NAMES.values()}
+FIXED_NAMES = {"leave", "personal leave", "unpaid leave", *SPECIAL_LEAVE_NAMES.values()}
 
 
 def _check_access(actor: AuthenticatedUser, *keys: str) -> None:
@@ -63,14 +67,28 @@ def list_types() -> list[dict]:
 
 
 def list_removed() -> list[dict]:
-    """Birthday or wedding anniversary, when it was removed. Other removed types are added again as new ones."""
-    return [policy_view(row) for row in queries.list_special(active=False)]
+    """The types of the leave policy that were removed. Other removed types are added again as new ones."""
+    return [policy_view(row) for row in queries.list_removed_standard()]
 
 
 def list_with_balance() -> list[dict]:
     """The types that people have a balance of and can ask for now."""
     year = today_ist().year
-    return [row for row in queries.list_types() if not given_on_date(row, year)]
+    return [row for row in queries.list_types() if not row["per_occasion"] and not given_on_date(row, year)]
+
+
+def list_per_occasion(employee_id: UUID) -> list[dict]:
+    """The types without a balance that this person may ask for, with the most days each time (0 sets no number) and,
+    where the year has a limit, what is left of this year's."""
+    group, year = employee_queries.get_leave_group(employee_id), today_ist().year
+
+    def year_left(row):
+        if row["year_limit"] is None:
+            return None
+        return max(row["year_limit"] - request_queries.days_of_type(employee_id, row["id"], year), 0)
+
+    return [{"leave_type_id": row["id"], "name": row["name"], "days": row["leave_days"], "year_left": year_left(row)}
+            for row in queries.list_types() if row["per_occasion"] and may_ask_per_occasion(row["standard"], group)]
 
 
 def requestable(type_id: UUID | None) -> dict | None:
@@ -115,6 +133,10 @@ def patch_type(actor: AuthenticatedUser, type_id: UUID, changes: dict) -> dict:
         raise HttpError(400, "A leave type needs a value for each of these")
     if old["special"] is None and "on_date" in changes:
         raise HttpError(400, "Only birthday and wedding anniversary can be given on the date itself")
+    if old["per_occasion"] and set(changes) - {"name", "leave_days", "year_limit"}:
+        raise HttpError(400, f"{old['name']} has no balance, so only its name and its days change")
+    if "year_limit" in changes and old["year_limit"] is None:
+        raise HttpError(400, f"{old['name']} has no limit for the year")
     if "name" in changes:
         if old["special"] is not None:
             raise HttpError(400, "This leave type keeps its name")
@@ -125,7 +147,7 @@ def patch_type(actor: AuthenticatedUser, type_id: UUID, changes: dict) -> dict:
     if new["on_date"] != old["on_date"]:
         # What was given this year stays, so the other way starts with the next year.
         new["starts_on"] = date(year if new["on_date"] == on_date_now else year + 1, 1, 1)
-    if "leave_days" in changes or "leave_every" in changes:
+    if not old["per_occasion"] and ("leave_days" in changes or "leave_every" in changes):
         if on_date_now:  # Nothing was credited by the old numbers.
             check_days(new["leave_days"], new["leave_every"])
             new.update(leave_next_days=None, leave_next_every=None, leave_next_from=None)
@@ -149,11 +171,13 @@ def remove_type(actor: AuthenticatedUser, type_id: UUID) -> None:
 
 @audited_transaction
 def restore_type(actor: AuthenticatedUser, type_id: UUID) -> dict:
-    """Bring back birthday or wedding anniversary, with the numbers and balances it had."""
+    """Bring back a type of the leave policy, with the numbers and balances it had."""
     _check_access(actor, P.LEAVE_TYPES_DELETE)
     old = queries.get_type(type_id, lock=True)
-    if old is None or old["special"] is None or old["is_active"]:
+    if old is None or (old["special"] is None and not old["per_occasion"]) or old["is_active"]:
         raise HttpError(404, "Leave type not found")
+    if queries.name_in_use(old["name"], except_id=type_id):
+        raise HttpError(409, f"There is already a leave type called {old['name']}")
     new = {**old, "is_active": True}
     queries.save_type(type_id, new)
     record_event(actor_id=actor.id, action="leave_type.restored", entity="leave_types", entity_id=type_id,
