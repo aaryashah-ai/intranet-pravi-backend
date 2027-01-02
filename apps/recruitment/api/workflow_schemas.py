@@ -273,7 +273,7 @@ class PlaceholderOut(Schema):
 class AutomaticEmailOut(Schema):
     key: str
     name: str
-    reader: Literal['candidate', 'interviewer', 'hr', 'joiner']
+    reader: Literal['candidate', 'interviewer', 'hr', 'admin', 'joiner']
     subject: str
     html: str
     is_active: bool

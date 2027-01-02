@@ -250,16 +250,42 @@ def answer_extra(extra_id, value, employee_id):
             (json.dumps(value),employee_id,extra_id))
 
 
+# The interview is over, and its form is neither filled in nor excused. Needs interviews i and applications a.
+MISSING = """i.status='scheduled' AND i.feedback_required AND a.step IN ('scheduled','feedback_pending') AND a.round=i.round
+        AND NOT EXISTS(SELECT 1 FROM feedback f WHERE f.interview_id=i.id)
+        AND NOT EXISTS(SELECT 1 FROM feedback_skips s WHERE s.interview_id=i.id AND s.status IN ('approved','excused'))"""
+
+
 def reminder_rows(user_id=None, ended_by=None):
-    return fetch_all('''SELECT i.id,i.application_id,i.round,i.round_name,i.starts_at,e.user_id,u.email,u.name,c.full_name,j.title AS job_title FROM interviews i
+    return fetch_all(f'''SELECT i.id,i.application_id,i.round,i.round_name,i.starts_at,e.user_id,u.email,u.name,c.full_name,j.title AS job_title FROM interviews i
         JOIN applications a ON a.id=i.application_id JOIN candidates c ON c.id=a.candidate_id JOIN jobs j ON j.id=a.job_id JOIN interview_panel p ON p.interview_id=i.id
         JOIN employees e ON e.id=p.interviewer_id JOIN users u ON u.id=e.user_id
-        WHERE i.status='scheduled' AND i.ends_at<=COALESCE(%s,now()) AND i.feedback_required AND a.step IN ('scheduled','feedback_pending') AND a.round=i.round
+        WHERE {MISSING} AND i.ends_at<=COALESCE(%s,now())
         AND u.is_active AND u.role<>'super_admin' AND e.joined_on<=%s
         AND (e.left_on IS NULL OR e.left_on>%s)
         AND EXISTS(SELECT 1 FROM user_permissions up JOIN permissions pm ON pm.id=up.permission_id
         WHERE up.user_id=u.id AND pm.key='interviews.take')
-        AND NOT EXISTS(SELECT 1 FROM feedback f WHERE f.interview_id=i.id)
-        AND NOT EXISTS(SELECT 1 FROM feedback_skips s WHERE s.interview_id=i.id AND s.status IN ('approved','excused'))
         AND (%s::uuid IS NULL OR e.user_id=%s)
         ORDER BY e.user_id,i.starts_at,i.id''', (ended_by,today(),today(),user_id,user_id))
+
+
+def overdue_feedback(ended_by):
+    """Interviews without feedback that nobody was alerted about. Locked, so two runs never alert twice."""
+    return fetch_all(f'''SELECT i.id,i.application_id,i.round_name,i.starts_at,c.full_name,j.title AS job_title,
+        (SELECT string_agg(u.name,' and ' ORDER BY p.id) FROM interview_panel p JOIN employees e ON e.id=p.interviewer_id
+            JOIN users u ON u.id=e.user_id WHERE p.interview_id=i.id) AS interviewers
+        FROM interviews i JOIN applications a ON a.id=i.application_id JOIN candidates c ON c.id=a.candidate_id JOIN jobs j ON j.id=a.job_id
+        WHERE {MISSING} AND i.ends_at<=%s AND (i.feedback_alerted_at IS NULL OR i.feedback_alerted_at<i.ends_at)
+        ORDER BY i.starts_at,i.id FOR UPDATE OF i''', (ended_by,))
+
+
+def feedback_alerted(interview_ids, moment):
+    execute('UPDATE interviews SET feedback_alerted_at=%s WHERE id=ANY(%s::uuid[])', (moment,interview_ids))
+
+
+def admins():
+    """Super admins first, the oldest account before the others. Admins only if they may see candidates."""
+    return fetch_all("""SELECT u.id AS user_id,u.email,u.name,u.role FROM users u LEFT JOIN employees e ON e.user_id=u.id
+        WHERE u.is_active AND (e.left_on IS NULL OR e.left_on>%s) AND (u.role='super_admin' OR (u.role='admin' AND EXISTS(
+            SELECT 1 FROM user_permissions up JOIN permissions p ON p.id=up.permission_id WHERE up.user_id=u.id AND p.key='candidates.manage')))
+        ORDER BY u.role<>'super_admin',u.created_at,u.id""", (today(),))

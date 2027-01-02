@@ -3,6 +3,7 @@ from collections import defaultdict
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from django.conf import settings
+from django.db import transaction
 from django.utils import timezone
 from ninja.errors import HttpError
 from apps.common.authorization import has_permission, require_permission
@@ -18,6 +19,7 @@ from apps.recruitment.services.commands import once
 from apps.recruitment.services.workflow import audit, transition
 
 LOCAL = ZoneInfo('Asia/Kolkata')
+ALERT_AFTER = timedelta(hours=48)
 AGREEMENT = ('Strongly Agree', 'Agree', 'Disagree', 'Strongly Disagree', 'Skipped')
 
 
@@ -543,12 +545,42 @@ def answer_extra(actor, extra_id, payload):
 
 
 @write_transaction
+def reminder_due(now):
+    """The reminder time of today, or None before it and on days off."""
+    if now.weekday()>=5 or q.holiday(now.date()):
+        return None
+    due = datetime.combine(now.date(),q.configuration()['reminder_time'],LOCAL)
+    return due if now>=due else None
+
+
+@transaction.atomic
+def alert_admins():
+    """One email to the super admin, with the other admins in copy, about interviews without feedback for 48 hours. Each is told once."""
+    now = timezone.now().astimezone(LOCAL)
+    if not reminder_due(now):
+        return 0
+    rows = q.overdue_feedback(now-ALERT_AFTER)
+    people = q.admins() if rows else []
+    if not people or people[0]['role']!='super_admin':
+        return 0
+    first,*others = people
+    message = compose('feedback_overdue_admin',{'recipient_name':first['name'],'pending_count':str(len(rows)),
+        'portal_link':web_address('/recruitment'),'feedback_list':feedback_block([
+            (r['full_name'],f"{r['job_title']}, {r['round_name']}",f"{day(r['starts_at'])}, with {r['interviewers']}",
+             web_address(f"/recruitment/applications/{r['application_id']}")) for r in rows],'See candidate')})
+    if message is None:
+        return 0
+    ids = [str(r['id']) for r in rows]
+    messaging.enqueue(dedupe_key=f'feedback.overdue:{now.isoformat()}:{ids[0]}',application_id=None,created_by=None,channel='email',
+        to_email=first['email'],cc_emails=[p['email'] for p in others],**message,data={'kind':'feedback_overdue','interview_ids':ids})
+    q.feedback_alerted(ids,now)
+    return len(rows)
+
+
 def remind_missing():
     now = timezone.now().astimezone(LOCAL)
-    if now.weekday()>=5 or q.holiday(now.date()):
-        return 0
-    due = datetime.combine(now.date(),q.configuration()['reminder_time'],LOCAL)
-    if now<due:
+    due = reminder_due(now)
+    if not due:
         return 0
     grouped = defaultdict(list)
     # An interview that ends later today is for tomorrow morning, also when this runs late.

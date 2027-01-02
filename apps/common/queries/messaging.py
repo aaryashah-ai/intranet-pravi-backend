@@ -2,15 +2,15 @@ import json
 from apps.common.db.queries import execute, fetch_all, fetch_one
 
 
-def enqueue(*, dedupe_key, application_id, created_by, channel, to_email, subject, body, template_id=None, data=None,
+def enqueue(*, dedupe_key, application_id, created_by, channel, to_email, subject, body, template_id=None, data=None, cc_emails=(),
             body_html=None, reply_to=None, expires_at=None, interview_id=None, interview_revision=None, recipient_id=None, mail_kind=None):
     return fetch_one("""INSERT INTO email_outbox
         (dedupe_key,application_id,created_by,channel,to_email,subject,body,template_id,data,
-         body_html,reply_to,expires_at,interview_id,interview_revision,recipient_id,mail_kind)
-        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s,%s,%s,%s,%s,%s,%s)
+         body_html,reply_to,expires_at,interview_id,interview_revision,recipient_id,mail_kind,cc_emails)
+        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s,%s,%s,%s,%s,%s,%s,%s::jsonb)
         ON CONFLICT (dedupe_key) DO NOTHING RETURNING id""",
         (dedupe_key, application_id, created_by, channel, to_email, subject, body, template_id, json.dumps(data or {}),
-         body_html, reply_to, expires_at, interview_id, interview_revision, recipient_id, mail_kind))
+         body_html, reply_to, expires_at, interview_id, interview_revision, recipient_id, mail_kind, json.dumps(list(cc_emails))))
 
 
 def notify(*, dedupe_key, user_id, kind, title, link):

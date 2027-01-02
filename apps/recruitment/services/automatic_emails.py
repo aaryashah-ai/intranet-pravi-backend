@@ -98,6 +98,10 @@ EMAILS = {
         'Interview feedback pending: {{pending_count}}',
         design('Your feedback is needed', 'Hi {{recipient_name}},\n\nThese candidates are waiting for your feedback. HR decides once you have given it.',
                (), '{{feedback_list}}')),
+    'feedback_overdue_admin': ('Feedback Overdue', 'admin', {'recipient_name', 'pending_count', 'feedback_list', 'portal_link'},
+        'Interview feedback overdue for 48 hours: {{pending_count}}',
+        design('Feedback is overdue', 'Hi {{recipient_name}},\n\nMore than 48 hours after these interviews, nobody has filled in the feedback form. '
+               'The interviewers get a reminder every working day.', (), '{{feedback_list}}')),
     SIGN_IN: ('Onboarding Started', 'joiner', JOINER | {'password_step', 'sign_in_link'}, 'Welcome to Pravi, your company account is ready',
         design('Welcome to Pravi', 'Hello {{recipient_name}},\n\nWe are happy that you are joining us as {{job_title}}. Your company account is ready.\n\n'
                '1. {{password_step}}. Sign in to Google with it and choose your own.\n2. Open the intranet and press Sign in with Google.\n'
@@ -137,12 +141,12 @@ def meeting_block(provider, link):
     return button(link, JOIN[provider]) + paragraphs(link)
 
 
-def feedback_block(rows):
-    """rows are (candidate, job and round, when, full address of the form)."""
+def feedback_block(rows, label='Give feedback'):
+    """rows are (candidate, job and round, when, full address of the page the button opens)."""
     line = ('<tr><td style="padding:12px 16px 12px 0;border-top:1px solid ' + RULE + ';' + SANS + ';font-size:14px;line-height:20px;color:' + SOFT + '">'
             '<b style="color:' + INK + '">{}</b><br>{}<br>{}</td><td align="right" style="padding:12px 0;border-top:1px solid ' + RULE + '">{}</td></tr>')
     return format_html('<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:4px 0 24px">{}</table>',
-                       format_html_join('', line, ((name, job, when, button(link, 'Give feedback')) for name, job, when, link in rows)))
+                       format_html_join('', line, ((name, job, when, button(link, label)) for name, job, when, link in rows)))
 
 
 def sample(key, name):
@@ -150,6 +154,7 @@ def sample(key, name):
     start = (timezone.now().astimezone(LOCAL) + timedelta(days=3)).replace(hour=11, minute=0)
     link = 'https://meet.google.com/abc-defg-hij'
     form = web_address('/recruitment')
+    overdue = key == 'feedback_overdue_admin'
     return {
         'joining_date': day_only(start), 'due_date': day_only(start), 'company_email': 'asha.sharma@' + (settings.GOOGLE_ALLOWED_DOMAINS or ('example.com',))[0],
         'password_step': 'The first button shows your first password, once', 'sign_in_link': web_address('/welcome'),
@@ -159,8 +164,9 @@ def sample(key, name):
         'meeting_details': meeting_block('google_meet', link), 'meeting_link': link, 'interviewer_names': 'Rohan Mehta and Neha Patel',
         'hr_name': 'Kavya Joshi', 'reason': 'The interviewer is travelling', 'notice': 'This interview has been cancelled.', 'portal_link': form,
         'pending_count': '2', 'feedback_list': feedback_block([
-            ('Asha Sharma', 'Research Associate, Round 1', day(start - timedelta(days=4)), form),
-            ('Vikram Rao', 'Campaign Analyst, Round 2', day(start - timedelta(days=5)), form)]),
+            ('Asha Sharma', 'Research Associate, Round 1', day(start - timedelta(days=6)) + (', with Rohan Mehta' if overdue else ''), form),
+            ('Vikram Rao', 'Campaign Analyst, Round 2', day(start - timedelta(days=7)) + (', with Neha Patel' if overdue else ''), form)],
+            'See candidate' if overdue else 'Give feedback'),
     }
 
 
