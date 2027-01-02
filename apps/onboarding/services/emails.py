@@ -10,7 +10,9 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.common.queries.messaging import enqueue, notify
+from apps.onboarding.configuration import live
 from apps.onboarding.queries import onboardings as queries
+from apps.people.services.common import today
 from apps.recruitment.integrations.http import ProviderError
 from apps.recruitment.queries import automatic_emails as templates
 from apps.recruitment.services import automatic_emails
@@ -19,8 +21,9 @@ LINK_SALT = 'onboarding-link'
 FORM_OPEN = ('sent', 'sent_back')
 HAS_LOGIN = (*FORM_OPEN, 'to_verify', 'done')
 # Which states an email still makes sense in. One that is overtaken by events is not sent.
-EMAILS = {'form': HAS_LOGIN, 'again': ('sent_back',), 'reminder': FORM_OPEN, 'ready': ('done',)}
+EMAILS = {'form': HAS_LOGIN, 'again': ('sent_back',), 'reminder': FORM_OPEN, 'ready': ('done',), 'documents': ('done',)}
 PROFILE = '/settings/profile'
+DOCUMENTS = '/settings/documents'  # Where somebody who works here uploads what is still owed.
 
 
 def day(value):
@@ -61,7 +64,8 @@ def queue(person, kind, *, actor_id=None):
     if not template(kind)['is_active']:
         return
     enqueue(dedupe_key=f"onboarding:{person['id']}:{kind}:{secrets.token_hex(8)}", application_id=person['application_id'], created_by=actor_id,
-            channel='email', to_email=person['contact_email'], subject='Your onboarding at Pravi', body='Your onboarding at Pravi.',
+            # Once they work here, they read their company mail.
+            channel='email', to_email=person['company_email' if kind == 'documents' else 'contact_email'], subject='Your onboarding at Pravi', body='Your onboarding at Pravi.',
             reply_to=person['hr_email'] if person['hr_in_charge'] else None,
             data={'onboarding': str(person['id']), 'email': kind, 'version': person['link_version']})
 
@@ -72,7 +76,14 @@ def finished(data):
     person, kind = queries.get(data['onboarding'], lock=True), data['email']
     if person is None or person['is_practice'] or person['status'] not in EMAILS[kind] or person['link_version'] != data['version']:
         raise ProviderError('onboarding_moved_on', retryable=False)
-    email = automatic_emails.compose(f'onboarding_{kind}', values(person))
+    extra = {}
+    if kind == 'documents':
+        # Read when it is sent, so a document uploaded meanwhile is not asked for.
+        owed = queries.pending_documents(today(), False, person['id'])
+        if not owed:
+            raise ProviderError('onboarding_moved_on', retryable=False)
+        extra = {'document_list': automatic_emails.list_block(owed[0]['labels']), 'portal_link': settings.SITE_URL + DOCUMENTS}
+    email = automatic_emails.compose(f'onboarding_{kind}', {**values(person), **extra})
     if email is None:
         raise ProviderError('email_switched_off', retryable=False)
     return email['subject'], email['body_html'], email['body']
@@ -84,6 +95,16 @@ def tell_hr(person, title, key):
     for user_id in [person['hr_id']] if person['hr_in_charge'] else queries.stand_ins():
         notify(dedupe_key=f"onboarding:{person['id']}:{key}" + ('' if person['hr_in_charge'] else f':{user_id}'), user_id=user_id,
                kind='onboarding', title=title, link=f"/people/joiners/{person['id']}")
+
+
+def ask_for_documents(person, user_id, labels, day, *, actor_id=None):
+    """A notice in the portal, and in live mode an email, about documents still owed. Once a day a person."""
+    what = 'this document' if len(labels) == 1 else f'these {len(labels)} documents'
+    notify(dedupe_key=f"onboarding:{person['id']}:documents:{day}", user_id=user_id, kind='onboarding',
+           title=f"Please upload {what}: {', '.join(labels)}", link=DOCUMENTS)
+    if live():
+        queue(person, 'documents', actor_id=actor_id)
+    queries.update(person['id'], reminded_on=day)
 
 
 # ---------- practice ----------

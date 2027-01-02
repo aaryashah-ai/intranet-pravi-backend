@@ -25,6 +25,14 @@ The login exists before the forms are verified. `users.is_joining` marks it and 
 - `/me/` has `is_joining`, so the frontend shows the forms instead of the intranet.
 - A new path is closed for them by default. Use `JoinerAuth` or `AnySessionAuth` only for paths they really need.
 
+## Documents that are still missing
+
+A new joiner can send the forms without a document, and HR can verify them: the intranet opens and the document stays
+pending. Every file that is there still has to be checked. They get a notice in the portal at once, and in live mode an email at their company
+address; the daily `remind_onboarding` job repeats both every day until every required or promised document is in. The notice
+opens `/settings/documents`, where they upload.
+A promised document counts from its day. A document HR asks for again is pending as well.
+
 ## For HR: `/api/v1/onboarding/`
 
 All need `onboarding.manage`, which HR and super admins have and a super admin can give to others. Starting and verifying also need `people.manage`.
