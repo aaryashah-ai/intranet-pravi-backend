@@ -13,6 +13,7 @@ from apps.onboarding.configuration import practice, require_on
 from apps.onboarding.queries import files, onboardings as queries
 from apps.onboarding.services import emails, filing
 from apps.onboarding.services.common import audit
+from apps.onboarding.services.names import download_name
 from apps.people.services.common import today
 
 PRACTICE_NOTICE = ('We use these details and documents to prepare your employment. Only HR and super admins can open them. '
@@ -66,20 +67,22 @@ def clean(row, value):
         try:
             day = date.fromisoformat(value)
         except ValueError as exc:
-            raise HttpError(400, 'Please enter a valid date') from exc
-        if row['fills'] and not date(1900, 1, 1) < day <= today():
-            raise HttpError(400, 'This date must be in the past')
+            raise HttpError(400, 'Enter a real date, as day, month and year') from exc
+        if row['fills'] and day > today():
+            raise HttpError(400, f"{row['label']} cannot be in the future")
+        if row['fills'] and day <= date(1900, 1, 1):
+            raise HttpError(400, f"{row['label']} must be after 1900. Check the year")
         if row['fills'] == 'date_of_birth' and day > today() - timedelta(days=365 * 15):
-            raise HttpError(400, 'Please check the year')
+            raise HttpError(400, 'You must be at least 15 years old. Check the year of your date of birth')
         return day.isoformat()
     if row['kind'] == 'choice' and value not in row['choices']:
-        raise HttpError(400, 'Please choose one of the answers')
+        raise HttpError(400, 'Choose one of the options shown')
     if row['kind'] == 'phone' and not re.fullmatch(r'\+?[\d ()-]{7,24}', value):
-        raise HttpError(400, 'Please enter a phone number')
+        raise HttpError(400, 'Enter a phone number with 7 digits or more, such as +91 98765 43210')
     if row['kind'] != 'long_text' and '\n' in value:
-        raise HttpError(400, 'Please write this on one line')
+        raise HttpError(400, f"Write {row['label'].lower()} on one line")
     if len(value) > (2000 if row['kind'] == 'long_text' else 200):
-        raise HttpError(400, 'This answer is too long')
+        raise HttpError(400, f"{row['label']} can have {2000 if row['kind'] == 'long_text' else 200} characters at most")
     return value
 
 
@@ -124,6 +127,20 @@ def save(user, answer_id, *, value, later_on):
 
 def upload(user, answer_id, file):
     return filing.save(user.joining_id, file, allowed=lambda: changeable(user, answer_id), saved=lambda: after_change(user, answer_id))
+
+
+@audited_transaction
+def open_file(user, file_id):
+    """A new joiner looks at what they uploaded, also while HR is checking it."""
+    require_on()
+    with onboarding_context(user.joining_id):
+        file = files.get(file_id)
+        if file is None or file['onboarding_id'] != user.joining_id:
+            raise HttpError(404, 'File not found')
+        content = filing.read(file)
+        audit(user.id, 'file_opened', user.joining_id, file_id=file_id)
+        named = files.described(file_id)
+    return {**file, 'content': content, 'file_name': download_name(named['full_name'], named)}
 
 
 def remove_file(user, answer_id, file_id):

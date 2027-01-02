@@ -17,7 +17,7 @@ from apps.onboarding.integrations import google_directory
 from apps.onboarding.queries import files, onboardings as queries
 from apps.onboarding.services import accounts, emails, filing, forms
 from apps.onboarding.services.common import OPEN, allowed, audit, locked
-from apps.onboarding.services.names import suggested_address
+from apps.onboarding.services.names import download_name, suggested_address
 from apps.people.queries import employees, users
 from apps.people.services import employees as employee_services
 from apps.people.services.common import found, today, write_transaction
@@ -122,6 +122,8 @@ def start(actor, payload):
         queries.move_joining(application_id, values['joining_on'])
     if not (values['full_name'] and values['job_title'] and values['contact_email']):
         raise HttpError(400, 'Name, job title and private email address are needed')
+    if values['joining_on'] is None:
+        raise HttpError(400, 'Choose the joining date')
     email = checked_email(values['contact_email'])
     if (other := queries.open_for_email(email)) is not None:
         raise HttpError(409, f"The onboarding of {other['full_name']} with this email address is already open")
@@ -278,7 +280,8 @@ def open_file(actor, file_id):
     file = found(files.get(file_id), 'File')
     content = filing.read(file)
     _record_opened(actor, file)
-    return {**file, 'content': content}
+    named = files.described(file_id)
+    return {**file, 'content': content, 'file_name': download_name(named['full_name'], named)}
 
 
 @audited_transaction

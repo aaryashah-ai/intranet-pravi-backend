@@ -45,3 +45,12 @@ def known(keys):
 def to_clear(before):
     """People who did not join, once their documents were kept long enough."""
     return [row['id'] for row in fetch_all("""SELECT id FROM onboardings WHERE stopped_at<%s AND cleared_at IS NULL ORDER BY id""", (before,))]
+
+
+def described(file_id):
+    """What a download is named after: the person, the question, and which of its files this one is."""
+    return fetch_one('''SELECT o.full_name, a.label, f.mime_type,
+        (SELECT COUNT(*) FROM onboarding_files x WHERE x.answer_id=f.answer_id AND x.removed_at IS NULL
+            AND (x.uploaded_at, x.id) <= (f.uploaded_at, f.id)) AS number
+        FROM onboarding_files f JOIN onboarding_answers a ON a.id=f.answer_id JOIN onboardings o ON o.id=f.onboarding_id
+        WHERE f.id=%s''', (file_id,))
