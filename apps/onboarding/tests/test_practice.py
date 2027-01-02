@@ -13,9 +13,13 @@ from apps.hrms.services.requests import submit_leave_request
 from apps.onboarding.services import upkeep
 from apps.onboarding.services.accounts import create_due
 from apps.people.services.common import today
-from .conftest import DETAILS, FORMS, HR, Joiner, Welcome, pdf, send, verify, welcome_page
+from .conftest import ALL_FORMS, DETAILS, FORMS, HR, Joiner, Welcome, forms_of, pdf, send, verify, welcome_page
 
 pytestmark = pytest.mark.django_db
+
+
+QUESTION = {'label': 'T-shirt size', 'kind': 'choice', 'choices': ['S', 'M'], 'is_required': True}
+FILE = {'label': 'Signed policy', 'kind': 'file', 'is_required': True, 'max_files': 2}
 
 
 def count(table):
@@ -40,7 +44,7 @@ def test_from_the_accepted_offer_to_the_whole_intranet(hr, begin, offered):
     answer = begin(application=application)[1]
     started = answer['joiner']
     assert [row['title'] for row in answer['would']] == [
-        'Google account would be created', 'Intranet login created, for the two forms only', 'Email would be sent']
+        'Google account would be created', 'Intranet login created, for the forms only', 'Email would be sent']
     assert started['status'] == 'sent' and started['company_email'] == 'ananya.rao@example.test'
     joiner = Joiner(started['id'])
     me = joiner.client.get('/api/v1/me/').json()
@@ -48,8 +52,8 @@ def test_from_the_accepted_offer_to_the_whole_intranet(hr, begin, offered):
     forms = joiner.forms()
     known = {row['fills']: row['value'] for row in forms['answers'] if row['fills']}
     assert known['name'] == 'Ananya Rao' and known['phone'] == '+91 90000 00000'
-    assert {row['section'] for row in forms['answers']} == {'details', 'documents'}
-    assert 'Last three salary slips' not in {row['label'] for row in forms['answers']}  # For experienced people only.
+    assert list(dict.fromkeys(row['form'] for row in forms['answers'])) == ['Personal details', 'Documents']
+    assert 'Last three salary slips' not in {row['label'] for row in forms['answers']}  # Its form was not added.
     assert joiner.submit().status_code == 400
     joiner.fill()
     assert joiner.submit().json() == {'status': 'to_verify'}
@@ -129,8 +133,9 @@ def test_only_what_hr_sends_back_can_be_changed(hr, joined):
     assert send(hr[1], 'post', f"{HR}{started['id']}/send-back/").status_code == 400
     assert send(hr[1], 'post', check, {'answer_ids': [pan['id']], 'state': 'again'}).status_code == 400
     assert send(hr[1], 'post', check, {'answer_ids': [pan['id']], 'state': 'again', 'reason': 'Not readable'}).status_code == 200
+    # No pop-up: the page of the new joiner changes by itself.
     back = send(hr[1], 'post', f"{HR}{started['id']}/send-back/").json()
-    assert back['would'][0]['detail'].endswith('Please correct your onboarding forms')
+    assert back['would'] == [] and joiner.forms()['status'] == 'sent_back'
     rows = {row['label']: row for row in joiner.forms()['answers']}
     assert rows['PAN card']['can_change'] and rows['PAN card']['reason'] == 'Not readable' and not rows['Phone']['can_change']
     assert joiner.answer(rows['Phone'], value='+91 11111 11111').status_code == 409
@@ -141,10 +146,12 @@ def test_only_what_hr_sends_back_can_be_changed(hr, joined):
     assert joiner.submit().status_code == 200
     states = {row['label']: row['state'] for row in hr[1].get(f"{HR}{started['id']}/").json()['answers']}
     assert states['PAN card'] == 'open'
+    told = {row['title'] for row in fetch_all('SELECT title FROM notifications WHERE user_id=%s', (hr[0].id,))}
+    assert told == {'Ananya Rao sent their details for verification', 'Ananya Rao sent the corrected details for verification'}
 
 
 def test_a_document_can_come_later_only_where_hr_allows_it(joined):
-    _, joiner = joined(is_experienced=True)
+    _, joiner = joined(names=ALL_FORMS)
     rows = {row['label']: row for row in joiner.forms()['answers']}
     assert {'Last three salary slips', 'Relieving letter'} <= rows.keys()
     day = (today() + timedelta(days=9)).isoformat()
@@ -219,12 +226,12 @@ def test_the_access_can_be_given_to_others_but_accounts_also_need_people_manage(
     joiner.fill()
     joiner.submit()
     client = staff(role='employee', permissions={'onboarding.manage', 'candidates.manage'})[1]
-    rows = [{key: value for key, value in row.items() if key != 'fills'} for row in client.get(HR + 'form/').json()]
-    assert send(client, 'put', HR + 'form/', {'questions': rows}).status_code == 200
+    ids = forms_of(client)
+    assert send(client, 'post', HR + 'forms/', {'name': 'Laptop', 'questions': [QUESTION]}).status_code == 200
     assert client.get(HR).json()['can_start'] is False
     assert verify(client, started['id']).status_code == 403
     assert send(client, 'post', HR, {'application_id': str(offered(email='b@mail.example', step='accepted')), 'company_name': 'b',
-                                     'is_experienced': False}).status_code == 403
+                                     'forms': ids}).status_code == 403
 
 
 def test_accepting_an_offer_starts_nothing_by_itself(hr, offered, begin):
@@ -234,12 +241,13 @@ def test_accepting_an_offer_starts_nothing_by_itself(hr, offered, begin):
     assert [row['application_id'] for row in hr[1].get(HR).json()['to_start']] == [str(application)]
     begin(application=application)
     assert hr[1].get(HR).json()['to_start'] == []
-    again = send(hr[1], 'post', HR, {'application_id': str(application), 'company_name': 'other', 'is_experienced': False})
+    again = send(hr[1], 'post', HR, {'application_id': str(application), 'company_name': 'other', 'forms': forms_of(hr[1])})
     assert again.status_code == 409
 
 
 def test_somebody_who_was_not_hired_in_the_ats(hr):
-    values = {'full_name': 'Vikram Shah', 'job_title': 'Designer', 'contact_email': 'vikram@mail.example', 'company_name': 'vikram.shah', 'is_experienced': True}
+    values = {'full_name': 'Vikram Shah', 'job_title': 'Designer', 'contact_email': 'vikram@mail.example', 'company_name': 'vikram.shah',
+              'forms': forms_of(hr[1])}
     answer = send(hr[1], 'post', HR, {**values, 'create_google': False}).json()
     assert answer['would'][0]['title'] == 'Google account would not be created' and answer['joiner']['google_by_hand']
     same = send(hr[1], 'post', HR, {**values, 'company_name': 'vikram.s', 'contact_email': 'VIKRAM@mail.example'})
@@ -252,7 +260,7 @@ def test_a_used_address_is_refused_and_another_one_suggested(hr, begin):
     assert hr[1].get(path, {'name': 'ananya.rao'}).json()['free'] is False
     assert hr[1].get(path, {'full_name': 'Ananya Rao'}).json()['email'] == 'ananya.rao2@example.test'
     second = send(hr[1], 'post', HR, {'full_name': 'Ananya Rao', 'job_title': 'Analyst', 'contact_email': 'a2@mail.example',
-                                      'company_name': 'ananya.rao', 'is_experienced': False})
+                                      'company_name': 'ananya.rao', 'forms': forms_of(hr[1])})
     assert second.status_code == 409 and 'Choose another address' in second.json()['detail']
 
 
@@ -283,7 +291,8 @@ def test_did_not_join_closes_the_form_and_deletes_the_documents_after_thirty_day
 
 
 def test_somebody_who_comes_after_all_gets_the_same_address_again(hr, begin):
-    values = {'full_name': 'Vikram Shah', 'job_title': 'Designer', 'contact_email': 'vikram@mail.example', 'company_name': 'vikram.shah', 'is_experienced': False}
+    values = {'full_name': 'Vikram Shah', 'job_title': 'Designer', 'contact_email': 'vikram@mail.example', 'company_name': 'vikram.shah',
+              'forms': forms_of(hr[1])}
     first = send(hr[1], 'post', HR, values).json()['joiner']
     old = Joiner(first['id'])
     assert send(hr[1], 'post', f"{HR}{first['id']}/stop/").json()['joiner']['status'] == 'stopped'
@@ -293,29 +302,157 @@ def test_somebody_who_comes_after_all_gets_the_same_address_again(hr, begin):
     assert Joiner(second.json()['joiner']['id']).id == old.id
 
 
-# ---------- the questions ----------
-def test_hr_edits_the_form_and_sent_forms_stay_as_they_were(hr, joined):
+# ---------- the form templates ----------
+def template(client, name):
+    return next(form for form in client.get(HR + 'forms/').json() if form['name'] == name)
+
+
+def test_a_new_joiner_gets_the_forms_that_hr_adds_in_that_order(hr, begin):
+    made = send(hr[1], 'post', HR + 'forms/', {'name': 'Laptop and policy', 'questions': [QUESTION, FILE]})
+    assert made.status_code == 200, made.content
+    # Questions and files are in one form, and it is only given to whom HR adds it for.
+    assert [row['kind'] for row in made.json()['questions']] == ['choice', 'file'] and made.json()['is_default'] is False
+    ids = [{'id': made.json()['id']}, *forms_of(hr[1], 'Personal details')]
+    joiner = Joiner(begin(forms=ids)[1]['joiner']['id'])
+    answers = joiner.forms()['answers']
+    assert list(dict.fromkeys(row['form'] for row in answers)) == ['Laptop and policy', 'Personal details']
+    assert joiner.answer(answers[0], value='M').status_code == 200 and joiner.upload(answers[1]).status_code == 200
+    joiner.fill()
+    assert joiner.submit().status_code == 200
+
+
+def test_the_whole_way_without_the_personal_details(hr, begin):
+    only = send(hr[1], 'post', HR + 'forms/', {'name': 'Size', 'questions': [QUESTION]}).json()['id']
+    started = begin(forms=[{'id': only}])[1]['joiner']
+    joiner = Joiner(started['id'])
+    assert joiner.answer(joiner.forms()['answers'][0], value='S').status_code == 200 and joiner.submit().status_code == 200
+    assert verify(hr[1], started['id']).status_code == 200
+    assert joiner.client.get('/api/v1/people/employees/me/').json()['name'] == 'Ananya Rao'
+
+
+def test_sent_forms_stay_as_they_were(hr, joined):
     _, joiner = joined()
-    rows = hr[1].get(HR + 'form/').json()
-    question = {'section': 'details', 'label': 'T-shirt size', 'kind': 'choice', 'choices': ['S', 'M'], 'is_required': True}
-    plain = [{key: value for key, value in row.items() if key != 'fills'} for row in rows if row['label'] != 'PAN card']
-    saved = send(hr[1], 'put', HR + 'form/', {'questions': [*plain, question]})
+    form = template(hr[1], 'Documents')
+    kept = [row for row in form['questions'] if row['label'] != 'PAN card']
+    changed = {'name': 'Papers', 'is_default': False, 'questions': [{**kept[0], 'label': 'Photo ID'}, *kept[1:], QUESTION]}
+    saved = send(hr[1], 'put', f"{HR}forms/{form['id']}/", changed)
     assert saved.status_code == 200, saved.content
-    assert [row['label'] for row in saved.json() if row['section'] == 'details'][-1] == 'T-shirt size'
-    labels = {row['label'] for row in joiner.forms()['answers']}
-    assert 'PAN card' in labels and 'T-shirt size' not in labels
-    without_name = [row for row in plain if row['label'] != 'Full name']
-    assert send(hr[1], 'put', HR + 'form/', {'questions': without_name}).status_code == 400
-    file = {'section': 'details', 'label': 'Signature', 'kind': 'file'}
-    assert send(hr[1], 'put', HR + 'form/', {'questions': [*plain, file]}).status_code == 400
-    number = {'section': 'documents', 'label': 'PAN number', 'kind': 'text'}
-    assert send(hr[1], 'put', HR + 'form/', {'questions': [*plain, number]}).status_code == 200
+    assert [row['label'] for row in saved.json()['questions']][::len(kept)] == ['Photo ID', 'T-shirt size']
+    assert template(hr[1], 'Papers') == saved.json()
+    assert hr[1].delete(f"{HR}forms/{form['id']}/").status_code == 204 and 'Papers' not in {row['name'] for row in hr[1].get(HR + 'forms/').json()}
+    answers = joiner.forms()['answers']
+    assert 'Documents' in {row['form'] for row in answers} and 'PAN card' in {row['label'] for row in answers}
+    assert not {'T-shirt size', 'Photo ID'} & {row['label'] for row in answers}
+    joiner.fill()
+    assert joiner.submit().status_code == 200
+
+
+def test_a_question_for_the_employee_record_can_be_in_any_form_and_is_asked_once(hr, begin):
+    phone = {'fills': 'phone', 'label': 'Mobile number', 'kind': 'text'}  # The field decides the kind.
+    blood = {'fills': 'blood_group', 'label': 'Blood group', 'kind': 'text'}
+    made = send(hr[1], 'post', HR + 'forms/', {'name': 'Short form', 'questions': [phone, blood]}).json()
+    assert [row['kind'] for row in made['questions']] == ['phone', 'choice'] and 'AB+' in made['questions'][1]['choices']
+    answers = begin(forms=[{'id': made['id']}, *forms_of(hr[1])])[1]['joiner']['answers']
+    assert [row['label'] for row in answers if row['fills'] == 'phone'] == ['Mobile number']
+    assert next(row['value'] for row in answers if row['fills'] == 'phone') == '+91 90000 00000'
+    twice = send(hr[1], 'post', HR + 'forms/', {'name': 'Twice', 'questions': [phone, {**phone, 'label': 'Phone'}]}).json()
+    assert [row['fills'] for row in twice['questions']] == ['phone', None]
+    # A removed one can be asked for again.
+    again = send(hr[1], 'put', f"{HR}forms/{made['id']}/", {'name': 'Short form', 'questions': [phone]})
+    assert again.status_code == 200 and again.json()['questions'][0]['id'] != made['questions'][0]['id']
+
+
+def fields(form):
+    return {row['label']: (row['fills'], row['kind']) for row in form['questions']}
+
+
+def test_the_name_of_a_question_decides_where_its_answer_goes(hr):
+    ask = lambda label, kind='text', **values: {'label': label, 'kind': kind, **values}  # noqa: E731
+    questions = [ask('Date-of-birth'), ask('Full name (as in the passport)'), ask('Mobile number'), ask('Phone', 'choice', choices=['iPhone', 'Android']),
+                 ask('Address', 'file'), ask('Hobby')]
+    form = send(hr[1], 'post', HR + 'forms/', {'name': 'Mixed', 'questions': questions}).json()
+    assert fields(form) == {'Date-of-birth': ('date_of_birth', 'date'), 'Full name (as in the passport)': ('name', 'text'), 'Mobile number': ('phone', 'phone'),
+                            'Phone': (None, 'choice'), 'Address': (None, 'file'), 'Hobby': (None, 'text')}
+    # The name of the father must not become the name of the employee, and a phone number can move to another question.
+    rows = {row['label']: row for row in form['questions']}
+    changed = [{**rows['Full name (as in the passport)'], 'label': 'Name of the father'}, ask('Phone number'), {**rows['Mobile number'], 'label': 'Second number'}]
+    saved = send(hr[1], 'put', f"{HR}forms/{form['id']}/", {'name': 'Mixed', 'questions': changed})
+    assert saved.status_code == 200, saved.content
+    assert fields(saved.json()) == {'Name of the father': (None, 'text'), 'Phone number': ('phone', 'phone'), 'Second number': (None, 'phone')}
+
+
+# ---------- a form for one person ----------
+def test_a_form_changed_for_one_person_leaves_the_template_as_it_is(hr, begin, boss):
+    before = hr[1].get(HR + 'forms/').json()
+    details = template(hr[1], 'Personal details')
+    name, *others = details['questions']
+    own = {'id': details['id'], 'name': 'About Ananya', 'questions': [{**name, 'help': 'As in the passport'}, *others[:2], QUESTION]}
+    extra = {'name': 'Laptop', 'questions': [{'label': 'Which laptop?', 'kind': 'text'}]}
+    started = begin(forms=[extra, own])[1]['joiner']
+    joiner = Joiner(started['id'])
+    answers = joiner.forms()['answers']
+    assert [(row['form'], row['label']) for row in answers] == [('Laptop', 'Which laptop?')] + [
+        ('About Ananya', row['label']) for row in own['questions']]
+    assert answers[1]['help'] == 'As in the passport' and answers[1]['fills'] == 'name'
+    assert hr[1].get(HR + 'forms/').json() == before
+    # The next one gets the template again.
+    other = begin(name='Kiran Shah', email='kiran@mail.example', names=('Personal details',))[1]['joiner']
+    assert [row['label'] for row in other['answers']] == [row['label'] for row in details['questions']]
+    # Every answer is on the page of the employee, also those without a field in the record.
+    joiner.fill_details()
+    assert joiner.answer(answers[0], value='Mac').status_code == 200 and joiner.answer(answers[-1], value='S').status_code == 200
+    assert joiner.submit().status_code == 200
+    done = verify(hr[1], started['id'])
+    assert done.status_code == 200, done.content
+    employee = fetch_one('SELECT employee_id FROM onboardings WHERE id=%s', (started['id'],))['employee_id']
+    page = hr[1].get(f'{HR}employees/{employee}/').json()
+    assert [(row['label'], row['value']) for row in page['answers']] == [('Which laptop?', 'Mac'), ('T-shirt size', 'S')]
+
+
+def test_wrong_forms_for_one_person_are_refused(hr, offered):
+    form, other = template(hr[1], 'Documents'), template(hr[1], 'Personal details')
+    values = {'application_id': str(offered(step='accepted')), 'company_name': 'ananya.rao'}
+    start = lambda *forms: send(hr[1], 'post', HR, {**values, 'forms': forms}).status_code  # noqa: E731
+    assert start({}) == 422 and start({'name': 'x'}) == 422 and start({'id': form['id'], 'questions': [QUESTION]}) == 422
+    assert start({'name': 'x', 'questions': []}) == 422 and start({'name': 'x', 'questions': [{**QUESTION, 'choices': ['S']}]}) == 400
+    assert start({'id': form['id'], 'name': 'x', 'questions': other['questions'][:1]}) == 409  # Questions of another form.
+    assert start({'id': form['id']}, {'name': 'documents', 'questions': [QUESTION]}) == 400
+    assert count('onboardings') == 0 and count('onboarding_forms') == 3
+
+
+def test_wrong_templates_are_refused(hr):
+    form, other = template(hr[1], 'Documents'), template(hr[1], 'Personal details')
+    path = f"{HR}forms/{form['id']}/"
+    save = lambda **values: send(hr[1], 'put', path, {'name': 'Documents', 'questions': form['questions'], **values}).status_code  # noqa: E731
+    assert save(name='personal DETAILS') == 409 and save(name=' ') == 422 and save(questions=[]) == 422
+    assert save(questions=[{**form['questions'][0], 'kind': 'text'}]) == 400
+    assert save(questions=other['questions'][:1]) == 409  # A question of another form.
+    assert save(questions=[{**QUESTION, 'choices': ['S', 'S']}]) == 400
+    assert template(hr[1], 'Documents') == form
+    assert send(hr[1], 'put', f'{HR}forms/{uuid4()}/', {'name': 'x', 'questions': [QUESTION]}).status_code == 404
+
+
+def test_somebody_needs_at_least_one_form_and_no_removed_one(hr, offered):
+    values = {'application_id': str(offered(step='accepted')), 'company_name': 'ananya.rao'}
+    ids = forms_of(hr[1])
+    assert send(hr[1], 'post', HR, values).status_code == 422 and send(hr[1], 'post', HR, {**values, 'forms': []}).status_code == 422
+    assert send(hr[1], 'post', HR, {**values, 'forms': [ids[0], ids[0]]}).status_code == 409
+    assert hr[1].delete(f"{HR}forms/{ids[0]['id']}/").status_code == 204
+    assert send(hr[1], 'post', HR, {**values, 'forms': ids}).status_code == 409 and count('onboardings') == 0
+    assert send(hr[1], 'post', HR, {**values, 'forms': ids[1:]}).status_code == 200
+
+
+def test_templates_need_the_access(staff):
+    client = staff(role='admin')[1]
+    assert client.get(HR + 'forms/').status_code == 403
+    assert send(client, 'post', HR + 'forms/', {'name': 'x', 'questions': [QUESTION]}).status_code == 403
+    assert client.delete(f'{HR}forms/{uuid4()}/').status_code == 403
 
 
 def test_production_shows_nothing_until_the_switch_is_on(hr, offered, settings):
+    application, ids = offered(step='accepted'), forms_of(hr[1])
     settings.ONBOARDING_MODE = 'off'
-    application = offered(step='accepted')
     assert 'onboarding.manage' not in hr[1].get('/api/v1/me/').json()['permissions']
     assert hr[1].get(HR).status_code == 404
-    assert send(hr[1], 'post', HR, {'application_id': str(application), 'company_name': 'a', 'is_experienced': False}).status_code == 404
+    assert send(hr[1], 'post', HR, {'application_id': str(application), 'company_name': 'a', 'forms': ids}).status_code == 404
     assert count('onboardings') == 0

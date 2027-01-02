@@ -69,13 +69,22 @@ def offered(hr, boss):
     return make
 
 
+def forms_of(client, *names):
+    """The templates with these names, or the ones that are chosen by themselves."""
+    return [{'id': form['id']} for form in client.get(HR + 'forms/').json() if (form['name'] in names if names else form['is_default'])]
+
+
+ALL_FORMS = ('Personal details', 'Documents', 'Previous employment')
+
+
 @pytest.fixture
 def begin(hr, offered, boss):
     """HR presses Start onboarding on somebody who accepted. Returns the application and the answer."""
-    def make(client=None, name='Ananya Rao', email='ananya@mail.example', application=None, **values):
+    def make(client=None, name='Ananya Rao', email='ananya@mail.example', application=None, names=(), **values):
         application = application or offered(name=name, email=email, step='accepted')
         response = send(client or hr[1], 'post', HR, {
-            'application_id': str(application), 'company_name': '.'.join(name.lower().split()), 'is_experienced': False, 'manager_id': str(boss),
+            'application_id': str(application), 'company_name': '.'.join(name.lower().split()), 'forms': forms_of(hr[1], *names),
+            'manager_id': str(boss),
             'joining_on': (today() + timedelta(days=30)).isoformat(), **values})
         assert response.status_code == 200, response.content
         return application, response.json()

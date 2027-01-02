@@ -33,19 +33,20 @@ Paths that change something answer `{joiner, would}`; `would` is always empty in
 | Path | What it does |
 |---|---|
 | `GET /` | Everybody, and `to_start`: people who accepted an offer and were not started yet |
-| `POST /` | Start somebody, with `application_id` or with name, job title and private email. `create_google` is false when HR makes the Google account by hand |
+| `POST /` | Start somebody, with `application_id` or with name, job title and private email. `create_google` is false when HR makes the Google account by hand. `forms` are the forms this person gets, in that order, at least one: `{id}` for a template as it is, or `{id, name, questions}` for this person only. The template stays as it is; `id` is null for a form that comes from no template |
 | `GET /setup/?application_id=` | Teams, and what the pop-up fills in for this candidate |
 | `GET /address/?name=` or `?full_name=` | Is this company address free, or a free one for this name |
-| `GET`, `PUT /form/` | The questions of both forms, by `section` (`details` or `documents`). Forms that were already sent keep theirs. Questions with `fills` go into the employee record |
+| `GET`, `POST /forms/` | The form templates with their questions, or a new one: `name`, `is_default` (chosen already when HR starts somebody) and `questions`. A question of `kind` `file` asks for files, every other kind for text |
+| `PUT`, `DELETE /forms/{id}/` | Change or delete a template. Forms that were already sent keep their questions. `fills` in the answer names the field of the employee record. The backend finds it by the name of the question (`RECORD` in `services/forms.py`), and a renamed question can lose it. When two chosen forms ask for the same field, the new joiner is asked once |
 | `GET`, `PATCH /{id}/` | One person with answers. A new private email makes the old link useless |
 | `POST /{id}/send/` | The first email again, with a new link. Also a new first password when the old one was seen and nobody has signed in yet |
 | `POST /{id}/practice-link/` | The address of the sign-in page. Practice only |
 | `POST /{id}/check/` | `answer_ids`, `state` (`ok`, `again`, `open`) and a `reason` for `again`. After `done` only for uploaded documents; `again` then tells the employee at once |
-| `POST /{id}/send-back/` | Opens only the answers marked `again` |
+| `POST /{id}/send-back/` | Opens only the answers marked `again`. `would` is empty here: the page of the new joiner asks for them |
 | `POST /{id}/verify/` | Everything is checked: make the employee record and open the intranet. `joining_on` when it is not known yet |
 | `POST /{id}/try-again/` | After `needs_help`. `google_by_hand` when HR made the Google account, `company_name` for another address |
 | `POST /{id}/stop/` | Does not join. For people from the ATS, use `did_not_join` there |
-| `GET /employees/{employee_id}/` | Documents of somebody who works here, for the person page |
+| `GET /employees/{employee_id}/` | Documents of somebody who works here, and `answers` that have no field in the employee record, for the person page |
 | `GET /files/{id}/` | One decrypted document. Every opening is in the audit trail |
 
 Applications carry `onboarding_id` and `onboarding_status`.
@@ -63,7 +64,7 @@ With the normal company sign-in, and only while `is_joining` is true.
 | `GET /` | Status, and the answers while the forms are open. After sending it returns no answers any more |
 | `PATCH /answers/{id}/` | `value`, or `later_on` for a document that may come later |
 | `POST /answers/{id}/files/`, `DELETE /answers/{id}/files/{file}/` | PDF, JPG or PNG up to 5 MB. Files can be replaced, never downloaded |
-| `POST /submit/` | Send both forms, with the version of the notice they agreed to |
+| `POST /submit/` | Send all forms, with the version of the notice they agreed to |
 
 ## After the verification: `/api/v1/my-documents/`
 

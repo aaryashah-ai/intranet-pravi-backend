@@ -1,4 +1,4 @@
-"""What a new joiner does after signing in: fill in the two forms, send them, wait for HR."""
+"""What a new joiner does after signing in: fill in the forms, send them, wait for HR."""
 import re
 from datetime import date, timedelta
 
@@ -43,7 +43,7 @@ def forms(user):
 
 
 def seen(row, status):
-    return {**{key: row[key] for key in ('id', 'section', 'fills', 'label', 'help', 'kind', 'choices', 'is_required', 'may_come_later',
+    return {**{key: row[key] for key in ('id', 'form', 'fills', 'label', 'help', 'kind', 'choices', 'is_required', 'may_come_later',
                                          'max_files', 'value', 'later_on', 'reason', 'files')},
             'can_change': can_change(row, status), 'is_corrected': is_corrected(row)}
 
@@ -153,7 +153,8 @@ def submit(user, *, notice_version):
         queries.reopen_corrected(user.joining_id)
         queries.update(user.joining_id, status='to_verify', submitted_at=now, notice_version=notice_version, notice_at=now)
         audit(user.id, 'submitted', user.joining_id)
-        emails.tell_hr(person, 'A new joiner sent the onboarding forms', f'submitted:{now:%Y%m%d%H%M%S}')
+        what = 'the corrected details' if person['status'] == 'sent_back' else 'their details'
+        emails.tell_hr(person, f"{person['full_name']} sent {what} for verification", f'submitted:{now:%Y%m%d%H%M%S%f}')
     return {'status': 'to_verify'}
 
 

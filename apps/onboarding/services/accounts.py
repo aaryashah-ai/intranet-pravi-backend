@@ -1,4 +1,4 @@
-"""The company account of a new joiner: first Google, then a login that opens only their two forms.
+"""The company account of a new joiner: first Google, then a login that opens only their forms.
 
 In live mode a job does this, because Google can be slow or refuse. Every step can be repeated: Google recognises our own reference,
 and the second step is one database transaction.
@@ -59,7 +59,7 @@ def practice_accounts(actor, person):
     return [
         emails.would('Google account would not be created', f"{person['company_email']}: you make it in the Google Admin console")
         if person['google_by_hand'] else emails.would('Google account would be created', person['company_email']),
-        emails.would('Intranet login created, for the two forms only', person['company_email']),
+        emails.would('Intranet login created, for the forms only', person['company_email']),
         emails.would_email(person, 'form'),
     ]
 
@@ -142,7 +142,7 @@ def finish(onboarding_id):
 def ask_for_help(person, problem):
     queries.update(person['id'], status='needs_help', problem=problem, lease_until=None)
     audit(None, 'needs_help', person['id'], problem=problem.split(':')[0])
-    emails.tell_hr(person, 'The account of a new joiner needs your help', f"help:{timezone.now():%Y%m%d%H%M%S}")
+    emails.tell_hr(person, f"The account of {person['full_name']} needs your help", f"help:{timezone.now():%Y%m%d%H%M%S}")
 
 
 def close_due():

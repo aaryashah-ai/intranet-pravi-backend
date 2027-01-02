@@ -8,7 +8,7 @@ from apps.common.tests.test_database_roles import become  # noqa: F401
 from apps.onboarding.services import upkeep
 from apps.onboarding.services.accounts import create_due
 from apps.people.services.common import today
-from .conftest import HR, Joiner, pdf, send, verify
+from .conftest import ALL_FORMS, HR, Joiner, pdf, send, verify
 from .test_live import mail
 
 pytestmark = pytest.mark.django_db
@@ -37,7 +37,7 @@ def promise(joiner):
 @pytest.fixture
 def working(hr, begin):
     """Somebody experienced who was verified while the relieving letter is still missing."""
-    started = begin(is_experienced=True)[1]['joiner']
+    started = begin(names=ALL_FORMS)[1]['joiner']
     joiner = Joiner(started['id'])
     letter = promise(joiner)
     joiner.fill_details()
@@ -90,7 +90,7 @@ def test_all_of_hr_takes_over_when_somebody_leaves(hr, staff, begin):
     joiner = Joiner(started['id'])
     joiner.fill()
     joiner.submit()
-    assert told(colleague.id) == ['A new joiner sent the onboarding forms'] and told(hr[0].id) == []
+    assert told(colleague.id) == ['Ananya Rao sent their details for verification'] and told(hr[0].id) == []
     # Whoever works on it first is in charge from then on.
     third = staff()
     answer = client.get(f"{HR}{started['id']}/").json()['answers'][0]
@@ -119,7 +119,7 @@ def test_a_promised_document_is_uploaded_and_checked_after_the_start(working, hr
 
     saved = upload(joiner, letter)
     assert saved.status_code == 200 and saved.json()['state'] == 'open' and saved.json()['later_on'] is None
-    assert list(todo(hr[1])) == ['onboarding_document'] and 'Somebody uploaded a document that you waited for' in told(hr[0].id)
+    assert list(todo(hr[1])) == ['onboarding_document'] and any(title.startswith('Ananya Rao uploaded a document: ') for title in told(hr[0].id))
 
     path = f"{HR}{started['id']}/check/"
     assert send(hr[1], 'post', path, {'answer_ids': [letter['id']], 'state': 'again', 'reason': 'Blurred'}).status_code == 200
@@ -155,7 +155,7 @@ def test_documents_are_for_their_owner_and_hr_only(working, hr, staff, begin):
     assert len(hr[1].get(f'{HR}employees/{employee}/').json()['documents']) == len(joiner.client.get(MINE).json())
     assert stranger.get(f'{HR}employees/{employee}/').status_code == 403
     hired_before = fetch_one('SELECT id FROM employees WHERE id<>%s', (employee,))['id']
-    assert hr[1].get(f'{HR}employees/{hired_before}/').json() == {'onboarding_id': None, 'documents': []}
+    assert hr[1].get(f'{HR}employees/{hired_before}/').json() == {'onboarding_id': None, 'documents': [], 'answers': []}
 
 
 def test_documents_with_the_website_role(become, working, hr):  # noqa: F811
@@ -172,7 +172,7 @@ def test_nobody_has_documents_while_onboarding_is_off(working, settings):
 
 
 def test_a_promised_document_is_asked_for_once(live, hr, begin, become):  # noqa: F811
-    started = begin(is_experienced=True)[1]['joiner']
+    started = begin(names=ALL_FORMS)[1]['joiner']
     create_due()
     joiner = Joiner(started['id'])
     letter = promise(joiner)
