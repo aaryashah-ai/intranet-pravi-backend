@@ -552,12 +552,13 @@ def test_the_list_of_rounds_takes_as_many_queries_for_many_people(setup_intervie
     schedule(admin,data)
     with CaptureQueriesContext(connection) as one:
         assert admin[1].get(BASE+'interviews/').json()['total']==1
+        queries=len(one)  # Every request starts the count again.
     for number in range(2,5):
         _,application=submit(email=f'person{number}@example.com')
         to_schedule(application)
         schedule(admin,{**data,'application':application},starts_at=(timezone.now()+timedelta(days=number*3)).isoformat(),
                  ends_at=(timezone.now()+timedelta(days=number*3,hours=1)).isoformat())
-    with django_assert_num_queries(len(one)):
+    with django_assert_num_queries(queries):
         page=admin[1].get(BASE+'interviews/',{'limit':3}).json()
     assert page['total']==4 and len(page['items'])==3
     # People who are past the interviews are left out.
