@@ -3,6 +3,7 @@ from ninja import Schema
 from ninja.errors import HttpError
 from pydantic import Field
 
+from apps.common import permissions as P
 from apps.assistant.tools.registry import Result, tool
 from apps.common.authorization import has_permission
 from apps.people.queries import employees
@@ -44,5 +45,5 @@ def find_people(actor, params):
          'manager': names.get(row['manager_id']), 'is_this_person': row['user_id'] == actor.id,
          'reports': [person['name'] for person in everyone if person['manager_id'] == row['id']][:FEW]} for row in found[:FEW]]},
         # The page of one person is only for people who manage records.
-        sources=[{'label': row['name'], 'href': f"/people/{row['id']}"} for row in found[:3]] if has_permission(actor, 'people.manage')
+        sources=[{'label': row['name'], 'href': f"/people/{row['id']}"} for row in found[:3]] if has_permission(actor, P.PEOPLE_READ)
         else [{'label': 'Teams', 'href': '/people/teams'}])

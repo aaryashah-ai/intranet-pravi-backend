@@ -245,3 +245,16 @@ mutation services while already holding leave/employee balance row locks.
 No migration is required beyond 0003. This phase uses existing tables. Google credentials,
 the real company domain, live browser testing and staging acceptance remain environment/
 integration work; these APIs do not bypass Google login to make local development easier.
+
+## Permissions: See, Add, Change and Remove
+
+Since 2 January 2027 a permission is `area.action`, such as `jobs.update`. The actions are `read`, `create`, `update` and `delete`. The full list, what each
+endpoint needs and why are in [CRUD_ACCESS_PLAN.md](CRUD_ACCESS_PLAN.md). In code they are constants in [permissions.py](../apps/common/permissions.py).
+Where this page or another names an older key such as `people.manage`, read its parts from the table in section 5.1 of that plan.
+
+- `GET /permissions/` returns `area`, `area_name`, `section`, `action`, `needs` and `is_old` for each, in the order of the grid.
+- Every tick needs See in the same area, and some need another area too (`needs`). A change that leaves one out is refused.
+- Closing a job, retiring a team or department, switching an email template off and setting a last working day need **Remove**, also when sent with `PATCH`.
+- Without `personal_details.read` an employee record comes with its personal fields empty and `private_hidden: true`.
+- **Until the old permissions are removed**, both kinds are stored. An old key sent to the API stands for all its parts, and an old one is held only while
+  all its parts are. `manage.py check_permission_split` lists anything that does not match; it should list nothing.

@@ -7,6 +7,7 @@ import pytest
 from django.test import Client
 from ninja.errors import HttpError
 
+from apps.common import permissions as P
 from apps.common.db.queries import execute, fetch_all, fetch_one
 from apps.common.tests.test_authentication import login_session
 from apps.hrms.services import accrual, approvals, escalation, ledger, requests, withdrawals
@@ -39,9 +40,10 @@ def people(settings):
 @pytest.fixture
 def admin():
     owner = _make_user(email='owner@example.test', name='Owner', role='super_admin')
-    for key in ('people.manage', 'departments.manage'):
+    powers = P.expand({'people.manage', 'departments.manage'})
+    for key in powers:
         execute(GRANT, (owner.id, owner.id, key))
-    return owner.__class__(owner.id, owner.email, owner.name, owner.role, frozenset({'people.manage', 'departments.manage'}))
+    return owner.__class__(owner.id, owner.email, owner.name, owner.role, frozenset(powers))
 
 
 def browser(user):

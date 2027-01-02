@@ -7,6 +7,7 @@ from django.http import StreamingHttpResponse
 from ninja import Query, Router, Status
 from ninja.errors import HttpError
 
+from apps.common import permissions as P
 from apps.assistant.api.schemas import (
     AnswerIn, ChatIn, ConfirmIn, ConversationOut, OptionOut, RatingIn, StartedOut, StatusOut, TaskCardOut,
     TaskIn, UsageOut,
@@ -120,5 +121,5 @@ def rate(request, message_id: UUID, payload: RatingIn):
 @with_rls
 def read_usage(request):
     """How often it is used. Never who asked what."""
-    require_permission(request.auth, 'ai.manage')
+    require_permission(request.auth, P.ASSISTANT_USAGE_READ)
     return {'days': usage.by_day(), 'tools': usage.by_tool()}

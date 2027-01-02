@@ -1,9 +1,10 @@
 """How to do something in the intranet. Only pages this person can open."""
 from ninja import Schema
 
+from apps.common import permissions as P
 from apps.assistant.tools.registry import Result, anyone, tool, with_any
 
-HIRING = with_any('candidates.manage', 'reviews.do', 'interviews.take', 'interviews.schedule', 'jobs.manage')
+HIRING = with_any(P.CANDIDATES_READ, P.REVIEW, P.INTERVIEW, P.INTERVIEWS_READ, P.JOBS_READ)
 GUIDE = (
     (anyone, 'Ask for leave, add a certificate, cancel or withdraw leave, see the balance and history', '/leave/overview',
      'Choose "Request leave". Documents such as a medical certificate are added in that form. Open a request to cancel or withdraw it.'),
@@ -13,11 +14,11 @@ GUIDE = (
     (HIRING, 'See what waits for you in hiring', '/recruitment', 'Every line opens the candidate or the job.'),
     (HIRING, 'Work on the candidates of a job', '/recruitment/jobs',
      'Open a job, choose a step, and open a candidate. The next action is at the bottom of their panel.'),
-    (with_any('candidates.manage'), 'Find any candidate', '/recruitment/candidates', 'Search by name or the whole email address.'),
-    (with_any('forms.edit'), 'Change the questions of feedback forms', '/recruitment/feedback-forms', 'Changes count for interviews booked later.'),
-    (with_any('jobs.manage'), 'Create a job or change its description', '/recruitment/jobs', 'Choose "New job", or open a job and edit it.'),
-    (with_any('leave.manage'), 'Change leave rules, holidays and kinds of leave', '/leave/config', 'Only on that page, never through the assistant.'),
-    (with_any('people.manage'), 'Add people, change roles or access, or deactivate somebody', '/people', 'Only on that page, never through the assistant.'),
+    (with_any(P.CANDIDATES_READ), 'Find any candidate', '/recruitment/candidates', 'Search by name or the whole email address.'),
+    (with_any(P.FEEDBACK_FORMS_UPDATE), 'Change the questions of feedback forms', '/recruitment/feedback-forms', 'Changes count for interviews booked later.'),
+    (with_any(P.JOBS_CREATE, P.JOBS_UPDATE), 'Create a job or change its description', '/recruitment/jobs', 'Choose "New job", or open a job and edit it.'),
+    (with_any(P.POLICY_UPDATE, P.HOLIDAYS_CREATE, P.HOLIDAYS_UPDATE), 'Change leave rules, holidays and kinds of leave', '/leave/config', 'Only on that page, never through the assistant.'),
+    (with_any(P.PEOPLE_CREATE, P.PEOPLE_UPDATE, P.PEOPLE_DELETE), 'Add people, change roles or access, or deactivate somebody', '/people', 'Only on that page, never through the assistant.'),
 )
 
 

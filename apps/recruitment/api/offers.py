@@ -1,5 +1,6 @@
 from uuid import UUID
 from ninja import Router, Status
+from apps.common import permissions as P
 from apps.common.authorization import require_permission
 from apps.common.db.rls import with_rls
 from apps.people.services.common import found
@@ -14,7 +15,7 @@ router = Router(tags=['offers'])
 
 @router.get('/applications/{application_id}/offer-calls/', response=list[OfferCallOut])
 def offer_calls(request, application_id: UUID):
-    require_permission(request.auth, 'candidates.manage')
+    require_permission(request.auth, P.OFFERS_READ)
     found(applications.get(request.auth, application_id), 'Application')
     return queries.calls(application_id)
 

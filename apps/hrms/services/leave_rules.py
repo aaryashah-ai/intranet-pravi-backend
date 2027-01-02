@@ -15,14 +15,14 @@ import re
 from calendar import monthrange
 from zoneinfo import ZoneInfo
 
+from apps.common import permissions as P
+
 IST = ZoneInfo("Asia/Kolkata")
 UTC = ZoneInfo("UTC")
-LEAVE_MANAGE_PERMISSION = "leave.manage"
-LEAVE_VIEW_PERMISSION = "leave.view"
-LEAVE_REQUESTS_PERMISSION = "leave.requests"  # See everyone's requests. leave.approve decides them.
-LEAVE_APPROVE_PERMISSION = "leave.approve"
-LEAVE_TYPES_PERMISSION = "leave.types"
-HOLIDAYS_MANAGE_PERMISSION = "holidays.manage"
+LEAVE_MANAGE_PERMISSION = P.BALANCES_UPDATE
+LEAVE_VIEW_PERMISSION = P.BALANCES_READ
+LEAVE_REQUESTS_PERMISSION = P.LEAVE_REQUESTS_READ  # See everyone's requests. LEAVE_APPROVE decides them.
+LEAVE_APPROVE_PERMISSION = P.LEAVE_APPROVE
 
 TWO_DP = Decimal("0.01")
 HALF_DAY = Decimal("0.5")

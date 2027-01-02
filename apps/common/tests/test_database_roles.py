@@ -11,6 +11,7 @@ from django.core.management import call_command
 from django.db import ProgrammingError, transaction
 from ninja.errors import HttpError
 
+from apps.common import permissions as P
 from apps.common.db.queries import execute, fetch_all, fetch_one
 from apps.common.db.rls import rls_context
 from apps.common.services.actors import current_actor
@@ -158,9 +159,9 @@ def test_nobody_withdraws_their_own_approved_leave_in_the_database(become, peopl
 def test_withdrawal_moves_to_a_new_approver_without_leave_access(become, people):
     """A people admin without leave access changes the manager. The new one decides, also if they never saw the leave."""
     admin = _make_user(email='admin@example.test', name='Admin', role='super_admin')
-    admin = replace(admin, permissions=frozenset({'people.manage'}))
+    admin = replace(admin, permissions=frozenset(P.expand({'people.manage'})))
     execute("""INSERT INTO user_permissions (user_id,permission_id,granted_by)
-        SELECT %s,id,%s FROM permissions WHERE key='people.manage'""", (admin.id, admin.id))
+        SELECT %s,id,%s FROM permissions WHERE key=ANY(%s)""", (admin.id, admin.id, list(P.expand({'people.manage'}))))
     become('pravi_app')
     created = submit(people['employee'])
     with rls_context(people['manager'].id):
@@ -211,9 +212,9 @@ def test_absent_manager_still_escalates_without_exposing_their_leave(become, peo
 
 def test_people_admin_without_leave_access_moves_only_pending_requests(become, people):
     admin = _make_user(email='admin@example.test', name='Admin', role='super_admin')
-    admin = replace(admin, permissions=frozenset({'people.manage'}))
+    admin = replace(admin, permissions=frozenset(P.expand({'people.manage'})))
     execute("""INSERT INTO user_permissions (user_id,permission_id,granted_by)
-        SELECT %s,id,%s FROM permissions WHERE key='people.manage'""", (admin.id, admin.id))
+        SELECT %s,id,%s FROM permissions WHERE key=ANY(%s)""", (admin.id, admin.id, list(P.expand({'people.manage'}))))
     become('pravi_app')
     created = submit(people['employee'])
     fetch_one("SELECT set_config('app.current_user_id','',true)")  # The people pages set no leave context.
@@ -325,11 +326,12 @@ def test_created_roles_and_the_team_tree_as_the_application_role(become, people,
     role = roles.create_role(owner, name='Viewer', description='', permissions=['leave.requests'])
     person = create_person(owner, email='v@example.test', name='V', role='employee', permissions={}, custom_role_id=role['id'])
     roles.patch_role(owner, role['id'], {'permissions': ['leave.requests', 'leave.approve']})
-    held = "SELECT COUNT(*) AS n FROM user_permissions WHERE user_id=%s"
+    held = """SELECT COUNT(*) AS n FROM user_permissions up JOIN permissions p ON p.id=up.permission_id
+        WHERE up.user_id=%s AND NOT p.is_old"""
     assert fetch_one(held, (person['id'],))['n'] == 2
     patch_user(owner, person['id'], {'custom_role_id': None})
     roles.delete_role(owner, role['id'])
-    assert roles.patch_built_in_role(owner, 'employee', ['reviews.do'])['permissions'] == ['reviews.do']
+    assert roles.patch_built_in_role(owner, 'employee', ['reviews.do'])['permissions'] == sorted(P.expand(['reviews.do']))
     assert fetch_one(held, (person['id'],))['n'] == 1
     roles.patch_built_in_role(owner, 'employee', [])
     assert fetch_one(held, (person['id'],))['n'] == 0
@@ -341,9 +343,9 @@ def test_created_roles_and_the_team_tree_as_the_application_role(become, people,
 
 def test_birthday_leave_is_credited_but_not_requested_as_the_application_role(become, people):
     owner = _make_user(email='owner@example.test', name='Owner', role='super_admin')
-    owner = replace(owner, permissions=frozenset({'people.manage'}))
+    owner = replace(owner, permissions=frozenset(P.expand({'people.manage'})))
     execute("""INSERT INTO user_permissions (user_id,permission_id,granted_by)
-        SELECT %s,id,%s FROM permissions WHERE key='people.manage'""", (owner.id, owner.id))
+        SELECT %s,id,%s FROM permissions WHERE key=ANY(%s)""", (owner.id, owner.id, list(P.expand({'people.manage'}))))
     day = _next_weekday(date(today_ist().year + 1, 6, 9))
     become('pravi_app')
     patch_employee(owner, people['ids']['employee'], {'date_of_birth': day.replace(year=1995)})

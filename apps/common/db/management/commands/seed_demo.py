@@ -12,6 +12,7 @@ from ninja.errors import HttpError
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
+from apps.common import permissions as P
 from apps.common.db.queries import execute, fetch_all, fetch_one
 from apps.common.services.actors import current_actor
 from apps.common.services.audit import audited_transaction
@@ -234,7 +235,7 @@ class Command(BaseCommand):
             else:
                 self.users[login] = create_person(
                     self.owner, email=f'demo.{login}@{domain}', name=name, role=role,
-                    permissions={'reviews.do': True, 'interviews.take': True} if login in REVIEWERS else {},
+                    permissions={P.REVIEW: True, P.INTERVIEW: True} if login in REVIEWERS else {},
                     employee=employee)['id']
             self.employees[login] = fetch_one('SELECT id FROM employees WHERE user_id = %s', (self.users[login],))['id']
         for name, head in DEPARTMENTS.items():

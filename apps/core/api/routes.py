@@ -33,7 +33,8 @@ def current_user(request, response: HttpResponse):
         "role": user.role,
         "is_joining": user.joining_id is not None,
         # Nobody sees the menu entry of something that is switched off.
-        "permissions": sorted(user.permissions - (frozenset() if onboarding_on() else {"onboarding.manage"})),
+        "permissions": sorted(user.permissions - (frozenset() if onboarding_on() else {key for key in user.permissions
+                                             if key.startswith(("onboarding", "joiner_verification"))})),
     }
 
 

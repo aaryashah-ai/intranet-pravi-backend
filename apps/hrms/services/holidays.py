@@ -7,11 +7,12 @@ from uuid import UUID
 
 from ninja.errors import HttpError
 
+from apps.common import permissions as P
 from apps.common.authentication import AuthenticatedUser
 from apps.common.authorization import require_permission
 from apps.common.services.audit import audited_transaction, record_event
 from apps.hrms.queries import holidays as holiday_queries
-from apps.hrms.services.leave_rules import HOLIDAYS_MANAGE_PERMISSION, today_ist
+from apps.hrms.services.leave_rules import today_ist
 
 
 def list_holidays(*, year: int | None = None, from_day: date | None = None, to_day: date | None = None) -> list[dict]:
@@ -29,7 +30,7 @@ def require_open_year(day: date) -> None:
 
 @audited_transaction
 def create_holiday(actor: AuthenticatedUser, *, day: date, name: str) -> dict:
-    require_permission(actor, HOLIDAYS_MANAGE_PERMISSION)
+    require_permission(actor, P.HOLIDAYS_CREATE)
     cleaned_name = name.strip()
     if not cleaned_name:
         raise HttpError(400, "Holiday name is required")
@@ -52,7 +53,7 @@ def create_holiday(actor: AuthenticatedUser, *, day: date, name: str) -> dict:
 
 @audited_transaction
 def update_holiday(actor: AuthenticatedUser, *, holiday_id: UUID, day: date, name: str) -> dict:
-    require_permission(actor, HOLIDAYS_MANAGE_PERMISSION)
+    require_permission(actor, P.HOLIDAYS_UPDATE)
     cleaned_name = name.strip()
     if not cleaned_name:
         raise HttpError(400, "Holiday name is required")
@@ -83,7 +84,7 @@ def update_holiday(actor: AuthenticatedUser, *, holiday_id: UUID, day: date, nam
 
 @audited_transaction
 def delete_holiday(actor: AuthenticatedUser, *, holiday_id: UUID) -> None:
-    require_permission(actor, HOLIDAYS_MANAGE_PERMISSION)
+    require_permission(actor, P.HOLIDAYS_DELETE)
     deleted = holiday_queries.delete_holiday(holiday_id)
     if deleted is None:
         raise HttpError(404, "Holiday not found")

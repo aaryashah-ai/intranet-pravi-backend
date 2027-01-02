@@ -21,7 +21,7 @@ def lines(user_id, stands_in, practice, today):
                 FROM onboarding_answers x WHERE x.onboarding_id=o.id AND x.kind='file') late ON o.status='done' AND l.is_active
             WHERE o.is_practice=%(practice)s AND o.status NOT IN ('creating','stopped') AND (o.hr_id=%(me)s OR (%(stands_in)s AND NOT EXISTS (
                 SELECT 1 FROM users u JOIN user_permissions up ON up.user_id=u.id JOIN permissions p ON p.id=up.permission_id
-                WHERE u.id=o.hr_id AND u.is_active AND p.key='onboarding.manage')))) work
+                WHERE u.id=o.hr_id AND u.is_active AND p.key='onboarding.update')))) work
         WHERE kind IS NOT NULL GROUP BY kind""", {'today': today, 'me': user_id, 'stands_in': stands_in, 'practice': practice})
 
 

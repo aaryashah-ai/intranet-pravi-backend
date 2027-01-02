@@ -4,6 +4,7 @@ from uuid import UUID
 
 from django.core.management.base import BaseCommand, CommandError
 
+from apps.common import permissions as P
 from apps.common.db.queries import fetch_one
 from apps.hrms.services.accrual import credit_due, run_leave_credit
 
@@ -35,7 +36,7 @@ class _SystemActor:
         self.email = ""
         self.name = "System Job"
         self.role = "super_admin"
-        self.permissions = frozenset({"leave.manage"})
+        self.permissions = frozenset({P.BALANCES_UPDATE})
 
 
 class Command(BaseCommand):

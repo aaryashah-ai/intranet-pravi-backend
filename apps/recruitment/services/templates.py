@@ -1,5 +1,6 @@
 import re
 from ninja.errors import HttpError
+from apps.common import permissions as P
 from apps.common.authorization import has_permission, require_permission
 from apps.common.queries.messaging import enqueue
 from apps.common.services.audit import record_event
@@ -43,9 +44,9 @@ def values_for(actor, application, subject, body, given):
 
 
 def catalog(actor):
-    if not (has_permission(actor, 'templates.edit') or has_permission(actor, 'candidates.manage')):
+    if not (has_permission(actor, P.TEMPLATES_READ) or has_permission(actor, P.CANDIDATES_UPDATE)):
         raise HttpError(403, 'Permission denied')
-    return queries.page(active_only=not has_permission(actor, 'templates.edit'))
+    return queries.page(active_only=not has_permission(actor, P.TEMPLATES_READ))
 
 
 def audit(actor, template_id, changes):
@@ -56,7 +57,7 @@ def audit(actor, template_id, changes):
 @write_transaction
 def create(actor, values):
     actor = current_actor(actor)
-    require_permission(actor, 'templates.edit')
+    require_permission(actor, P.TEMPLATES_CREATE)
     validate_text(values['subject'], values['body'])
     result = queries.create(values, actor.id)
     audit(actor, result['id'], values)
@@ -66,9 +67,15 @@ def create(actor, values):
 @write_transaction
 def patch(actor, template_id, changes):
     actor = current_actor(actor)
-    require_permission(actor, 'templates.edit')
+    require_permission(actor, P.TEMPLATES_READ)
     nonnull(changes, ('name', 'subject', 'body', 'is_active'))
     old = found(queries.get(template_id), 'Template')
+    # Switching a template off, and on again, is removing it. Everything else is changing it.
+    switching = 'is_active' in changes and changes['is_active'] != old['is_active']
+    if switching:
+        require_permission(actor, P.TEMPLATES_DELETE)
+    if not switching or any(key != 'is_active' and value != old.get(key) for key, value in changes.items()):
+        require_permission(actor, P.TEMPLATES_UPDATE)
     values = {**old, **changes}
     validate_text(values['subject'], values['body'])
     changed = [key for key in changes if changes[key] != old[key]]
@@ -110,7 +117,7 @@ def queue_on_hold(actor, application_id, payload):
 def _queue(kind, actor, application_id, payload):
     step, template_kind, only_for = KINDS[kind]
     actor = current_actor(actor)
-    require_permission(actor, 'candidates.manage')
+    require_permission(actor, P.CANDIDATES_UPDATE)
     application = found(applications.get(actor, application_id), 'Application')
     locked = workflow.lock_application(application_id)
     def run():

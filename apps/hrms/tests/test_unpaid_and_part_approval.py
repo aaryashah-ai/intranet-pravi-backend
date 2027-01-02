@@ -6,6 +6,7 @@ import pytest
 from django.db import DatabaseError, connection, transaction
 from django.db.migrations.loader import MigrationLoader
 
+from apps.common import permissions as P
 from apps.common.db.queries import execute, fetch_all, fetch_one
 from apps.common.db.rls import rls_context
 from apps.common.services.actors import current_actor
@@ -204,7 +205,7 @@ def test_it_all_works_with_the_restricted_database_role(people, monday, become):
         # HR changes a balance without seeing requests, and what waits is still counted again.
         request_id = want(people, monday, 5, accept=3)
     execute('RESET ROLE')
-    execute("DELETE FROM user_permissions WHERE user_id=%s AND permission_id IN (SELECT id FROM permissions WHERE key IN ('leave.requests','leave.approve'))", (people['hr'].id,))
+    execute("DELETE FROM user_permissions WHERE user_id=%s AND permission_id IN (SELECT id FROM permissions WHERE key IN ('leave.requests','leave.approve','leave_requests.read','leave_approvals.update'))", (people['hr'].id,))
     become('pravi_app')
     with rls_context(people['hr'].id):
         ledger.create_correction(current_actor(people['hr']), employee_id=people['ids']['employee'], days=Decimal(2), note='x')
@@ -218,7 +219,7 @@ def test_it_all_works_with_the_restricted_database_role(people, monday, become):
 def owner(people):  # noqa: F811
     def make(name, days=10):
         user = _make_user(email=f'{name}@example.test', name=name, role='super_admin')
-        for key in ('leave.manage', 'leave.requests', 'leave.approve'):
+        for key in P.expand({'leave.manage', 'leave.requests', 'leave.approve'}):
             execute(GRANT, (user.id, user.id, key))
         people[name], people['ids'][name] = current_actor(user), _make_employee(user.id)
         execute('INSERT INTO google_identities (user_id,subject,hosted_domain) VALUES (%s,%s,%s)', (user.id, str(user.id), 'example.test'))

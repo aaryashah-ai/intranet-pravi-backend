@@ -11,7 +11,7 @@ CONTACT = replace(ONBOARDINGS, columns={'contact_email': str})
 OPEN = "('creating','needs_help','sent','to_verify','sent_back')"
 # Whoever started somebody may have left, or lost the access. Then all of HR looks after it.
 IN_CHARGE = """(h.is_active AND EXISTS (SELECT 1 FROM user_permissions hp JOIN permissions p ON p.id=hp.permission_id
-    WHERE hp.user_id=h.id AND p.key='onboarding.manage'))"""
+    WHERE hp.user_id=h.id AND p.key='onboarding.update'))"""
 COLUMNS = f"""o.id,o.application_id,o.is_practice,o.status,o.full_name,o.contact_email_enc,o.contact_email_hmac,o.job_title,
     COALESCE(a.joining_on,o.joining_on) AS joining_on,o.team_id,t.name AS team_name,o.manager_id,mu.name AS manager_name,
     o.due_on,o.hr_id,h.name AS hr_name,h.email AS hr_email,{IN_CHARGE} AS hr_in_charge,o.link_version,o.link_until,o.submitted_at,o.reminders,
@@ -71,7 +71,7 @@ def of_employee(employee_id):
 def stand_ins():
     """All of HR with this access, or the super admins when there is nobody."""
     return [row['id'] for row in fetch_all("""WITH able AS (SELECT u.id,u.role FROM users u JOIN user_permissions up ON up.user_id=u.id
-            JOIN permissions p ON p.id=up.permission_id WHERE u.is_active AND p.key='onboarding.manage' AND u.role IN ('hr','super_admin'))
+            JOIN permissions p ON p.id=up.permission_id WHERE u.is_active AND p.key='onboarding.update' AND u.role IN ('hr','super_admin'))
         SELECT id FROM able WHERE role='hr' OR NOT EXISTS (SELECT 1 FROM able WHERE role='hr') ORDER BY id""")]
 
 

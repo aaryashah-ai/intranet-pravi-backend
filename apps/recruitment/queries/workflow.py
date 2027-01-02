@@ -14,7 +14,7 @@ def reviewer(employee_id, today):
     return fetch_one("""SELECT e.id,e.user_id,u.email FROM employees e JOIN users u ON u.id=e.user_id
         WHERE e.id=%s AND u.is_active AND e.joined_on<=%s AND (e.left_on IS NULL OR e.left_on>%s)
         AND EXISTS (SELECT 1 FROM user_permissions up JOIN permissions p ON p.id=up.permission_id
-            WHERE up.user_id=u.id AND p.key='reviews.do')""", (employee_id, today, today))
+            WHERE up.user_id=u.id AND p.key='my_reviews.update')""", (employee_id, today, today))
 
 
 def lock_application(application_id):
@@ -144,7 +144,7 @@ def overdue(limit):
 def hr_recipients():
     return fetch_all("""SELECT u.id AS user_id,u.email FROM users u WHERE u.is_active
         AND EXISTS (SELECT 1 FROM user_permissions up JOIN permissions p ON p.id=up.permission_id
-            WHERE up.user_id=u.id AND p.key='reviews.assign') ORDER BY u.id""")
+            WHERE up.user_id=u.id AND p.key='review_assignments.create') ORDER BY u.id""")
 
 
 def mark_reminded(review_id):

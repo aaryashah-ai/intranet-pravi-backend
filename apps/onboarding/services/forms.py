@@ -4,6 +4,10 @@ from typing import get_args
 
 from ninja.errors import HttpError
 
+from apps.onboarding.configuration import require_on
+from apps.common.services.actors import current_actor
+from apps.common.authorization import has_permission
+from apps.common import permissions as P
 from apps.common.services.audit import record_event
 from apps.onboarding.queries import forms as queries
 from apps.onboarding.services.common import allowed
@@ -26,14 +30,18 @@ CHANGED = 'Somebody changed the form in the meantime; reload the page'
 
 
 def templates(actor):
-    allowed(actor)
+    """Whoever starts somebody chooses from them, so that needs no access to change them."""
+    actor = current_actor(actor)
+    require_on()
+    if not any(has_permission(actor, key) for key in (P.ONBOARDING_FORMS_READ, P.ONBOARDING_CREATE)):
+        raise HttpError(403, "Permission denied")
     return queries.active()
 
 
 @write_transaction
 def save(actor, form_id, *, name, is_default, questions):
     """A new template without form_id. Returns the template as it is saved."""
-    actor = allowed(actor)
+    actor = allowed(actor, P.ONBOARDING_FORMS_UPDATE if form_id else P.ONBOARDING_FORMS_CREATE)
     old = {row['id']: row for row in found(queries.get(form_id), 'Form')['questions']} if form_id else {}
     rows = prepared(questions, old)
     if queries.name_is_used(name, form_id):
@@ -94,7 +102,7 @@ def checked(row, before):
 @write_transaction
 def remove(actor, form_id):
     """Nobody new gets it. Whoever has it already keeps it."""
-    actor = allowed(actor)
+    actor = allowed(actor, P.ONBOARDING_FORMS_DELETE)
     form = found(queries.get(form_id), 'Form')
     queries.retire(form_id, actor.id)
     audit(actor, 'form_removed', form_id, name=form['name'])

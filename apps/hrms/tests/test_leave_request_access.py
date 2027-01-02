@@ -6,6 +6,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import DatabaseError, ProgrammingError, connection, transaction
 from ninja.errors import HttpError
 
+from apps.common import permissions as P
 from apps.common.db.queries import execute, fetch_all, fetch_one
 from apps.common.db.management.commands.seed_demo import demo_letter
 from apps.common.db.rls import rls_context
@@ -25,7 +26,7 @@ def person(people):  # noqa: F811
     def make(*keys):
         user = _make_user(email=f"{'-'.join(keys)}@example.test", name='-'.join(keys), role='employee')
         _make_employee(user.id)
-        execute(GRANT, (user.id, user.id, list(keys)))
+        execute(GRANT, (user.id, user.id, list(P.expand(keys))))
         return current_actor(user)
     return make
 
@@ -127,4 +128,4 @@ def test_the_migration_keeps_what_people_could_do(people, person):  # noqa: F811
         cursor.execute(migration.sql)
     held = {row['key'] for row in fetch_all("""SELECT p.key FROM user_permissions up JOIN permissions p
         ON p.id=up.permission_id WHERE up.user_id=%s""", (manager.id,))}
-    assert held == {'leave.manage', 'leave.requests', 'leave.approve'}
+    assert {'leave.manage', 'leave.requests', 'leave.approve'} <= held

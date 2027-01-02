@@ -160,7 +160,7 @@ def find_fallback_leave_manager(exclude_employee_id: UUID) -> dict | None:
         JOIN users AS u ON u.id = e.user_id
         JOIN user_permissions AS up ON up.user_id = u.id
         JOIN permissions AS p ON p.id = up.permission_id
-        WHERE p.key = 'leave.approve'
+        WHERE p.key = 'leave_approvals.update'
           AND u.is_active = TRUE
           AND e.left_on IS NULL
           AND e.id <> %s
@@ -187,7 +187,7 @@ def is_active_leave_manager(employee_id: UUID) -> bool:
         JOIN user_permissions AS up ON up.user_id = u.id
         JOIN permissions AS p ON p.id = up.permission_id
         WHERE e.id = %s
-          AND p.key = 'leave.approve'
+          AND p.key = 'leave_approvals.update'
           AND u.is_active = TRUE
           AND e.left_on IS NULL
         """,

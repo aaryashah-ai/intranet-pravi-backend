@@ -23,7 +23,7 @@ def grouped(kind, joins='', where='TRUE', params=(), interview='NULL::uuid', sin
 # HR in charge of the job. When that is nobody, or somebody who can no longer do the work, it is all of HR.
 OWNED = """(j.hr_owner_id=%s OR (EXISTS (SELECT 1 FROM users me WHERE me.id=%s AND me.role='hr') AND NOT EXISTS (
     SELECT 1 FROM users u JOIN user_permissions up ON up.user_id=u.id JOIN permissions p ON p.id=up.permission_id
-    WHERE u.id=j.hr_owner_id AND u.is_active AND p.key='candidates.manage')))"""
+    WHERE u.id=j.hr_owner_id AND u.is_active AND p.key='candidates.update')))"""
 
 HR_KIND = """CASE a.step WHEN 'applied' THEN 'applied' WHEN 'screened' THEN 'screened' WHEN 'feedback_submitted' THEN 'decide'
     WHEN 'call_pending' THEN 'offer_call' WHEN 'called' THEN 'offer_email' WHEN 'on_hold' THEN 'on_hold' WHEN 'accepted' THEN 'joining'
