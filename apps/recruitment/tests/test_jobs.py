@@ -33,6 +33,15 @@ def test_job_channels_publication_and_counts(admin, make_job, client, submit):
     assert private.get(BASE, {'search': "' OR 1=1 --"}).json()['total'] == 0
 
 
+def test_channels_of_every_job_at_once(admin, make_job):
+    first, second = make_job(), make_job(live=False)
+    every = admin[1].get('/api/v1/recruitment/channels/').json()
+    for job in (first, second):
+        own = [{key: value for key, value in row.items() if key != 'job_id'} for row in every if row['job_id'] == job['id']]
+        assert own == admin[1].get(f"{BASE}{job['id']}/channels/").json()
+    assert len(every) == 6
+
+
 def test_close_reopen_and_retired_department(admin, make_job, client):
     job = make_job()
     url = f"{BASE}{job['id']}/"
@@ -56,6 +65,7 @@ def test_jobs_permission_is_explicit(staff, make_job, permission):
     assert client.get(BASE).status_code == 403
     assert client.get(f"{BASE}{job['id']}/").status_code == 403
     assert client.get(f"{BASE}{job['id']}/channels/").status_code == 403
+    assert client.get('/api/v1/recruitment/channels/').status_code == 403
     assert client.patch(f"{BASE}{job['id']}/", data={'title': 'Changed'}, content_type='application/json').status_code == 403
     assert client.patch(f"{BASE}{job['id']}/channels/indeed/", data={'status': 'live'}, content_type='application/json').status_code == 403
 

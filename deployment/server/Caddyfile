@@ -1,3 +1,10 @@
+{
+	servers {
+		# HTTP/3 needs UDP port 443, which the server's firewall keeps closed. Offering it makes browsers wait for nothing.
+		protocols h1 h2
+	}
+}
+
 # deploy.sh puts the names of the running containers in here. The second address is for when somebody replaced them by hand.
 (first_that_answers) {
 	lb_policy first
@@ -12,6 +19,12 @@
 		# The API reference is for developers; read it on a local setup.
 		@reference path /api/v1/docs* /api/v1/openapi.json
 		respond @reference 404
+
+		# The lists of candidates are ten times smaller like this. The frontend compresses its own pages.
+		# Only JSON: the answers of Ask Sarthi are streams, which compressing would hold back.
+		encode /api/* zstd gzip {
+			match header Content-Type application/json*
+		}
 
 		@backend path /api/* /accounts/*
 		reverse_proxy @backend BACKEND_NAME:8000 backend:8000 {

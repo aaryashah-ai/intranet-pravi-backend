@@ -19,7 +19,7 @@ from apps.recruitment.services.access_log import record_open
 from apps.recruitment.steps import Step
 from .schemas import (
     ApplicationDetail, ApplicationInput, ApplicationOut, ChannelOut, ChannelPatch,
-    ConsentNotice, IntakeAccepted, JobCreate, JobOut, JobPatch, JobStatus, Page, PendingChannel,
+    ConsentNotice, IntakeAccepted, JobChannelOut, JobCreate, JobOut, JobPatch, JobStatus, Page, PendingChannel,
     Platform, PublicJob, RetentionCandidate, Source, TodoOut, VersionCreate,
 )
 from .reviews import router as reviews_router
@@ -84,6 +84,13 @@ def list_channels(request, job_id: UUID):
 @router.patch('/jobs/{job_id}/channels/{platform}/', response=ChannelOut)
 def update_channel(request, job_id: UUID, platform: Platform, payload: ChannelPatch):
     return job_services.patch_channel(request.auth, job_id, platform, payload.model_dump(exclude_unset=True))
+
+
+@router.get('/channels/', response=list[JobChannelOut])
+def all_channels(request):
+    """The platforms of every job at once, for the list of jobs."""
+    require_permission(request.auth, P.JOBS_READ)
+    return jobs.all_channels()
 
 
 @router.get('/channels/to-post/', response=Page[PendingChannel])

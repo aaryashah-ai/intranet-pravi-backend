@@ -93,6 +93,10 @@ class ChannelOut(Schema):
     posted_at: datetime | None
 
 
+class JobChannelOut(ChannelOut):
+    job_id: UUID
+
+
 class ApplicationInput(Input):
     full_name: Name
     email: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=254)]

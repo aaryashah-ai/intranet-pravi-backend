@@ -85,6 +85,11 @@ def channels(job_id):
     return rows
 
 
+def all_channels():
+    return fetch_all("""SELECT jc.*,'/careers/' || j.slug || '?tracking_code=' || jc.tracking_code AS application_path
+        FROM job_channels jc JOIN jobs j ON j.id=jc.job_id ORDER BY jc.job_id,jc.platform""")
+
+
 def channels_to_post(limit, offset):
     # Only an open job in an active department can be posted.
     where = """ FROM job_channels jc JOIN jobs j ON j.id=jc.job_id JOIN departments d ON d.id=j.department_id
