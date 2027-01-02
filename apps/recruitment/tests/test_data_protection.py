@@ -206,11 +206,10 @@ def test_hr_sees_candidates_past_their_review_date(rejected, hr, staff):  # noqa
     assert page['total'] == 1
     item, = page['items']
     assert (item['full_name'], item['applications']) == ('Synthetic Applicant', 1)
-    assert set(item) == {'candidate_id', 'full_name', 'delete_after', 'applications', 'last_applied_at', 'application_id'}
-    assert item['application_id'] == str(rejected['id'])
+    assert set(item) == {'candidate_id', 'full_name', 'delete_after', 'applications', 'last_applied_at'}
     for _ in range(2):
         call_command('remind_retention_review')
-    link = '/recruitment/retention'
+    link = '/recruitment/candidates?stage=not-selected'
     assert [row['link'] for row in fetch_all('SELECT link FROM notifications WHERE link=%s', (link,))] == [link]
     execute('UPDATE candidates SET delete_after=current_date+1')
     assert hr[1].get(path).json() == {'items': [], 'total': 0, 'limit': 50, 'offset': 0}

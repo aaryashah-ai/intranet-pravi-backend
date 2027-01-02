@@ -139,9 +139,9 @@ review date, not automatic deletion; the retention/deletion policy is still awai
 `full_name` is `Removed candidate` and `email` is null. See `DATA_PROTECTION.md`.
 
 `GET /api/v1/recruitment/retention/` lists candidates past their review date, for people with
-`candidates.read`. Each item has `candidate_id`, `full_name`, `delete_after`, `applications`, `last_applied_at` and
-`application_id`, their latest application. It is read only. HR gets a portal alert and an email on the first of each
-month if the list is not empty; both link to `/recruitment/retention`, which shows this list.
+`candidates.read`. Each item has `candidate_id`, `full_name`, `delete_after`, `applications` and
+`last_applied_at`. It is read only. HR gets a portal alert and an email on the first of each month if the list is not
+empty; both open Candidates with everyone who was not selected, oldest first.
 
 Emails are normalized and unique ignoring case. Same email and same job yields the same
 generic 202 receipt without creating another resume, application, consent or audit event.

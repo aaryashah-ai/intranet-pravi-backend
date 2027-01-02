@@ -32,9 +32,9 @@ def redact_messages(sent_days, failed_days):
 
 def review_page(limit, offset):
     total = fetch_one(f'SELECT COUNT(*) AS n FROM candidates c WHERE {ELIGIBLE}')['n']
-    items = fetch_all(f"""SELECT c.id AS candidate_id,c.full_name,c.delete_after,a.applications,a.last_applied_at,a.application_id
-        FROM candidates c CROSS JOIN LATERAL (SELECT COUNT(*) AS applications,MAX(applied_at) AS last_applied_at,
-            (ARRAY_AGG(id ORDER BY applied_at DESC,id))[1] AS application_id FROM applications WHERE candidate_id=c.id) a
+    items = fetch_all(f"""SELECT c.id AS candidate_id,c.full_name,c.delete_after,a.applications,a.last_applied_at
+        FROM candidates c CROSS JOIN LATERAL (SELECT COUNT(*) AS applications,MAX(applied_at) AS last_applied_at
+            FROM applications WHERE candidate_id=c.id) a
         WHERE {ELIGIBLE} ORDER BY c.delete_after,c.id LIMIT %s OFFSET %s""", (limit, offset))
     return dict(items=items, total=total, limit=limit, offset=offset)
 
