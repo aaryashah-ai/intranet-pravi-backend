@@ -95,7 +95,7 @@ def channels_to_post(request, limit: int = Query(50, ge=1, le=100), offset: int 
 @with_rls
 def list_applications(request, search: str = Query('', max_length=200), job_id: UUID | None = None,
                       department_id: UUID | None = None, step: Step | None = None, channel: Source | None = None,
-                      limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
+                      limit: int = Query(50, ge=1, le=500), offset: int = Query(0, ge=0)):
     require_candidate_reader(request.auth)
     return applications.page(request.auth, search=search, job_id=job_id, department_id=department_id,
                              step=step, channel=channel, limit=limit, offset=offset)

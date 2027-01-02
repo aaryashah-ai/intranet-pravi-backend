@@ -182,6 +182,39 @@ class InterviewOut(Schema):
     emails: list[InterviewEmailOut]  # Only for people who see every interview.
 
 
+class ListedAccess(Schema):
+    manager_id: UUID
+    status: Literal['pending','granted','declined','withdrawn']
+
+
+class ListedSkip(Schema):
+    id: UUID
+    status: Literal['pending','approved','declined','excused']
+    reason: str
+
+
+class ListedRound(Schema):
+    """One booked round as lists show it."""
+    id: UUID
+    application_id: UUID
+    round: int
+    starts_at: datetime
+    ends_at: datetime
+    provider: Literal['google_meet','zoom','in_person']
+    meeting_link: str | None
+    revision: int
+    integration_status: Literal['pending','synced','failed']
+    panel_ids: list[UUID]
+    took_place: bool | None
+    feedback_required: bool
+    feedback_complete: bool
+    form_snapshot: list[Question]  # Empty unless the signed-in person still has to fill it in.
+    result: Literal['cleared','rejected','clarified'] | None  # Both are None for feedback this person may not read.
+    confidential: bool | None
+    skip: ListedSkip | None  # The latest request.
+    access: list[ListedAccess]  # Only for people who decide about confidential feedback.
+
+
 class ExtraOut(Schema):
     id: UUID
     feedback_id: UUID

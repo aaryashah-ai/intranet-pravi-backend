@@ -29,6 +29,25 @@ def history(application_id, limit, offset):
     return dict(items=[SCREENING_CALLS.open(item) for item in items], total=total, limit=limit, offset=offset)
 
 
+# Lists show what people at these steps expect.
+WITH_PAY = ('screened', 'approval_pending', 'call_pending', 'called', 'offer_sent')
+
+
+def latest(actor, limit, offset):
+    """Expected pay and notice period from the last call with each candidate whose row shows them."""
+    scope, params = application_scope(actor)
+    rows = """ FROM applications a JOIN LATERAL (SELECT sc.id,sc.application_id,sc.expected_pay,sc.expected_pay_enc,sc.notice_period_days
+        FROM screening_calls sc WHERE sc.application_id=a.id ORDER BY called_at DESC,id DESC LIMIT 1) latest ON TRUE
+        WHERE a.step=ANY(%s) AND (""" + scope + ')'
+    params = (list(WITH_PAY), *params)
+    total = fetch_one('SELECT COUNT(*) AS n' + rows, params)['n']
+    items = fetch_all('SELECT latest.*' + rows + ' ORDER BY latest.application_id LIMIT %s OFFSET %s', (*params, limit, offset))
+    for item in items:
+        # The other details of the call stay encrypted in the database.
+        item.update({f'{column}_enc': None for column in SCREENING_CALLS.columns if f'{column}_enc' not in item})
+    return dict(items=[SCREENING_CALLS.open(item) for item in items], total=total, limit=limit, offset=offset)
+
+
 def count_to_call(actor):
     # A requested call back is counted by callbacks() instead, once it is due.
     scope, params = application_scope(actor)

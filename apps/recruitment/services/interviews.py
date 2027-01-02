@@ -218,6 +218,36 @@ def list_interviews(actor, application_id):
             if sees_all(actor) or own_panel(actor,i)]
 
 
+def list_rounds(actor, limit, offset):
+    """What lists show about the interviews of many candidates: the same facts, and the same limits on who may read
+    them, as the single interview, its feedback and its requests. Nobody's answers are in it."""
+    if not (sees_all(actor) or has_permission(actor,'interviews.take')):
+        raise HttpError(403,'Permission denied')
+    takes = has_permission(actor,'interviews.take')
+    decides = has_permission(actor,'feedback.confidential')
+    total,rounds = q.listed(actor,sees_all(actor),limit,offset)
+    skips,access = defaultdict(list),defaultdict(list)
+    for skip in q.skips_of([r['id'] for r in rounds]):
+        skips[skip['interview_id']].append(skip)
+    for row in q.access_of([r['feedback']['id'] for r in rounds if r['feedback'] and r['feedback']['confidential']]):
+        access[str(row['feedback_id'])].append(row)
+    employee = q.own_employee(actor.id)
+    for r in rounds:
+        mine,feedback = r.pop('mine') and takes,r.pop('feedback')
+        asked,requests = access[feedback['id']] if feedback else [],skips[r['id']]
+        granted = employee and any(a['manager_id']==employee['id'] and a['status']=='granted' for a in asked)
+        # The rule of read_feedback. Whoever gets here sees every interview, or only their own.
+        readable = feedback and (not feedback['confidential'] or mine or decides or actor.role=='super_admin'
+                                 or (granted and q.manager_on_application(r['application_id'],employee['id'])))
+        complete = bool(not r['feedback_required'] or feedback or any(s['status'] in ('approved','excused') for s in requests))
+        r.update(feedback_complete=complete,skip=requests[-1] if requests else None,
+                 result=feedback['result'] if readable else None,confidential=feedback['confidential'] if readable else None,
+                 access=asked if decides else [],
+                 # The form is for the interviewer who still has to fill it in.
+                 form_snapshot=r['form_snapshot'] if mine and not complete else [])
+    return dict(items=rounds,total=total,limit=limit,offset=offset)
+
+
 @write_transaction
 def update_time(actor, interview_id, payload, cancel=False):
     actor = current_actor(actor)

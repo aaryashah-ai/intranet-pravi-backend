@@ -205,6 +205,13 @@ class CallOut(Schema):
     notes: str | None
 
 
+class LatestCall(Schema):
+    """What lists show from the last call with a candidate."""
+    application_id: UUID
+    expected_pay: int | None
+    notice_period_days: int | None
+
+
 class TemplateCreate(Input):
     key: Annotated[str, StringConstraints(pattern=r'^(?:candidate_rejection|candidate_on_hold|offer)(?:_[a-z0-9]+)*$', max_length=100)]
     name: Name

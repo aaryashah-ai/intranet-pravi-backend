@@ -2,6 +2,7 @@
 import json
 from apps.common.db.queries import execute, fetch_all, fetch_one
 from apps.people.services.common import today
+from apps.recruitment.queries.applications import application_scope
 
 
 def decoded(row):
@@ -88,6 +89,40 @@ def panel(interview_id):
 
 def for_application(application_id):
     return [decoded(r) for r in fetch_all('SELECT * FROM interviews WHERE application_id=%s ORDER BY round,starts_at,id', (application_id,))]
+
+
+# Only people at these steps show their rounds in a list. For others the rounds are read when somebody opens them.
+LISTED = ('schedule_pending', 'scheduled', 'feedback_pending', 'feedback_submitted', 'on_hold')
+
+
+def listed(actor, every, limit, offset):
+    """Booked rounds of many candidates at once, in a fixed number of queries. Without "every", only the actor's own."""
+    scope, params = application_scope(actor)
+    rows = f"""FROM interviews i JOIN applications a ON a.id=i.application_id
+        CROSS JOIN LATERAL (SELECT EXISTS(SELECT 1 FROM interview_panel p JOIN employees e ON e.id=p.interviewer_id
+            WHERE p.interview_id=i.id AND e.user_id=%s) AS mine) own
+        WHERE i.status='scheduled' AND a.step=ANY(%s) AND (%s OR own.mine) AND ({scope})"""
+    params = (actor.id, list(LISTED), every, *params)
+    total = fetch_one('SELECT COUNT(*) AS n ' + rows, params)['n']
+    items = fetch_all(f"""SELECT i.id,i.application_id,i.round,i.starts_at,i.ends_at,i.provider,i.meeting_link,i.revision,
+        i.integration_status,i.took_place,i.feedback_required,own.mine,
+        CASE WHEN own.mine THEN i.form_snapshot ELSE '[]'::jsonb END AS form_snapshot,
+        ARRAY(SELECT p.interviewer_id FROM interview_panel p WHERE p.interview_id=i.id ORDER BY p.id) AS panel_ids,
+        (SELECT jsonb_build_object('id',f.id,'result',f.result,'confidential',f.confidential)
+            FROM feedback f WHERE f.interview_id=i.id)::text AS feedback
+        {rows} ORDER BY i.application_id,i.round,i.id LIMIT %s OFFSET %s""", (*params, limit, offset))
+    for row in items:
+        row['feedback'] = row['feedback'] and json.loads(row['feedback'])
+    return total, [decoded(row) for row in items]
+
+
+def skips_of(interview_ids):
+    return fetch_all('SELECT * FROM feedback_skips WHERE interview_id=ANY(%s::uuid[]) ORDER BY requested_at,id', (interview_ids,))
+
+
+def access_of(feedback_ids):
+    return fetch_all("""SELECT feedback_id,manager_id,status FROM feedback_access WHERE feedback_id=ANY(%s::uuid[])
+        ORDER BY requested_at,id""", (feedback_ids,))
 
 
 def feedback(interview_id):
