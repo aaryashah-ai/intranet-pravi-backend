@@ -80,7 +80,7 @@ def finished(data):
 
 # ---------- staff ----------
 def tell_hr(person, title, key):
-    """In the portal only. The name is on the page behind the link, for people who may see it."""
+    """In the portal only, and only for people who may open the page behind the link."""
     for user_id in [person['hr_id']] if person['hr_in_charge'] else queries.stand_ins():
         notify(dedupe_key=f"onboarding:{person['id']}:{key}" + ('' if person['hr_in_charge'] else f':{user_id}'), user_id=user_id,
                kind='onboarding', title=title, link=f"/people/joiners/{person['id']}")
