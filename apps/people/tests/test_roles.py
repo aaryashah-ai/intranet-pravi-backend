@@ -53,7 +53,7 @@ def test_moving_between_created_and_built_in_roles(admin):
     assert hr["custom_role_id"] is None and "leave.manage" in hr["permissions"]
     back = patch(client, f"/users/{user}/", {"role": "employee", "custom_role_id": role}).json()
     assert back["custom_role_name"] == "Leave viewer" and back["permissions"] == ["leave.requests"]
-    assert patch(client, f"/users/{user}/", {"custom_role_id": None}).json()["permissions"] == []
+    assert patch(client, f"/users/{user}/", {"custom_role_id": None}).json()["permissions"] == ["ai.use"]
     assert patch(client, f"/users/{user}/", {"role": "admin", "custom_role_id": role}).status_code == 400
     assert patch(client, f"/users/{user}/", {"custom_role_id": str(uuid4())}).status_code == 404
 

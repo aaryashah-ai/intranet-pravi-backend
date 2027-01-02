@@ -34,7 +34,7 @@ READER = Path(__file__).resolve().parents[1] / 'resume_text.py'
 # What computers add to a ZIP by themselves.
 CLUTTER = {'.ds_store', 'thumbs.db', 'desktop.ini'}
 NOTHING = {'full_name': '', 'email': '', 'phone': '', 'city': '', 'experience_years': None, 'notice_period_days': None,
-           'class_10': '', 'class_12': '', 'degree': '', 'masters': ''}
+           'class_10': '', 'class_12': '', 'degree': '', 'masters': '', 'skills': []}
 
 
 def open_zip(upload):

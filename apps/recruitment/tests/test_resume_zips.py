@@ -11,6 +11,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from apps.common.db.queries import execute, fetch_all, fetch_one
 from apps.common.security.fields import CANDIDATES
 from apps.recruitment.resume_details import read_details
+from apps.recruitment.resume_text import page_text
 from apps.recruitment.services import resume_zips
 
 pytestmark = pytest.mark.django_db
@@ -84,7 +85,7 @@ def test_reading_suggests_details_and_saves_nothing(admin, make_job):
     asha, ravi = response.json()['resumes']
     assert asha == {'file': 'Resumes/Asha_Patel_CV.pdf', 'full_name': 'Asha Patel', 'email': 'asha.patel@mail.test',
                     'phone': '+91 98765 43210', 'city': '', 'experience_years': None, 'notice_period_days': None,
-                    'class_10': '', 'class_12': '', 'degree': '', 'masters': '', 'problem': None, 'was_read': True, 'already_applied': False}
+                    'class_10': '', 'class_12': '', 'degree': '', 'masters': '', 'skills': [], 'problem': None, 'was_read': True, 'already_applied': False}
     assert (ravi['full_name'], ravi['email'], ravi['phone']) == ('Ravi Kumar Shah', 'ravi.shah@mail.test', '+91 91234 56780')
     assert count('candidates') == count('applications') == count('resumes') == 0
 
@@ -264,6 +265,7 @@ Survey tool, Jan 2025 - Mar 2025
      'Secondary School 2013 81.25%', ('', 3.5, None, '81.25%', '78%', 'Bachelor of Arts, Goa University', '')),
     ('Neel Vyas\n5+ years of market research experience\nABOUT ME\nBorn on 10th March. Joined on 12th June, up 40%.',
      ('', 5.0, None, '', '', '', '')),
+    ('Education\nXII, 2019, 9.2 CGPA\nX, 2017, 9.6 CGPA', ('', None, None, '9.6 CGPA', '9.2 CGPA', '', '')),
     ('', ('', None, None, '', '', '', '')),
 ])
 def test_the_other_details(text, expected):
@@ -271,8 +273,120 @@ def test_the_other_details(text, expected):
     assert tuple(found[key] for key in DETAILS) == expected
 
 
+TODAY = date(2027, 1, 1)
+
+
+@pytest.mark.parametrize('jobs,years', [
+    # Only full-time work counts, wherever the title stands.
+    ('Acme May 2026 - June 2026\nSoftware Development Intern\n• Built things', 0),
+    ('Data Intern, Acme | Jan 2023 - Jun 2023\nAnalyst, Beta | Jul 2023 - Jun 2025', 2),
+    ('Acme Jul 2023 - Jun 2025\nData Analyst\n• Reports\nBeta Jan 2023 - Jun 2023\nMarketing Intern\n• Calls', 2),
+    ('Data Analyst\nAcme Jul 2023 - Jun 2025\nMarketing Intern\nBeta Jan 2023 - Jun 2023', 2),
+    ('Marketing Intern\nBeta Jan 2023 - Jun 2023\nData Analyst\nAcme Jul 2023 - Jun 2025', 2),
+    ('Acme Jul 2023 - Jun 2025\nData Analyst\nBeta Jan 2023 - Jun 2023\nMarketing Intern', 2),
+    ('Sales Executive (Part-time), Acme, Jan 2022 - Dec 2022', 0),
+    ('Freelance Designer, Jan 2022 - Dec 2022\nDesigner, Acme, Jan 2023 - Dec 2023', 1),
+    ('Beta Jan 2024 - Dec 2024\nINTERNSHIPS\nAcme Jan 2023 - Jun 2023', 1),
+    # Words that only look like an internship.
+    ('Internal Auditor, International Bank, Jan 2023 - Dec 2023', 1),
+    ('Management Trainee, Acme, Jan 2023 - Dec 2023', 1),
+    ('Engineer, Acme, Jan 2023 - Dec 2023\n• Mentored an intern', 1),
+])
+def test_internships_are_not_experience(jobs, years):
+    assert read_details(f'Isha Rao\nWORK EXPERIENCE\n{jobs}', 'x.pdf', TODAY)['experience_years'] == years
+
+
+@pytest.mark.parametrize('text,years', [
+    ('1 year of internship experience', 0), ('Internship experience: 1 year. Total experience: 3 years', 3), ('INTERNSHIPS\nAcme Jan 2023 - Jun 2023', 0),
+    ('3 years of experience', 3), ('Nothing about work', None),
+])
+def test_stated_experience_leaves_out_internships(text, years):
+    assert read_details(f'Isha Rao\n{text}', 'x.pdf', TODAY)['experience_years'] == years
+
+
+@pytest.mark.parametrize('line,degree,masters', [
+    ('B.Tech – Information and Communication Technology', 'B.Tech – Information and Communication Technology, Lake University', ''),
+    ('B.Tech | Computer Engineering | isha@mail.test', 'B.Tech, Computer Engineering, Lake University', ''),
+    ('MBA (Marketing)', '', 'MBA (Marketing), Lake University'),
+    ('Contact me', '', ''),
+])
+def test_a_degree_under_the_name(line, degree, masters):
+    found = read_details(f'Isha Rao\n{line}\nEducation\nCity School 2020 - 2021\n10th Grade: 91.60%\nLake University 2023 - 2027\nCPI: 7.45', 'x.pdf', TODAY)
+    assert (found['degree'], found['masters'], found['class_10']) == (degree, masters, '91.60%')
+
+
+def test_the_degree_under_education_wins():
+    found = read_details('Isha Rao\nB.Tech - Computer Engineering\nEducation\nB.Com, Goa University', 'x.pdf', TODAY)
+    assert found['degree'] == 'B.Com, Goa University'
+
+
+@pytest.mark.parametrize('text,skills', [
+    ('Technical Skills\nLanguages: Python, C++, SQL\nTools: Git, CI/CD (GitHub Actions), Power BI (DAX, M)',
+     ['Python', 'C++', 'SQL', 'Git', 'CI/CD (GitHub Actions)', 'Power BI (DAX, M)']),
+    ('SKILLS\n• Survey Design\n• Excel | SPSS\n• excel\n• I once wrote a long report about surveys', ['Survey Design', 'Excel', 'SPSS']),
+    ('Key Skills\nWorkﬂows, English, Hindi, isha@mail.test', ['Workflows']),
+    ('Skills\nExcel\nProjects\nA survey tool', ['Excel']), ('Soft Skills\nTalking', []), ('I like Python', []),
+])
+def test_skills(text, skills):
+    assert read_details(f'Isha Rao\n{text}', 'x.pdf', TODAY)['skills'] == skills
+
+
+def test_a_sidebar_with_spaced_headings_before_the_name():
+    text = ('IR\nC O N TA C T\n+91 98250 12345\nisha.rao@mail.test\nPune, Maharashtra\nS K I L L S\nPolicy Analysis\nPower BI\nL A N G U A G E S\nEnglish\nMarathi\n'
+            'Hindi\nIsha Rao\nPolicy Consultant\nW O R K E X P E R I E N C E\nConsultant\nAcme, Mumbai | Jan 2023 - Dec 2024')
+    found = read_details(text, 'cv.pdf', TODAY)
+    assert (found['full_name'], found['city'], found['experience_years'], found['skills']) == ('Isha Rao', 'Pune', 2, ['Policy Analysis', 'Power BI'])
+
+
+def test_headings_in_the_margin():
+    text = ('Isha Rao\nisha@mail.test / Surat\nExperience HR Executive, Acme\n08/2021 - 07/2024\nHired people.\nHR Intern, Beta\n08/2020 - 07/2021\n'
+            'Education MSW, Goa University, 2020\nB.Com, City College, 2018\nSkills Payroll, Labour Law\nLanguages English, Hindi')
+    found = read_details(text, 'cv.pdf', TODAY)
+    assert (found['experience_years'], found['skills'], found['masters'], found['degree']) == (3, ['Payroll', 'Labour Law'], 'MSW, Goa University', 'B.Com, City College')
+
+
+@pytest.mark.parametrize('text', ['Isha Rao\nEducation Officer, Acme', 'Isha Rao\nExperience in sales\nSkills to learn'])
+def test_a_job_title_is_not_a_heading_in_the_margin(text):
+    assert read_details(text, 'cv.pdf', TODAY)['skills'] == []
+    assert read_details(text, 'cv.pdf', TODAY)['experience_years'] is None
+
+
+@pytest.mark.parametrize('text,days', [('Available in 15 days', 15), ('Can join within 2 weeks', 14), ('Available in 3 cities', None), ('Notice period: 30 days. Available in 15 days', 30)])
+def test_when_someone_can_join(text, days):
+    assert read_details(f'Isha Rao\n{text}', 'x.pdf', TODAY)['notice_period_days'] == days
+
+
+def test_secondary_with_its_class_in_brackets():
+    found = read_details('Isha Rao\nEducation\nSenior Secondary (XII), CBSE, 2010 - 79.4%\nSecondary (X), CBSE, 2008 - 83.2%', 'x.pdf', TODAY)
+    assert (found['class_12'], found['class_10']) == ('79.4%', '83.2%')
+
+
+class Page:
+    def __init__(self, text, placed):
+        self.text, self.placed = text, placed
+
+    def extract_text(self, extraction_mode='plain'):
+        if extraction_mode == 'plain':
+            return self.text
+        if self.placed is None:
+            raise ValueError('damaged')
+        return self.placed
+
+
+def test_a_page_with_all_headings_first_is_read_as_it_looks():
+    mixed = 'Isha\tRao\nExperience\nEducation\nJan 2023 - Dec 2024\nB.Com'
+    ordered = 'Isha Rao\n\n  Experience\n\n   Jan 2023 - Dec 2024\n  Education\n   B.Com\n'
+    assert page_text(Page(mixed, ordered)) == 'Isha Rao\nExperience\nJan 2023 - Dec 2024\nEducation\nB.Com'
+    as_it_came = mixed.replace('\t', ' ')
+    assert page_text(Page(mixed, None)) == as_it_came
+    # Two columns side by side would be mixed up, so then the text stays as it came.
+    assert page_text(Page(mixed, 'Isha Rao\nExperience     Education\nJan 2023 - Dec 2024    B.Com')) == as_it_came
+    assert page_text(Page('Experience\nAcme\nEducation\nB.Com', None)) == 'Experience\nAcme\nEducation\nB.Com'
+
+
 def test_strange_text_is_read_quickly():
-    for text in ('9 ' * 10_000, 'a.' * 10_000, '2020 - ' * 3_000, 'B.Com ' * 3_000, 'Education\n' * 2_000, '1 years and ' * 1_600, ' ' * 20_000, '\n' * 20_000):
+    for text in ('9 ' * 10_000, 'a.' * 10_000, '2020 - ' * 3_000, 'B.Com ' * 3_000, 'Education\n' * 2_000, '1 years and ' * 1_600, 'Skills\n' + 'a, ' * 6_600, 'Skills\n' + ' ' * 19_000 + '(', 'S K I L L S\n' * 1_600, 'Isha Rao\n' * 2_200, 'Experience Acme\nSkills Excel\n' * 700, 'Skills\n' + '(,' * 9_900,
+                 'Experience\n' + 'Jan 2020 - Feb 2021\n' * 900, ' ' * 20_000, '\n' * 20_000):
         started = time.perf_counter()
         read_details(text, 'x.pdf', date(2027, 1, 1))
         assert time.perf_counter() - started < 1, text[:20]
@@ -280,7 +394,7 @@ def test_strange_text_is_read_quickly():
 
 def test_the_other_details_are_saved(admin, make_job):
     more = {'city': 'Ahmedabad', 'experience_years': 3.5, 'notice_period_days': 30, 'class_10': '91%', 'class_12': '85%',
-            'degree': 'B.Com, Mumbai University', 'masters': 'MBA'}
+            'degree': 'B.Com, Mumbai University', 'masters': 'MBA', 'skills': ['Excel', 'Power BI']}
     assert add(admin[1], make_job(), two_resumes(), [person(**more)]).json()['added'] == 1
     saved = admin[1].get('/api/v1/recruitment/applications/').json()['items'][0]
     assert {key: saved[key] for key in more} == {**more, 'experience_years': '3.50'}

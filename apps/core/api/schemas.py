@@ -37,6 +37,14 @@ class NotificationOut(Schema):
     created_at: datetime
 
 
+class NotificationsReadIn(Schema):
+    newest_id: UUID
+
+
+class NotificationsReadOut(Schema):
+    read: int
+
+
 class NotificationReadOut(Schema):
     id: UUID
     read_at: datetime

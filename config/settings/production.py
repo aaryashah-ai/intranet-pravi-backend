@@ -38,11 +38,13 @@ DATABASES["default"]["OPTIONS"] = {  # noqa: F405
     "sslrootcert": os.environ["DB_SSL_ROOT_CERT"].strip(),  # noqa: F405
 }
 
+from apps.assistant.configuration import validate_assistant  # noqa: E402
 from apps.common.configuration import validate_delivery  # noqa: E402
 from apps.common.security.keys import validate_keys  # noqa: E402
 
 validate_keys(production=True)
 validate_delivery(globals())
+validate_assistant(globals(), staging=os.environ.get('DJANGO_SETTINGS_MODULE') == 'config.settings.staging')  # noqa: F405
 
 # The switch for real accounts. Until it is set, onboarding is not visible in production.
 if os.environ.get("ONBOARDING_LIVE", "").strip().lower() == "true":  # noqa: F405

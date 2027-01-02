@@ -1,5 +1,6 @@
 from ninja import NinjaAPI
 
+from apps.assistant.api.routes import router as assistant_router
 from apps.common.authentication import GoogleSessionAuth
 from apps.hrms.api.routes import router as hrms_router
 from apps.people.api.routes import router as people_router
@@ -19,6 +20,7 @@ api.add_router("/people", people_router)
 api.add_router("/recruitment", recruitment_router)
 api.add_router("/careers", public_router)
 api.add_router("/hrms", hrms_router)
+api.add_router("/ai", assistant_router)
 api.add_router("/onboarding", onboarding_router)
 api.add_router("/my-onboarding", my_onboarding_router)
 api.add_router("/my-documents", documents_router)

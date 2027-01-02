@@ -43,7 +43,7 @@ SELECT = f"""SELECT a.id,a.candidate_id,a.job_id,a.channel,a.referred_by,{STEP} 
     j.title AS job_title,j.version_of,j.version_no,j.hr_owner_id,j.hiring_manager_id,j.status AS job_status,
     j.opened_at AS job_opened_at,j.closed_at AS job_closed_at,j.location AS job_location,j.department_id,d.name AS department_name,
     c.full_name,c.email,c.phone,c.email_enc,c.phone_enc,c.email_hmac,c.city,c.experience_years,c.notice_period_days,
-    c.class_10,c.class_12,c.degree,c.masters,
+    c.class_10,c.class_12,c.degree,c.masters,ARRAY(SELECT jsonb_array_elements_text(c.skills)) AS skills,
     ac.accepted_at AS consent_at,ac.notice_version AS consent_version,c.delete_after
     FROM applications a JOIN candidates c ON c.id=a.candidate_id
     JOIN jobs j ON j.id=a.job_id JOIN departments d ON d.id=j.department_id

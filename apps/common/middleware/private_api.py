@@ -9,4 +9,7 @@ class PrivateApiResponsesMiddleware:
         response = self.get_response(request)
         if request.path.startswith("/api/"):
             response["Cache-Control"] = "private, no-store"
+            if response.get("Content-Type") == "text/event-stream":
+                # The website would compress it, and to do that hold an answer back until it is complete.
+                response["Cache-Control"] += ", no-transform"
         return response

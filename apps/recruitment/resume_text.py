@@ -16,6 +16,7 @@ import zipfile
 MAX_PAGES = 3
 MAX_CHARS = 20_000
 MAX_XML = 8 * 1024 * 1024
+HEADING = re.compile(r'(?im)^[^\w\n]*((?:(?:work|professional) )?experience|employment(?: history)?|work history|education|(?:technical |key )?skills)[^\w\n]*$')
 MAX_MEMORY = 256 * 1024 * 1024  # The server gives the whole backend 512 MB.
 
 
@@ -23,13 +24,33 @@ def pdf_text(content):
     from pypdf import PdfReader
     parts = []
     for page in PdfReader(io.BytesIO(content)).pages[:MAX_PAGES]:
-        parts.append(page.extract_text() or '')
+        parts.append(page_text(page))
         # The address is often only behind an icon.
         for note in page.get('/Annots') or []:
             uri = str((note.get_object().get('/A') or {}).get('/URI', ''))
             if uri.lower().startswith('mailto:'):
                 parts.append(uri[7:].split('?')[0])
     return '\n'.join(parts)
+
+
+def page_text(page):
+    # Some fonts have a tab where the page shows a space.
+    text = (page.extract_text() or '').replace('\t', ' ')
+    if not has_empty_heading(text):
+        return text
+    # Some resume makers write all the headings first and the rest after them. Then where things stand on the page tells the order.
+    try:
+        placed = page.extract_text(extraction_mode='layout') or ''
+    except Exception:  # The text as it came is still of use.
+        return text
+    placed = re.sub(r'\n\s*', '\n', placed.strip())
+    headings = {found.lower() for found in HEADING.findall(text)}
+    return placed if headings <= {found.lower() for found in HEADING.findall(placed)} and not has_empty_heading(placed) else text
+
+
+def has_empty_heading(text):
+    lines = [line for line in text.splitlines() if line.strip()]
+    return any(HEADING.match(line) and HEADING.match(after) for line, after in zip(lines, lines[1:]))
 
 
 def docx_text(content):

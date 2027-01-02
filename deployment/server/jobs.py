@@ -20,7 +20,7 @@ def due_jobs(now):
     if now.minute == 10:
         jobs.append(['prune_recruitment_intake'])
     if (now.hour, now.minute) == (3, 0):
-        jobs += [['clearsessions'], ['redact_outbox'], ['anonymize_candidates'], ['clean_onboarding'], ['verify_audit_chain']]
+        jobs += [['clearsessions'], ['prune_assistant'], ['redact_outbox'], ['anonymize_candidates'], ['clean_onboarding'], ['verify_audit_chain']]
     # Repeated every hour of the day, so a failure or restart at midnight does not skip it.
     if (now.month, now.day, now.minute) == (1, 1, 5):
         jobs.append(['process_leave_year_end', '--year', str(now.year - 1), '--with-q1'])
