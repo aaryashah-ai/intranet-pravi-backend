@@ -18,6 +18,7 @@ from ninja.errors import HttpError
 
 from apps.common import permissions as P
 from apps.common.authorization import require_permission
+from apps.common.phone import indian_mobile
 from apps.common.services.actors import current_actor
 from apps.common.services.audit import record_event
 from apps.people.queries import employees
@@ -111,6 +112,8 @@ def read_zip(actor, job_id, upload):
     for position, member in members:
         text = texts.get(position, '')
         details = NOTHING if position in problems else read_details(text, member.filename, day, settings.GOOGLE_ALLOWED_DOMAINS)
+        # A number from abroad cannot be saved, so it is left for HR to type.
+        details = {**details, 'phone': indian_mobile(details['phone']) or ''}
         rows.append({
             'file': member.filename, **details, 'problem': problems.get(position), 'was_read': bool(text.strip()),
             'already_applied': bool(details['email']) and queries.has_applied(details['email'], job_id),
@@ -135,6 +138,10 @@ def add_people(actor, job_id, request_id, channel, people, upload):
             validate_email(person.email)
         except ValidationError as exc:
             raise HttpError(400, f'Check the email of {person.full_name}') from exc
+        if person.phone:
+            if (number := indian_mobile(person.phone)) is None:
+                raise HttpError(400, f'Check the phone number of {person.full_name}')
+            person.phone = number
         if emails.count(person.email.lower()) > 1:
             raise HttpError(400, f'Two people have the email {person.email.lower()}')
     resumes = {}

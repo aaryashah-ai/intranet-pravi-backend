@@ -33,8 +33,8 @@ def test_every_employee_can_read_colleagues_but_no_private_fields(people):  # no
 
 
 def test_people_change_their_own_personal_details(people):  # noqa: F811
-    values = {'phone': '+91 1', 'personal_email': 'me@example.com', 'date_of_birth': '1995-04-03', 'address': 'Home',
-              'emergency_contact_name': 'Friend', 'emergency_contact_phone': '+91 2', 'blood_group': 'O-',
+    values = {'phone': '+91 90000 00001', 'personal_email': 'me@example.com', 'date_of_birth': '1995-04-03', 'address': 'Home',
+              'emergency_contact_name': 'Friend', 'emergency_contact_phone': '+91 90000 00002', 'blood_group': 'O-',
               'wedding_date': '2016-02-29'}
     saved = patch(people['employee'], **values)
     assert saved.status_code == 200, saved.content

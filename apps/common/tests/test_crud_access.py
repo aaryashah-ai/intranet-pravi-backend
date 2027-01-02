@@ -117,14 +117,14 @@ def test_see_people_shows_no_personal_details_and_changing_them_needs_their_own_
     listed = {row['user_id']: row for row in editor.get(f'{PEOPLE}/employees/').json()['items']}
     assert listed[str(other.user_id)]['private_hidden'] and not listed[str(editor.user_id)]['private_hidden']
     assert send(editor, 'patch', path, {'job_title': 'Lead'}).status_code == 200
-    assert send(editor, 'patch', path, {'phone': '+91 00000 00001'}).status_code == 403
+    assert send(editor, 'patch', path, {'phone': '+91 90000 00001'}).status_code == 403
     # The last working day ends their access, so it is removing them. Nothing of a mixed change is saved.
     assert send(editor, 'patch', path, {'job_title': 'Head', 'left_on': '2030-01-01'}).status_code == 403
     assert fetch_one('SELECT job_title FROM employees WHERE user_id=%s', (other.user_id,))['job_title'] == 'Lead'
     remover = person(*with_needs(P.PEOPLE_DELETE))
     assert send(remover, 'patch', path, {'left_on': '2030-01-01'}).status_code == 200
     trusted = person(*with_needs(P.PERSONAL_UPDATE))
-    changed = send(trusted, 'patch', path, {'phone': '+91 00000 00001'})
+    changed = send(trusted, 'patch', path, {'phone': '+91 90000 00001'})
     assert changed.status_code == 200 and changed.json()['phone'] and not changed.json()['private_hidden']
 
 
@@ -199,4 +199,4 @@ def test_everybody_has_their_own_leave_and_profile_whatever_the_role(role):
     assert send(someone, 'post', f"{HRMS}/leave/requests/{asked.json()['id']}/cancel").status_code == 200
     for path in ('/leave/balance', '/leave/types', '/leave/settings', '/holidays'):
         assert someone.get(HRMS + path).status_code == 200, path
-    assert send(someone, 'patch', PEOPLE + '/employees/me/', {'phone': '+91 00000 00001'}).status_code == 200
+    assert send(someone, 'patch', PEOPLE + '/employees/me/', {'phone': '+91 90000 00001'}).status_code == 200

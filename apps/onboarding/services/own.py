@@ -7,6 +7,7 @@ from django.db import transaction
 from django.utils import timezone
 from ninja.errors import HttpError
 
+from apps.common.phone import WRONG as WRONG_PHONE, indian_mobile
 from apps.common.db.rls import onboarding_context
 from apps.common.services.audit import audited_transaction
 from apps.onboarding.configuration import practice, require_on
@@ -77,8 +78,10 @@ def clean(row, value):
         return day.isoformat()
     if row['kind'] == 'choice' and value not in row['choices']:
         raise HttpError(400, 'Choose one of the options shown')
-    if row['kind'] == 'phone' and not re.fullmatch(r'\+?[\d ()-]{7,24}', value):
-        raise HttpError(400, 'Enter a phone number with 7 digits or more, such as +91 98765 43210')
+    if row['kind'] == 'phone':
+        if (number := indian_mobile(value)) is None:
+            raise HttpError(400, WRONG_PHONE)
+        return number
     if row['kind'] != 'long_text' and '\n' in value:
         raise HttpError(400, f"Write {row['label'].lower()} on one line")
     if len(value) > (2000 if row['kind'] == 'long_text' else 200):

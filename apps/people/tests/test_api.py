@@ -10,6 +10,9 @@ from apps.common.tests.test_authentication import login_session
 
 pytestmark = pytest.mark.django_db
 BASE = "/api/v1/people"
+# What has to be known about somebody who is added with an employee record.
+ABOUT = {"date_of_birth": "1995-05-12", "blood_group": "O+", "emergency_contact_name": "Kin", "emergency_contact_relation": "Father",
+         "emergency_contact_phone": "98765 43210"}
 
 
 def post(client, path, values):
@@ -45,7 +48,7 @@ def test_create_account_with_profile_and_default_powers(admin, department, lead)
     response = post(client, "/users/", {
         "email": " NEW.HR@Example.Test ", "name": " New HR ", "role": "hr",
         "permissions": {"reviews.do": True},
-        "employee": {"job_title": "Recruiter", "joined_on": "2020-01-01", "team_id": team["id"]},
+        "employee": {"job_title": "Recruiter", "joined_on": "2020-01-01", "team_id": team["id"], **ABOUT},
     })
     assert response.status_code == 201
     user = response.json()
@@ -69,6 +72,40 @@ def test_duplicate_company_email_returns_conflict(admin):
     assert post(client, "/users/", {**values, "email": "PERSON@EXAMPLE.TEST"}).status_code == 409
 
 
+@pytest.mark.parametrize("email,status", [
+    ("parv.shah@example.test", 201), ("Parv.Shah2@example.test", 201), ("parv@example.test", 201), ("p-shah@example.test", 201),
+    ("parv.shah@exampl.test", 400), (".parv@example.test", 400), ("parv+shah@example.test", 400),
+])
+def test_a_company_email_is_any_name_at_the_company_domain(admin, email, status):
+    _, client = admin
+    assert post(client, "/users/", {"email": email, "name": "Parv Shah", "role": "employee"}).status_code == status
+
+
+def test_adding_somebody_needs_everything_but_the_wedding_date(admin):
+    _, client = admin
+    values = {"email": "new@example.test", "name": "New", "role": "employee",
+              "employee": {"job_title": "Analyst", "joined_on": "2020-01-01", **ABOUT}}
+    for field in ABOUT:
+        refused = post(client, "/users/", {**values, "employee": {**values["employee"], field: None}})
+        assert refused.status_code == 400 and refused.json()["detail"].startswith("Add the "), field
+    assert fetch_one("SELECT id FROM users WHERE email = 'new@example.test'") is None
+    assert post(client, "/users/", values).status_code == 201
+
+
+@pytest.mark.parametrize("typed,kept", [("98765 43210", "+91 98765 43210"), ("+91-98765-43210", "+91 98765 43210"),
+                                        ("09876543210", "+91 98765 43210"), ("9123456789", "+91 91234 56789"),
+                                        ("12345 67890", None), ("98765 4321", None), ("+44 20 7946 0958", None)])
+def test_mobile_numbers_are_indian(admin, typed, kept):
+    _, client = admin
+    created = post(client, "/users/", {"email": "new@example.test", "name": "New", "role": "employee",
+                                       "employee": {"job_title": "Analyst", "joined_on": "2020-01-01", **ABOUT}}).json()
+    record = fetch_one("SELECT id FROM employees WHERE user_id = %s", (created["id"],))["id"]
+    answer = patch(client, f"/employees/{record}/", {"emergency_contact_phone": typed})
+    assert answer.status_code == (200 if kept else 400)
+    if kept:
+        assert answer.json()["emergency_contact_phone"] == kept and answer.json()["emergency_contact_relation"] == "Father"
+
+
 @pytest.mark.parametrize("email", ["not-email", "user@gmail.com", "user@other.test"])
 def test_only_company_accounts_can_be_provisioned(admin, email):
     _, client = admin
@@ -87,7 +124,7 @@ def test_failed_nested_profile_rolls_back_account_and_audit(admin):
     before = fetch_one("SELECT COUNT(*) AS n FROM audit_events")["n"]
     response = post(client, "/users/", {
         "email": "failed@example.test", "name": "Failed", "role": "hr",
-        "employee": {"job_title": "Recruiter", "joined_on": "2020-01-01", "manager_id": str(uuid4())},
+        "employee": {"job_title": "Recruiter", "joined_on": "2020-01-01", "manager_id": str(uuid4()), **ABOUT},
     })
     assert response.status_code == 400
     assert fetch_one("SELECT id FROM users WHERE email = 'failed@example.test'") is None
@@ -287,12 +324,12 @@ def test_employee_creation_update_preferences_and_duplicate_profile(admin, staff
     assert response.status_code == 201
     employee_id = response.json()["id"]
     assert post(client, "/employees/", values).status_code == 409
-    assert patch(client, f"/employees/{employee_id}/", {"phone": "sensitive-number", "address": "sensitive-address"}).status_code == 200
+    assert patch(client, f"/employees/{employee_id}/", {"phone": "+91 90000 00009", "address": "sensitive-address"}).status_code == 200
     assert patch(user_client, "/employees/me/meeting-preference/", {"meeting_provider": "zoom"}).status_code == 200
     assert patch(user_client, "/employees/me/meeting-preference/", {"meeting_provider": "zoom", "manager_id": None}).status_code == 422
     assert patch(user_client, f"/employees/{employee_id}/", {"job_title": "Boss"}).status_code == 403
     audit = " ".join(row["new_value"] for row in fetch_all("SELECT new_value FROM audit_events"))
-    assert "sensitive-number" not in audit and "sensitive-address" not in audit
+    assert "90000 00009" not in audit and "sensitive-address" not in audit
 
 
 def test_employee_reporting_loops_are_rejected(admin, staff, employee_record):

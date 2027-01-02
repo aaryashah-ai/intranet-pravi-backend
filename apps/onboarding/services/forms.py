@@ -11,7 +11,7 @@ from apps.common import permissions as P
 from apps.common.services.audit import record_event
 from apps.onboarding.queries import forms as queries
 from apps.onboarding.services.common import allowed
-from apps.people.api.schemas import BloodGroup
+from apps.people.api.schemas import BloodGroup, Relation
 from apps.people.services.common import found, write_transaction
 
 # Answers to these go into the employee record, so the field decides the kind. The name of the question says which field it is.
@@ -21,10 +21,13 @@ RECORD = {
     'date_of_birth': ('date', 'date of birth', 'birth date', 'birthday', 'dob'),
     'address': ('long_text', 'address', 'home address', 'current address', 'residential address'),
     'emergency_contact_name': ('text', 'emergency contact', 'emergency contact name', 'emergency contact person'),
+    'emergency_contact_relation': ('choice', 'relation with emergency contact', 'emergency contact relation', 'emergency contact relationship',
+                                   'relationship with emergency contact'),
     'emergency_contact_phone': ('phone', 'emergency contact number', 'emergency contact phone', 'emergency number', 'emergency phone'),
     'blood_group': ('choice', 'blood group', 'blood type'),
     'wedding_date': ('date', 'wedding anniversary', 'wedding date', 'wedding day'),
 }
+CHOICES = {'blood_group': list(get_args(BloodGroup)), 'emergency_contact_relation': list(get_args(Relation))}
 FIELD_OF = {name: field for field, (_, *names) in RECORD.items() for name in names}
 CHANGED = 'Somebody changed the form in the meantime; reload the page'
 
@@ -91,7 +94,7 @@ def checked(row, before):
     if before and before['kind'] != row['kind']:
         raise HttpError(400, 'Remove the question and add a new one to change its kind')
     if row['fills']:
-        row = {**row, 'kind': RECORD[row['fills']][0], 'choices': list(get_args(BloodGroup)) if row['fills'] == 'blood_group' else []}
+        row = {**row, 'kind': RECORD[row['fills']][0], 'choices': CHOICES.get(row['fills'], [])}
     if row['kind'] == 'choice' and len(set(row['choices'])) < 2:
         raise HttpError(400, f"{row['label']}: give at least two different choices")
     if row['kind'] != 'file':

@@ -325,7 +325,8 @@ def test_joining(submit, admin):
 def test_an_employee_account_for_someone_who_joined(submit, admin, staff, settings):
     settings.GOOGLE_ALLOWED_DOMAINS = ('example.test',)
     _, application = submit()
-    employee = {'job_title': 'Analyst', 'joined_on': '2026-01-05'}
+    employee = {'job_title': 'Analyst', 'joined_on': '2026-01-05', 'date_of_birth': '1995-05-12', 'blood_group': 'O+',
+                'emergency_contact_name': 'Kin', 'emergency_contact_relation': 'Mother', 'emergency_contact_phone': '+91 98765 43210'}
 
     def create(person=admin, name='new', **changes):
         body = {'email': f'{name}@example.test', 'name': 'New Person', 'role': 'employee', 'employee': employee,

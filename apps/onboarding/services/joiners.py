@@ -9,6 +9,7 @@ from ninja.errors import HttpError
 
 from apps.common import permissions as P
 from apps.common.authorization import has_permission, require_permission
+from apps.common.phone import indian_mobile
 from apps.common.queries.messaging import notify
 from apps.common.services.accounts import apply_role_access, require_account_manager
 from apps.common.services.audit import audited_transaction
@@ -21,6 +22,7 @@ from apps.onboarding.services.names import download_name, suggested_address
 from apps.people.queries import employees, users
 from apps.people.services import employees as employee_services
 from apps.people.services.common import found, today, write_transaction
+from apps.people.services.company_email import company_domain
 from apps.people.services.users import check_role, deactivate
 from apps.recruitment.integrations.http import ProviderError
 
@@ -50,10 +52,6 @@ def due_day(joining_on):
 
 
 # ---------- the company address ----------
-def company_domain():
-    return settings.GOOGLE_WORKSPACE_DOMAIN or next(iter(settings.GOOGLE_ALLOWED_DOMAINS), '')
-
-
 def full_address(name):
     email = f'{name.strip().lower()}@{company_domain()}'
     try:
@@ -130,7 +128,7 @@ def start(actor, payload):
             raise HttpError(409, 'Only somebody who accepted an offer can start here')
         if (row := queries.of_application(application_id)) and row['status'] != 'stopped':
             raise HttpError(409, 'The onboarding of this person was already started')
-        phone = candidate['phone']
+        phone = indian_mobile(candidate['phone'])  # Anything else they type themselves.
         values.update(full_name=candidate['full_name'], job_title=candidate['job_title'],
                       contact_email=values['contact_email'] or candidate['email'], joining_on=values['joining_on'] or candidate['joining_on'])
         queries.move_joining(application_id, values['joining_on'])

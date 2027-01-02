@@ -11,6 +11,7 @@ from .schemas import (
 from apps.common.db.rls import with_rls
 from apps.common.queries import messaging
 from apps.people.api.schemas import Page
+from apps.people.services.company_email import company_domain
 from apps.people.services.common import found
 from apps.recruitment.services import pending
 
@@ -32,6 +33,7 @@ def current_user(request, response: HttpResponse):
         "name": user.name,
         "role": user.role,
         "is_joining": user.joining_id is not None,
+        "company_domain": company_domain(),
         # Nobody sees the menu entry of something that is switched off.
         "permissions": sorted(user.permissions - (frozenset() if onboarding_on() else {key for key in user.permissions
                                              if key.startswith(("onboarding", "joiner_verification"))})),

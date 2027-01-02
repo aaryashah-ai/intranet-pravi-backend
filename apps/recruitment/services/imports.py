@@ -14,6 +14,7 @@ from pydantic import ValidationError
 
 from apps.common import permissions as P
 from apps.common.authorization import require_permission
+from apps.common.phone import indian_mobile
 from apps.common.services.audit import record_event
 from apps.common.services.actors import current_actor
 from apps.people.services.common import found, today, write_transaction
@@ -100,6 +101,11 @@ def read_sheet(upload):
         else:
             values = data.model_dump()
             values['email'] = data.email.lower()
+            if data.phone:
+                values['phone'] = indian_mobile(data.phone)
+                if values['phone'] is None:
+                    parsed.append((number, None, 'Invalid fields: phone'))
+                    continue
             parsed.append((number, values, None))
     if not parsed:
         raise HttpError(400, 'The spreadsheet has no candidate rows')

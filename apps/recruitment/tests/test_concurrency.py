@@ -20,7 +20,7 @@ from apps.recruitment.services.protection import rate_limit
 def test_simultaneous_duplicate_intake_and_rate_limit(settings):
     schema = 'intake_concurrency_' + uuid4().hex
     schema_dir = Path(__file__).resolve().parents[2] / 'common' / 'db' / 'schema'
-    payload = ApplicationInput(full_name='Synthetic', email='synthetic@example.test', phone='1234567890',
+    payload = ApplicationInput(full_name='Synthetic', email='synthetic@example.test', phone='9876500000',
         city='Test', experience_years=0, notice_period_days=0, class_10='80%', class_12='80%',
         degree='B.Tech', consent=True, consent_version='test-v1', bot_token='test-token')
     with psycopg.connect(**connection.get_connection_params(), autocommit=True) as setup:

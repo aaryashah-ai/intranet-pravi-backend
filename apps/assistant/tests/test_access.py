@@ -122,8 +122,8 @@ def test_private_details_are_on_the_card_and_never_sent(person, submit, ai):
         seen.append(only(ask(hr.client, 'Show me'), 'card')[0]['rows'])
         stored += hr.client.get(URL + 'conversation/').content.decode()
     shown = json.dumps(seen, ensure_ascii=False)
-    assert all(value in shown for value in ('applicant@example.test', '1234567890', '₹654,321', '₹987,654', 'Very private note'))
-    for private in ('applicant@example.test', '1234567890', '654', '987', 'Very private note'):
+    assert all(value in shown for value in ('applicant@example.test', '98765 00000', '₹654,321', '₹987,654', 'Very private note'))
+    for private in ('applicant@example.test', '98765 00000', '654', '987', 'Very private note'):
         assert private not in ai.everything_sent
     # Neither is it kept in the history.
     assert 'Show me' in stored and 'Very private note' not in stored
