@@ -58,7 +58,7 @@ def test_every_read_tool_answers(person, submit, admin, setup_interviews):
         'who_is_away': ({'from_day': '2027-01-20', 'to_day': '2027-01-31'}, 'Republic Day'), 'leave_rules': ({}, 'who_approves'),
         'plan_time_off': ({'leave_days': 1}, 'days_in_a_row'), 'find_people': ({'text': 'report'}, 'Every Thing'), 'how_to': ({}, 'feedback-forms'),
         'find_candidates': ({'job': 'engin'}, application_id), 'candidate_details': ({'application_id': application_id}, 'B.Tech'),
-        'pipeline': ({'waiting_more_than_days': 0}, 'Interview scheduled, round 1'), 'list_jobs': ({}, 'Engineering'),
+        'pipeline': ({'waiting_more_than_days': 0}, 'Round 1: Interview Scheduled'), 'list_jobs': ({}, 'Engineering'),
         'list_interviews': ({'from_day': str(first['a']), 'to_day': str(first['b'])}, 'Synthetic Applicant'),
         'show_private_details': ({'application_id': application_id, 'what': 'pay'}, 'Shown'),
     }
