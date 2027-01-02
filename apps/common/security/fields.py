@@ -60,7 +60,9 @@ SCREENING_CALLS = EncryptedTable('screening_calls', {
 AI_CONVERSATIONS = EncryptedTable('ai_conversations', {'title': str})
 AI_MESSAGES = EncryptedTable('ai_messages', {'body': str})
 AI_DRAFTS = EncryptedTable('ai_drafts', {'values': str})
+# Kept as long as the candidate's details, so these do move to new keys.
+AI_SUMMARIES = EncryptedTable('ai_summaries', {'body': str}, once_plain=False)
 ONBOARDINGS = EncryptedTable('onboardings', {'contact_email': str, 'first_password': str}, {'contact_email': 'contact_email_hmac'},
                              once_plain=False)
 ONBOARDING_ANSWERS = EncryptedTable('onboarding_answers', {'value': str}, once_plain=False)
-TABLES = (EMPLOYEES, CANDIDATES, SCREENING_CALLS, ONBOARDINGS, ONBOARDING_ANSWERS)
+TABLES = (EMPLOYEES, CANDIDATES, SCREENING_CALLS, ONBOARDINGS, ONBOARDING_ANSWERS, AI_SUMMARIES)

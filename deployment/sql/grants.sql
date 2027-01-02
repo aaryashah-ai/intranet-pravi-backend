@@ -16,7 +16,7 @@ GRANT DELETE ON user_permissions, roles, role_permissions, holidays, interview_r
     TO pravi_app, pravi_jobs;
 -- People delete their own conversations. The daily job deletes old ones.
 GRANT DELETE ON ai_conversations, ai_messages, ai_drafts TO pravi_app, pravi_jobs;
-GRANT DELETE ON ai_tool_calls, ai_usage TO pravi_jobs;
+GRANT DELETE ON ai_tool_calls, ai_usage, ai_summaries TO pravi_jobs;
 -- Scheduled cleanup. Résumé contents are removed by the cascade from resumes.
 GRANT DELETE ON recruitment_bot_tokens, recruitment_rate_buckets, resumes, onboarding_files, stored_files TO pravi_jobs;
 

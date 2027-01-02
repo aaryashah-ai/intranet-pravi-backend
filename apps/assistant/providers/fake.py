@@ -23,7 +23,9 @@ WORDS = (
 
 def stream(messages, tools=(), *, deadline, as_json=False):
     if as_json:
-        yield Answer(json.dumps({'points': [{'heading': 'Example', 'text': 'This is a made-up summary point.', 'source': 'S1'}]}), sent=1, received=1)
+        made_up = {'text': 'This is a made-up summary point.', 'source': 'S1'}
+        yield Answer(json.dumps({'points': [{'heading': 'Example', **made_up}], 'positives': [made_up], 'negatives': [made_up]}),
+                     sent=1, received=1)
         return
     last = messages[-1]
     offered = {item['function']['name'] for item in tools}

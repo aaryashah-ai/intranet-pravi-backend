@@ -15,6 +15,7 @@ What the backend protects, how to deploy it, and which jobs to run.
 | Login of a new joiner | Opens only their own forms until HR has verified them. Every other path refuses it |
 | Leave documents, such as medical certificates | Encrypted, with row-level security. Opening one is recorded in the audit trail |
 | Conversations with the assistant and its unfinished tasks | AES-256-GCM and row-level security: only their owner, also not a super admin. One per person: a new one deletes the last. Deleted after 30 days |
+| Saved summaries of resumes and interview feedback | AES-256-GCM. Shown only to somebody who may read everything they were written from. Removed when the candidate is anonymised |
 | Leave requests, leave ledger, notifications | PostgreSQL row-level security |
 
 **Still readable in the database:** work emails, names, city, qualifications, leave reasons, interview feedback,

@@ -18,6 +18,14 @@ There is no tool to confirm a task. Roles, permissions, accounts, leave balances
 
 Résumés and feedback can contain hidden orders. Summaries are therefore written by a separate AI call without tools.
 
+## Summaries
+
+Feedback of one or all rounds comes as two short lists, positives and negatives. A resume and an interview brief keep their points.
+
+A summary is saved (`ai_summaries`, encrypted) and shown again without asking the AI. It is found by a fingerprint of exactly what
+would be sent, so changed feedback, another resume, another model or other rules give a new one, and somebody who may read less
+feedback never gets the summary of somebody who may read more. Saved summaries are removed when the candidate is anonymised.
+
 ## Settings
 
 | Variable | Meaning |
