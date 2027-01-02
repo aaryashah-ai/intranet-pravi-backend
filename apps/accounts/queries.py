@@ -1,4 +1,4 @@
-"""Google identity and one-use login state persistence. Business data uses raw SQL."""
+"""Google and Microsoft identities, and one-use login state. Business data uses raw SQL."""
 
 from apps.common.db.queries import execute, fetch_all, fetch_one
 
@@ -41,6 +41,17 @@ def identity_matches(*, user_id, subject):
     return fetch_one(
         "SELECT hosted_domain FROM google_identities WHERE user_id = %s AND subject = %s",
         (user_id, subject),
+    )
+
+
+def find_microsoft_identity(*, user_id):
+    return fetch_one("SELECT subject, tenant_id FROM microsoft_identities WHERE user_id = %s", (user_id,))
+
+
+def bind_microsoft_identity(*, user_id, subject, tenant_id):
+    execute(
+        """INSERT INTO microsoft_identities (user_id, subject, tenant_id)
+        VALUES (%s, %s, %s)""", (user_id, subject, tenant_id),
     )
 
 

@@ -92,6 +92,12 @@ GOOGLE_ALLOWED_DOMAINS = tuple(
     if domain.strip()
 )
 
+# Optional sign-in with Microsoft (docs/MICROSOFT_AUTH.md). It accepts the same domains as Google.
+MICROSOFT_TENANT_ID = os.environ.get("MICROSOFT_TENANT_ID", "").strip().lower()
+MICROSOFT_CLIENT_ID = os.environ.get("MICROSOFT_CLIENT_ID", "").strip()
+MICROSOFT_CLIENT_SECRET = os.environ.get("MICROSOFT_CLIENT_SECRET", "").strip()
+MICROSOFT_REDIRECT_URI = os.environ.get("MICROSOFT_REDIRECT_URI", "").strip()
+
 # Interview calendar: a dedicated organizer account authorized with authorize_interview_calendar.
 GOOGLE_CALENDAR_CLIENT_ID = os.environ.get('GOOGLE_CALENDAR_CLIENT_ID', '').strip()
 GOOGLE_CALENDAR_CLIENT_SECRET = os.environ.get('GOOGLE_CALENDAR_CLIENT_SECRET', '').strip()
