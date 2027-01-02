@@ -326,6 +326,9 @@ def verify(actor, onboarding_id, *, joining_on):
     queries.update(onboarding_id, status='done', done_at=now, employee_id=created['id'], manager_id=created['manager_id'], first_password_enc=None)
     queries.open_intranet(user_id)
     audit(actor.id, 'verified', onboarding_id, employee_id=created['id'], role=person['role'])
+    # Nobody presses anything for this: verified, and the day has come.
+    if person['application_id'] and queries.count_as_joined(person['application_id'], today()):
+        audit(actor.id, 'joined', onboarding_id)
     person = queries.get(onboarding_id)
     if person['manager_id'] and (manager := employees.get_record(person['manager_id'])):
         notify(dedupe_key=f'onboarding:{onboarding_id}:manager', user_id=manager['user_id'], kind='onboarding',

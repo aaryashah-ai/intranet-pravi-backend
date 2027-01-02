@@ -644,6 +644,8 @@ the backend on 2 January 2027 and named the matching frontend, so that problem i
 - **The before and after comparison** (section 10) was run once: 27 kinds of people against 204 endpoints. One answer of 5,508 changed: somebody with the
   old onboarding access but without "Add people" is now told "not allowed" on Verify instead of "not found". It is not kept as a test, because it depends
   on the code from before the change. [test_crud_access.py](../apps/common/tests/test_crud_access.py) stays.
-- **Role pages** still send only new keys, but the backend also still accepts old ones. Refusing them, and naming the new frontend commit in
-  `deployment/server/frontend-version`, go into the backend pull request of release 2.
+- **Releases 1 and 2 go out together**, in one pull request for each repository. Going back to the version before still works, because the old
+  permissions are kept in step.
+- **Old keys are still accepted** when saving a role or access (7.4). A page opened before the release could tick every part of a permission again.
+  They are refused once release 3 removes them.
 - `GET /permissions/` still returns the old permissions, marked `is_old`, for the screens that are online now.

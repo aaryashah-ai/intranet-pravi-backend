@@ -116,6 +116,18 @@ def move_joining(application_id, joining_on):
     execute('UPDATE applications SET joining_on=%s,updated_at=now() WHERE id=%s', (joining_on, application_id))
 
 
+def count_as_joined(application_id, latest):
+    """The candidate has joined, when their joining date is `latest` or earlier. True when this recorded it."""
+    return bool(execute('''UPDATE applications SET joined_at=now(),updated_at=now()
+        WHERE id=%s AND step='accepted' AND joined_at IS NULL AND joining_on<=%s''', (application_id, latest)))
+
+
+def due_to_join(before):
+    """Verified candidates whose joining date was before this day, and who are not recorded as joined yet."""
+    return fetch_all('''SELECT o.id, o.application_id FROM onboardings o JOIN applications a ON a.id=o.application_id
+        WHERE o.status='done' AND a.step='accepted' AND a.joined_at IS NULL AND a.joining_on<%s ORDER BY o.id''', (before,))
+
+
 # ---------- answers ----------
 def copy_forms(onboarding_id, forms, values):
     """The forms of this person as they are now. What the ATS knows already is filled in."""

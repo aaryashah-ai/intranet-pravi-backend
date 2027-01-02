@@ -27,7 +27,7 @@
 6. They send the forms. From now on they see **Verification pending**, and HR gets a message.
 7. HR checks every line. Something wrong goes back with a reason, and only that has to be done again.
 8. HR presses **Verify**. The employee record is made from the answers, and the new joiner sees the intranet like everybody else.
-9. On the first working day HR presses **Mark joined**.
+9. The candidate counts as joined by itself once HR has verified the forms and the joining date has come. There is no button for it.
 
 **"Accepted", not "offered":** somebody who was only offered the job can still say no. We should not ask for a PAN card or bank details before that.
 
@@ -154,7 +154,7 @@ To the new person it works like a Google Form: one link, simple questions, an up
 | 9a | Something is wrong | HR | **Send back** | The open page of the new joiner changes by itself and asks only for these lines, with the reason. One email, for whoever closed the page. Back to step 7 |
 | 9b | All is OK | HR | **Verify** | Makes the employee record with all answers, opens the intranet, tells the manager, sends a welcome email |
 | 10 | Directly after | New joiner | | An open "Verification pending" page turns into the intranet by itself |
-| 11 | First working day | HR | **Mark joined** in the ATS | Closes the application |
+| 11 | First working day | System | Records a verified new joiner as joined, the next morning or at once when HR verifies on or after that day | Closes the application |
 
 ### Status of a new joiner
 
@@ -168,7 +168,7 @@ To the new person it works like a Google Form: one link, simple questions, an up
 | **Verified** | Employee record made, the whole intranet is open |
 | **Stopped** | They did not join, see section 12.3 |
 
-In the ATS the candidate stays at `accepted` the whole time, until Mark joined or Did not join.
+In the ATS the candidate stays at `accepted` the whole time, until they count as joined, or HR presses Did not join.
 
 ## 7. The Google account
 
@@ -324,7 +324,7 @@ Company email, team, manager and role were chosen at the start and can be change
 
 | Screen | Change |
 |---|---|
-| Candidate in the ATS | **Start onboarding** and **Did not join** after the acceptance, then **Onboarding** with the status, and **Mark joined** after the verification |
+| Candidate in the ATS | **Start onboarding** and **Did not join** after the acceptance, then **Onboarding** with the status after that. Joined is recorded by itself |
 | ATS to-do | Start onboarding, account needs help, forms to verify, forms late, new document to check, promised document missing |
 | Person page and My profile | New card **Documents**, with what is still open |
 | Email templates, Roles | The new emails, the new access |

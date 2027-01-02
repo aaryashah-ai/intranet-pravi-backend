@@ -465,3 +465,31 @@ def test_a_start_needs_the_joining_date(hr):
               'forms': forms_of(hr[1])}
     refused = send(hr[1], 'post', HR, values)
     assert refused.status_code == 400 and refused.json()['detail'] == 'Choose the joining date'
+
+
+def joined_at(application):
+    return fetch_one('SELECT joined_at FROM applications WHERE id=%s', (application,))['joined_at']
+
+
+def test_a_verified_joiner_counts_as_joined_once_the_day_has_passed(begin, hr):
+    application, answer = begin()
+    joiner = Joiner(answer['joiner']['id'])
+    joiner.fill()
+    joiner.submit()
+    assert upkeep.count_joined() == 0
+    assert verify(hr[1], answer['joiner']['id']).status_code == 200
+    assert joined_at(application) is None and upkeep.count_joined() == 0  # The day is still ahead.
+    execute('UPDATE applications SET joining_on=%s WHERE id=%s', (today(), application))
+    assert upkeep.count_joined() == 0  # On the day itself HR can still say that they did not come.
+    execute('UPDATE applications SET joining_on=%s WHERE id=%s', (today() - timedelta(days=1), application))
+    assert upkeep.count_joined() == 1 and joined_at(application) and upkeep.count_joined() == 0
+
+
+def test_verifying_on_the_joining_day_records_it_at_once(begin, hr):
+    application, answer = begin(joining_on=today().isoformat())
+    joiner = Joiner(answer['joiner']['id'])
+    joiner.fill()
+    joiner.submit()
+    assert joined_at(application) is None
+    assert verify(hr[1], answer['joiner']['id']).status_code == 200
+    assert joined_at(application)
