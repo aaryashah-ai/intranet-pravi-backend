@@ -19,6 +19,7 @@ Writes also require the CSRF cookie and `X-CSRFToken`, obtained from `/accounts/
 | `POST /jobs/{id}/versions/` | `jobs.manage`; open the same job again as a new version |
 | `GET /todo/` | Work of the signed-in person, see [Hiring steps](HIRING_STEPS_API.md) |
 | `GET /jobs/{id}/channels/` | `jobs.manage`; platform status, unique tracking code, relative application path |
+| `GET /channels/` | `jobs.read`; the same for every job in one request, with `job_id` |
 | `PATCH /jobs/{id}/channels/{platform}/` | `jobs.manage`; update posting status and optional HTTP(S) posting URL |
 | `GET /channels/to-post/` | `jobs.manage`; platforms not posted yet, for open jobs in active departments |
 | `GET /applications/` | All records with `candidates.manage`, otherwise only assigned records with the applicable participation power |

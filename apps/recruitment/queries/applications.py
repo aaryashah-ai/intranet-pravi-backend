@@ -36,6 +36,8 @@ HOLDERS = """(CASE WHEN a.step='shortlist_pending' THEN array_remove(ARRAY[rv.re
         ARRAY(SELECT ip.interviewer_id FROM interview_panel ip WHERE ip.interview_id=bk.id ORDER BY ip.interviewer_id)
     ELSE ARRAY(SELECT u.id FROM users u JOIN user_permissions up ON up.user_id=u.id JOIN permissions p ON p.id=up.permission_id
         WHERE u.id=j.hr_owner_id AND u.is_active AND p.key='candidates.update') END)"""
+# What the scope and the filters of a list need, and nothing that is only shown.
+MATCHING = f" FROM applications a JOIN candidates c ON c.id=a.candidate_id JOIN jobs j ON j.id=a.job_id {BOOKING}"
 SELECT = f"""SELECT a.id,a.candidate_id,a.job_id,a.channel,a.referred_by,{STEP} AS step,{SINCE} AS step_since,a.round,a.left_step,
     a.joining_on,a.joined_at,EXISTS(SELECT 1 FROM employees em WHERE em.application_id=a.id) AS has_employee,
     ob.id AS onboarding_id,ob.status AS onboarding_status,a.applied_at,a.updated_at,{HOLDERS} AS holder_ids,rv.reviewer_id,
@@ -67,8 +69,10 @@ def page(actor, *, search, job_id, department_id, step, channel, limit, offset):
         AND (%s::text IS NULL OR """ + STEP + """=%s) AND (%s::text IS NULL OR a.channel=%s)"""
     # Encrypted email matches only when the whole address is entered; names still match partially.
     params = (*params, search, search, CANDIDATES.lookup('email', search), search.strip(), job_id, job_id, department_id, department_id, step, step, channel, channel)
-    count = fetch_one('SELECT COUNT(*) AS n FROM (' + SELECT + where + ') scoped', params)['n']
-    rows = fetch_all(SELECT + where + ' ORDER BY a.applied_at DESC,a.id LIMIT %s OFFSET %s', (*params, limit, offset))
+    count = fetch_one('SELECT COUNT(*) AS n' + MATCHING + where, params)['n']
+    # Finds the people of this page first, so that everything else is only read for them.
+    rows = fetch_all(SELECT + ' JOIN (SELECT a.id' + MATCHING + where + """ ORDER BY a.applied_at DESC,a.id LIMIT %s OFFSET %s) shown
+        ON shown.id=a.id ORDER BY a.applied_at DESC,a.id""", (*params, limit, offset))
     return dict(items=[CANDIDATES.open(row, id_key='candidate_id') for row in rows], total=count, limit=limit, offset=offset)
 
 
