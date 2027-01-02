@@ -24,7 +24,7 @@ Feedback of one or all rounds comes as two short lists, positives and negatives.
 
 A summary is saved (`ai_summaries`, encrypted) and shown again without asking the AI. It is found by a fingerprint of exactly what
 would be sent, so changed feedback, another resume, another model or other rules give a new one, and somebody who may read less
-feedback never gets the summary of somebody who may read more. Saved summaries are removed when the candidate is anonymised.
+feedback never gets the summary of somebody who may read more. Saved summaries are removed after 90 days, and when the candidate is anonymised.
 
 ## Settings
 

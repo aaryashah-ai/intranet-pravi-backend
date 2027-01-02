@@ -8,6 +8,7 @@ from apps.common.db.queries import execute, fetch_all, fetch_one
 from apps.common.security.fields import AI_CONVERSATIONS, AI_DRAFTS, AI_MESSAGES
 
 KEEP_DAYS = 30
+KEEP_SUMMARIES_DAYS = 90
 OPEN_MINUTES = 30
 
 
@@ -112,4 +113,6 @@ def prune():
     execute("DELETE FROM ai_drafts WHERE conversation_id IS NULL AND updated_at < now() - %s * interval '1 day'", (KEEP_DAYS,))
     execute("DELETE FROM ai_tool_calls WHERE at < now() - interval '1 year'")
     execute("DELETE FROM ai_usage WHERE day < current_date - 366")
-    return conversations, drafts
+    # Hiring for a job is mostly over by then. Whoever asks later gets a new one.
+    summaries = execute("DELETE FROM ai_summaries WHERE created_at < now() - %s * interval '1 day'", (KEEP_SUMMARIES_DAYS,))
+    return conversations, drafts, summaries
