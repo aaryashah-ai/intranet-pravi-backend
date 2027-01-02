@@ -11,6 +11,8 @@ What the backend protects, how to deploy it, and which jobs to run.
 | Candidate email lookup | HMAC-SHA256, exact match only |
 | Résumé files | SHA-256 checked on every download |
 | Audit events | HMAC-SHA256 chain; edits and deletions are detectable |
+| Answers, documents and contact details of new joiners | AES-256-GCM before they reach the database or S3, with row-level security. Opening a document is recorded in the audit trail |
+| Login of a new joiner | Opens only their own forms until HR has verified them. Every other path refuses it |
 | Leave documents, such as medical certificates | Encrypted, with row-level security. Opening one is recorded in the audit trail |
 | Conversations with the assistant and its unfinished tasks | AES-256-GCM and row-level security: only their owner, also not a super admin. One per person: a new one deletes the last. Deleted after 30 days |
 | Leave requests, leave ledger, notifications | PostgreSQL row-level security |
@@ -71,6 +73,7 @@ Run these with `DB_USER=pravi_jobs`, alongside the existing jobs.
 | `prune_assistant` | Daily | Deletes conversations with the assistant after 30 days, or when their owner lost a permission they had then |
 | `remind_retention_review` | Monthly | Tells HR that candidates are past their review date, if there are any |
 | `anonymize_candidates` | Daily | Lists eligible candidates. Changes nothing without `--apply` |
+| `clean_onboarding` | Daily | Deletes answers and documents of people who did not join after 30 days, and replaced files |
 
 `verify_audit_chain` prints the newest `sequence:hash`. **Save it outside the database** and pass it to the next run;
 otherwise deletion of the newest events cannot be detected.

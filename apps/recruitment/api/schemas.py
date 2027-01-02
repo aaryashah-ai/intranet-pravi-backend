@@ -176,6 +176,8 @@ class ApplicationOut(Schema):
     joining_on: date | None
     joined_at: datetime | None
     has_employee: bool  # Whether an employee account was made for them after they joined.
+    onboarding_id: UUID | None  # Their open or finished onboarding form.
+    onboarding_status: str | None
     applied_at: datetime
     updated_at: datetime
     full_name: str
@@ -196,19 +198,21 @@ class TodoOut(Schema):
     """One line of work for the signed-in person."""
     kind: Literal['applied', 'shortlist', 'screening', 'callback', 'screened', 'approval', 'schedule', 'interview', 'confirm', 'feedback',
                   'skip_request', 'decide', 'offer_call', 'offer_email', 'offer_email_failed', 'offer_answer', 'on_hold',
-                  'joining', 'posting']
-    job_id: UUID
+                  'joining', 'posting', 'onboarding_start', 'onboarding_help', 'onboarding_verify', 'onboarding_late', 'onboarding_document',
+                  'onboarding_missing']
+    job_id: UUID | None = None  # Onboarding lines belong to a person, not to a job.
     job_title: str
-    version_no: int
-    versions: int
-    step: Step | None
-    round: int | None
+    version_no: int = 1
+    versions: int = 1
+    step: Step | None = None
+    round: int | None = None
+    onboarding_id: UUID | None = None
     count: int
     since: datetime
     # The candidate to open. For several people it is the one waiting longest.
-    application_id: UUID | None
+    application_id: UUID | None = None
     candidate_name: str | None
-    interview_id: UUID | None
+    interview_id: UUID | None = None
 
 
 class ApplicationDetail(ApplicationOut):

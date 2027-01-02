@@ -18,10 +18,10 @@ GRANT DELETE ON user_permissions, roles, role_permissions, holidays, interview_r
 GRANT DELETE ON ai_conversations, ai_messages, ai_drafts TO pravi_app, pravi_jobs;
 GRANT DELETE ON ai_tool_calls, ai_usage TO pravi_jobs;
 -- Scheduled cleanup. Résumé contents are removed by the cascade from resumes.
-GRANT DELETE ON recruitment_bot_tokens, recruitment_rate_buckets, resumes TO pravi_jobs;
+GRANT DELETE ON recruitment_bot_tokens, recruitment_rate_buckets, resumes, onboarding_files, stored_files TO pravi_jobs;
 
 REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION app_user_id(), app_employee_id(), app_has_permission(text), app_manages(uuid),
+GRANT EXECUTE ON FUNCTION app_onboarding_id(), app_user_id(), app_employee_id(), app_has_permission(text), app_manages(uuid),
     app_approves_for(uuid), app_is_leave_cc(uuid), app_on_approved_leave(uuid, date),
     app_leave_access(), app_visible_leave(date, date), app_birthdays(date, date),
     app_leave_days(), app_recount_unpaid(uuid), app_is_super_admin(), app_decides_withdrawal(uuid), app_withdrawal_waiting(uuid), app_has_leave_on(uuid, date) TO pravi_app, pravi_jobs;
@@ -32,11 +32,19 @@ DROP POLICY IF EXISTS jobs_all_rows ON leave_entries;
 DROP POLICY IF EXISTS jobs_all_rows ON notifications;
 DROP POLICY IF EXISTS jobs_all_rows ON leave_documents;
 DROP POLICY IF EXISTS jobs_all_rows ON leave_withdrawals;
+DROP POLICY IF EXISTS jobs_all_rows ON onboardings;
+DROP POLICY IF EXISTS jobs_all_rows ON onboarding_answers;
+DROP POLICY IF EXISTS jobs_all_rows ON onboarding_files;
+DROP POLICY IF EXISTS jobs_all_rows ON stored_files;
 CREATE POLICY jobs_all_rows ON leave_requests TO pravi_jobs USING (true) WITH CHECK (true);
 CREATE POLICY jobs_all_rows ON leave_entries TO pravi_jobs USING (true) WITH CHECK (true);
 CREATE POLICY jobs_all_rows ON notifications TO pravi_jobs USING (true) WITH CHECK (true);
 CREATE POLICY jobs_all_rows ON leave_documents TO pravi_jobs USING (true) WITH CHECK (true);
 CREATE POLICY jobs_all_rows ON leave_withdrawals TO pravi_jobs USING (true) WITH CHECK (true);
+CREATE POLICY jobs_all_rows ON onboardings TO pravi_jobs USING (true) WITH CHECK (true);
+CREATE POLICY jobs_all_rows ON onboarding_answers TO pravi_jobs USING (true) WITH CHECK (true);
+CREATE POLICY jobs_all_rows ON onboarding_files TO pravi_jobs USING (true) WITH CHECK (true);
+CREATE POLICY jobs_all_rows ON stored_files TO pravi_jobs USING (true) WITH CHECK (true);
 DROP POLICY IF EXISTS jobs_all_rows ON ai_conversations;
 CREATE POLICY jobs_all_rows ON ai_conversations TO pravi_jobs USING (true) WITH CHECK (true);
 DROP POLICY IF EXISTS jobs_all_rows ON ai_messages;

@@ -2,7 +2,7 @@
 from ninja import Schema
 
 from apps.assistant.tools.registry import Result, tool
-from apps.assistant.tools.words import APPROVALS, ATS, candidate_href, days, job_href, short
+from apps.assistant.tools.words import APPROVALS, ATS, JOINERS, candidate_href, days, job_href, short
 from apps.hrms.services import approvals
 from apps.recruitment.services import todo as hiring
 
@@ -13,8 +13,17 @@ WORK = {
     'skip_request': 'Answer the request to skip feedback', 'decide': 'Decide after the feedback', 'offer_call': 'Call about the offer',
     'offer_email': 'Send the offer email', 'offer_email_failed': 'The offer email failed, send it again',
     'offer_answer': 'Get the answer to the offer', 'on_hold': 'On hold, decide', 'joining': 'Did they join?',
-    'posting': 'Post the job on more sites',
+    'posting': 'Post the job on more sites', 'onboarding_start': 'Start onboarding', 'onboarding_help': 'Account needs help',
+    'onboarding_verify': 'Verify the onboarding forms', 'onboarding_late': 'Onboarding forms are late',
+    'onboarding_document': 'Check a new document', 'onboarding_missing': 'Document still missing',
 }
+
+
+def href(row, one):
+    """Onboarding lines belong to a person, not to a job."""
+    if row.get('job_id') is None:
+        return f"{JOINERS}/{row['onboarding_id']}" if one and row.get('onboarding_id') else JOINERS
+    return candidate_href(row['application_id']) if one else job_href(row['job_id'])
 
 
 class Nothing(Schema):
@@ -26,13 +35,13 @@ def items(actor):
     found = []
     for row in hiring.lines(actor):
         one = row['count'] == 1 and row['candidate_name']
-        about = row['candidate_name'] if one else None if row['kind'] == 'posting' else f"{row['count']} candidates"
+        about = row['candidate_name'] if one else None if row['kind'] == 'posting' else f"{row['count']} {'candidates' if row.get('job_id') else 'new joiners'}"
         work = WORK[row['kind']]
         found.append({
             'kind': row['kind'], 'count': row['count'],
             'title': work + (f"{'' if work.endswith('?') else ':'} {about}" if about else ''),
-            'note': f"{row['job_title']}" + (f", round {row['round']}" if row['round'] else '') + f" · {short(row['since'], True) if row['kind'] == 'interview' else f"since {short(row['since'])}"}",
-            'href': candidate_href(row['application_id']) if one else job_href(row['job_id']),
+            'note': f"{row['job_title']}" + (f", round {row['round']}" if row.get('round') else '') + f" · {short(row['since'], True) if row['kind'] == 'interview' else f"since {short(row['since'])}"}",
+            'href': href(row, one),
         })
     for row in approvals.list_approval_queue(actor, status='pending', limit=50):
         withdrawal = row['status'] != 'pending'

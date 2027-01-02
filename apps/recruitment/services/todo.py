@@ -2,6 +2,9 @@
 from datetime import timedelta
 
 from apps.common.authorization import has_permission
+from apps.onboarding.configuration import is_on, practice
+from apps.onboarding.queries import todo as onboarding
+from apps.onboarding.queries.onboardings import stand_ins
 from apps.people.services.common import today
 from apps.recruitment.queries import todo as queries
 from apps.recruitment.services.screening import end_of_today
@@ -9,9 +12,13 @@ from apps.recruitment.services.screening import end_of_today
 
 def lines(actor):
     """Interviews of today come first, then whatever waits longest, then later interviews."""
-    rows = []
+    rows, onboards = [], is_on() and has_permission(actor, 'onboarding.manage')
     if has_permission(actor, 'candidates.manage'):
-        rows += queries.for_hr(actor.id, end_of_today(), today())
+        starts = onboards and has_permission(actor, 'people.manage')
+        rows += queries.for_hr(actor.id, end_of_today(), today(), starts_onboarding=starts)
+        rows += onboarding.to_start(actor.id, queries.OWNED) if starts else []
+    if onboards:
+        rows += onboarding.lines(actor.id, actor.id in stand_ins(), practice(), today())
     if has_permission(actor, 'reviews.do'):
         rows += queries.to_shortlist(actor.id)
         rows += queries.to_approve(actor.id)

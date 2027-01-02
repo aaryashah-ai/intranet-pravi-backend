@@ -7,6 +7,7 @@ from ninja.errors import HttpError
 from ninja.files import UploadedFile
 
 from apps.common.authorization import has_permission, require_permission
+from apps.common.db.rls import with_rls
 from apps.common.services.files import check_unchanged, file_response
 from apps.common.services.formatting import to_html, to_text
 from apps.people.services.common import found
@@ -67,6 +68,7 @@ def open_version(request, job_id: UUID, payload: VersionCreate):
 
 
 @router.get('/todo/', response=list[TodoOut])
+@with_rls
 def my_todo(request):
     return todo.lines(request.auth)
 
@@ -90,6 +92,7 @@ def channels_to_post(request, limit: int = Query(50, ge=1, le=100), offset: int 
 
 
 @router.get('/applications/', response=Page[ApplicationOut])
+@with_rls
 def list_applications(request, search: str = Query('', max_length=200), job_id: UUID | None = None,
                       department_id: UUID | None = None, step: Step | None = None, channel: Source | None = None,
                       limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
@@ -99,6 +102,7 @@ def list_applications(request, search: str = Query('', max_length=200), job_id: 
 
 
 @router.get('/applications/{application_id}/', response=ApplicationDetail)
+@with_rls
 def application_detail(request, application_id: UUID):
     require_candidate_reader(request.auth)
     row = found(applications.get(request.auth, application_id), 'Application')

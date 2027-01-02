@@ -3,6 +3,7 @@ from ninja.errors import HttpError
 
 from apps.common.authorization import require_permission
 from apps.common.services.actors import current_actor
+from apps.onboarding.services import joiners as onboarding
 from apps.people.services.common import found, today, write_transaction
 from apps.recruitment.queries import applications, offers as queries, templates as messages, workflow
 from apps.recruitment.services.commands import once
@@ -86,6 +87,7 @@ def record_joining(actor, application_id, payload):
             raise HttpError(409, 'This person already joined')
         if payload.result == 'did_not_join':
             transition(application, 'did_not_join', actor.id, payload.reason)
+            onboarding.stop_for_application(actor, application_id)
             return {'step': application['step']}
         joining_on = payload.joining_on or application['joining_on']
         if payload.result == 'joined':

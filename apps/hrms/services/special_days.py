@@ -177,7 +177,7 @@ def credit_upcoming_days(actor: AuthenticatedUser, *, today: date | None = None)
     today = today or today_ist()
     credited = skipped = failed = 0
     given = _given_on_date(today.year)
-    for person in employee_queries.list_current_employees(today):
+    for person in employee_queries.list_current_employees(today, joining_later=True):
         try:
             new, left_out = _credit_person(actor, person["employee_id"], today, given)
         except Exception:

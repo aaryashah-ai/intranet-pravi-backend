@@ -12,7 +12,7 @@ STEPS = {
     'did_not_join': 'Did not join after acceptance', 'rejected': 'Rejected', 'withdrawn': 'Withdrawn',
 }
 IN_ROUND = ('schedule_pending', 'scheduled', 'conducted', 'feedback_pending', 'feedback_submitted')
-MY_LEAVE, APPROVALS, ATS = '/leave/overview', '/leave/approvals', '/recruitment'
+MY_LEAVE, APPROVALS, ATS, JOINERS = '/leave/overview', '/leave/approvals', '/recruitment', '/people/joiners'
 
 
 def local(moment):

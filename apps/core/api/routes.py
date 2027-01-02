@@ -2,7 +2,8 @@ from django.http import HttpResponse
 from ninja import Query, Router
 from uuid import UUID
 
-from apps.common.authentication import AuthenticatedUser
+from apps.onboarding.configuration import is_on as onboarding_on
+from apps.common.authentication import AnySessionAuth, AuthenticatedUser
 
 from .schemas import (
     CurrentUserOut, HealthOut, NotificationOut, NotificationReadOut, NotificationsReadIn, NotificationsReadOut, PendingWorkOut,
@@ -21,7 +22,7 @@ def health(request):
     return {"status": "ok", "service": "pravi-intranet-api"}
 
 
-@router.get("/me/", response=CurrentUserOut)
+@router.get("/me/", response=CurrentUserOut, auth=AnySessionAuth())
 def current_user(request, response: HttpResponse):
     response["Cache-Control"] = "private, no-store"
     user: AuthenticatedUser = request.auth
@@ -30,7 +31,9 @@ def current_user(request, response: HttpResponse):
         "email": user.email,
         "name": user.name,
         "role": user.role,
-        "permissions": sorted(user.permissions),
+        "is_joining": user.joining_id is not None,
+        # Nobody sees the menu entry of something that is switched off.
+        "permissions": sorted(user.permissions - (frozenset() if onboarding_on() else {"onboarding.manage"})),
     }
 
 

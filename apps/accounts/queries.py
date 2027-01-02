@@ -45,9 +45,9 @@ def identity_matches(*, user_id, subject):
 
 
 def demo_accounts():
-    """People added by seed_demo, for the staging sign-in page. Real accounts are never listed."""
+    """People added by seed_demo and new joiners of practice onboarding, for the staging sign-in page."""
     return fetch_all(
-        """SELECT u.email, u.name, u.role, e.job_title FROM users u LEFT JOIN employees e ON e.user_id = u.id
-        WHERE u.is_active AND lower(u.email) LIKE 'demo.%%'
-        ORDER BY array_position(ARRAY['super_admin', 'admin', 'hr', 'employee'], u.role), e.joined_on, u.name""", (),
+        """SELECT u.email, u.name, u.role, u.is_joining, e.job_title FROM users u LEFT JOIN employees e ON e.user_id = u.id
+        WHERE u.is_active AND (lower(u.email) LIKE 'demo.%%' OR u.onboarding_id IS NOT NULL)
+        ORDER BY u.is_joining DESC, array_position(ARRAY['super_admin', 'admin', 'hr', 'employee'], u.role), e.joined_on, u.name""", (),
     )
